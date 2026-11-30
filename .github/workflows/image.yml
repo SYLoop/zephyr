@@ -1,5 +1,9 @@
 # Publishes ghcr.io/<this repository>:<version> and :latest for each v* tag (here
 # ghcr.io/yansigit/zephyr; a fork publishes to its own); `zephyr init` and `zephyr upgrade` pull it.
+# The published tags are multi-arch (linux/amd64 + linux/arm64): on GitHub-hosted runners the
+# image job builds amd64, image-arm64 builds arm64 on an ARM runner, and the manifest job joins
+# the two under the plain tags. On zephyr-local (single-arch BuildKit) the image job keeps the
+# historical behaviour and pushes the plain tags itself; no arm64 or manifest job runs.
 # The name also goes in as build arg ZEPHYR_BUILD_REPO, so the image's CLI upgrades from where it came.
 # A manual run (`gh workflow run image.yml --ref <branch>`) builds :dev without pushing anything;
 # with `-f providers=none` it builds :dev-minimal, the image without the owner's provider sources
@@ -71,6 +75,15 @@ jobs:
           if [ "$MINIMAL" = true ]; then v=dev-minimal; fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
           echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+          img="ghcr.io/${GITHUB_REPOSITORY,,}"
+          if [ "${{ runner.environment }}" = "github-hosted" ]; then
+            # Joined with the arm64 build by the manifest job under the plain tags.
+            echo "tags=$img:$v-amd64" >> "$GITHUB_OUTPUT"
+            echo "latest=" >> "$GITHUB_OUTPUT"
+          else
+            echo "tags=$img:$v" >> "$GITHUB_OUTPUT"
+            if [ "${{ github.event_name }}" = "push" ]; then echo "latest=$img:latest" >> "$GITHUB_OUTPUT"; else echo "latest=" >> "$GITHUB_OUTPUT"; fi
+          fi
       # The registry login and buildx's builder record live in a folder of this job's own, removed
       # at its end, never in the runner's home.
       - run: echo "DOCKER_CONFIG=$(mktemp -d)" >> "$GITHUB_ENV"
@@ -165,9 +178,11 @@ jobs:
           # A tag push only, and never the minimal image.
           push: ${{ startsWith(github.ref, 'refs/tags/v') && env.MINIMAL != 'true' }}
           # :latest only from a tag push, so a manual run on an old tag can't move it back.
+          # On hosted runners `tags` carries the -amd64 suffix and `latest` is empty: the
+          # manifest job publishes the plain tags once both architectures exist.
           tags: |
-            ${{ steps.v.outputs.image }}:${{ steps.v.outputs.version }}
-            ${{ github.event_name == 'push' && format('{0}:latest', steps.v.outputs.image) || '' }}
+            ${{ steps.v.outputs.tags }}
+            ${{ steps.v.outputs.latest }}
           build-args: |
             ZEPHYR_BUILD_REPO=${{ steps.v.outputs.image }}
             ${{ env.MINIMAL == 'true' && 'RPI_PACKAGE_REPO=' || '' }}
@@ -183,3 +198,107 @@ jobs:
           no-cache: ${{ runner.environment == 'self-hosted' && startsWith(github.ref, 'refs/tags/v') }}
       - if: always()
         run: rm -rf "$DOCKER_CONFIG" "${BUILDKIT_TLS:-}"
+  # The arm64 twin of the image job, on GitHub's ARM runners (native build, no emulation: a
+  # cold build already takes about an hour on amd64). Runs only when the plan placed the
+  # image job on GitHub-hosted runners; on zephyr-local there is no second architecture.
+  image-arm64:
+    needs: plan
+    if: needs.plan.outputs.runner == 'ubuntu-latest' && !inputs.local
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    env:
+      MINIMAL: ${{ inputs.providers == 'none' }}
+    steps:
+      - run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: v
+        run: |
+          case $GITHUB_REF in refs/tags/v*) v=${GITHUB_REF_NAME#v} ;; *) v=dev ;; esac
+          if [ "$MINIMAL" = true ]; then v=dev-minimal; fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+      - run: echo "DOCKER_CONFIG=$(mktemp -d)" >> "$GITHUB_ENV"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          cleanup: false
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+          logout: false
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/Dockerfile
+          load: true
+          tags: zephyr-smoke:ci
+          build-args: |
+            ZEPHYR_BUILD_REPO=${{ steps.v.outputs.image }}
+            ${{ env.MINIMAL == 'true' && 'RPI_PACKAGE_REPO=' || '' }}
+            ${{ env.MINIMAL == 'true' && 'PLUGINS_REPO=' || '' }}
+          secrets: |
+            gh_token=${{ secrets.PROVIDER_REPOS_TOKEN }}
+      - if: env.MINIMAL != 'true'
+        run: |
+          docker run --rm zephyr-smoke:ci sh -c '
+            set -e
+            zephyr --version
+            rpi --version
+            test -x /usr/local/bin/zephyr
+            test -f /usr/local/lib/libzephyr_policy.so
+            test -f /opt/zephyr/ext/librpi_providers.so
+            test -f /opt/zephyr/ext/librpi_mcp_adapter.so
+            test -f /opt/zephyr/ext/libzephyr_cursor.so
+            test -f /opt/zephyr/ext/rpi-claude-agent/librpi_claude_agent.so
+          '
+      - if: env.MINIMAL == 'true'
+        run: |
+          docker run --rm zephyr-smoke:ci sh -c '
+            set -e
+            zephyr --version
+            rpi --version
+            test -x /usr/local/bin/zephyr
+            test -f /usr/local/lib/libzephyr_policy.so
+            test -f /opt/zephyr/ext/libzephyr_cursor.so
+            test ! -e /opt/zephyr/ext/librpi_providers.so
+            test ! -e /opt/zephyr/ext/librpi_mcp_adapter.so
+            test ! -e /opt/zephyr/ext/rpi-claude-agent
+          '
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/Dockerfile
+          push: ${{ startsWith(github.ref, 'refs/tags/v') && env.MINIMAL != 'true' }}
+          tags: ${{ steps.v.outputs.image }}:${{ steps.v.outputs.version }}-arm64
+          build-args: |
+            ZEPHYR_BUILD_REPO=${{ steps.v.outputs.image }}
+            ${{ env.MINIMAL == 'true' && 'RPI_PACKAGE_REPO=' || '' }}
+            ${{ env.MINIMAL == 'true' && 'PLUGINS_REPO=' || '' }}
+          secrets: |
+            gh_token=${{ secrets.PROVIDER_REPOS_TOKEN }}
+      - if: always()
+        run: rm -rf "$DOCKER_CONFIG"
+  # Joins the per-architecture tags under the plain release tags. Tag pushes only, and
+  # only when both architecture jobs ran (on zephyr-local both are skipped and the image
+  # job has already pushed the plain tags itself).
+  manifest:
+    needs: [image, image-arm64]
+    if: startsWith(github.ref, 'refs/tags/v') && inputs.providers != 'none'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - run: |
+          img="ghcr.io/${GITHUB_REPOSITORY,,}"
+          v="${GITHUB_REF_NAME#v}"
+          docker buildx imagetools create -t "$img:$v" -t "$img:latest" "$img:$v-amd64" "$img:$v-arm64"
