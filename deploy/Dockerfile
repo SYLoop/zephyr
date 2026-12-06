@@ -12,9 +12,9 @@
 #   --build-arg RPI_PACKAGE_REPO= --build-arg PLUGINS_REPO=
 # the image has zephyr, the policy plugin, Cursor and rpi's built-in providers only.
 
-ARG RPI_VERSION=0.24.1
-ARG RPI_SHA256_AMD64=e49f6f8646eb434f882ea04208812443318a92333e9320ee3b74bbea89f46d89
-ARG RPI_SHA256_ARM64=066b62f8474bcf7885a4c7c69260c27395b2847d52c87b6d9809c8b45b6e25ea
+ARG RPI_VERSION=1.0.0
+ARG RPI_SHA256_AMD64=772555376d275c47a475fb0be41aef2e7b727bc3e16b2f73e070978b95e52a61
+ARG RPI_SHA256_ARM64=aa95024725d8cf864e5adef927487f87a48a1e3282a72d590ec73e449134738f
 ARG RPI_PACKAGE_REPO=https://github.com/yansigit/rpi-package.git
 ARG RPI_PACKAGE_REF=11e8ac183cf582144b8562ea19ec6f2620553cc3 # feat/providers-openai-codex: main cabdb15 + Antigravity, OpenCode Go, Codex
 ARG PLUGINS_REPO=https://github.com/yansigit/rpi-provider-plugins.git
