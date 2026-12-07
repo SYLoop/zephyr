@@ -216,7 +216,7 @@ pub struct Service {
 }
 
 /// The services a vault may hold, one of each.
-pub const SERVICES: [&str; 2] = ["cards", "calls"];
+pub const SERVICES: [&str; 3] = ["cards", "calls", "fcm"];
 
 impl std::fmt::Debug for Service {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -254,6 +254,7 @@ impl Service {
         let provider = match name {
             "cards" => "link",
             "calls" => "telnyx",
+            "fcm" => "google",
             _ => return Err(format!("a service is named {}", SERVICES.join(" or "))),
         };
         if self.provider != provider {
@@ -265,6 +266,18 @@ impl Service {
                 false => {
                     Err("service cards: --from and --public-key are the calls service's".into())
                 }
+            };
+        }
+        if name == "fcm" {
+            if !(self.account.is_empty() && self.from.is_empty() && self.public_key.is_empty()) {
+                return Err("service fcm: only the service account JSON, which is the key".into());
+            }
+            return match crate::web::fcm::Account::parse(&self.key) {
+                Ok(_) => Ok(()),
+                Err(why) => Err(format!(
+                    "service fcm: the key is the service account JSON file in base64 \
+                     (base64 -w0 FILE): {why}"
+                )),
             };
         }
         if self.key.is_empty() || self.account.is_empty() {

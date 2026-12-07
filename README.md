@@ -670,6 +670,15 @@ that your other channels could approve too. A payment, or anything that loosens 
 setting, opens the app, where approving takes your passkey. Up to 10 devices; `/web rm NAME`
 removes a passkey's devices with it. Swiping a card's notification away denies it, on Android only.
 
+**Android app notifications (FCM).** The native Android app gets the same pushes through Firebase
+Cloud Messaging. The message is encrypted for the app the way a web push is; Google carries
+ciphertext only. To enable it: create a Firebase project and add the Android app; in Project
+settings, Service accounts, generate a private key (a JSON file); then on the host run
+`zephyr vault add service fcm --provider google` and paste `base64 -w0 THAT_FILE.json` at the
+hidden prompt (the file needs `project_id`, `client_email` and `private_key`). `zephyr doctor`
+checks that Google gives the account an access token. Without the service, the app's
+subscriptions are kept and nothing is sent to them.
+
 **Take over the desktop.** The menu's **Desktop** screen (there when the agent has a desktop)
 lets you use the agent's screen yourself: tap **Take over** and approve with your passkey. While
 you hold it the agent's browser and `xdotool` commands wait, and each one that waited is refused

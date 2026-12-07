@@ -722,6 +722,9 @@ async fn doctor(cfg: &Config) -> anyhow::Result<()> {
             "the web push key loads",
             zephyr::web::push::vapid(cfg, false).is_ok(),
         );
+        if let Some((label, good)) = zephyr::web::fcm::doctor(cfg).await {
+            ok &= check(&label, good);
+        }
     }
     if let Some(d) = &cfg.discord {
         let label = format!("env {} is set (discord token)", d.token_env);

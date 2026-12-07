@@ -3308,3 +3308,204 @@ async fn snapshot_shows_who_holds_the_desktop() {
     );
     gw.shutdown().await;
 }
+
+// ---- FCM (the Android app's push) ----
+
+/// Plays Google's OAuth token endpoint (`/token`) and FCM (`/v1/...`): keeps each request, and
+/// answers a message with `status` and `reply`.
+struct FcmStub {
+    origin: String,
+    got: tokio::sync::Mutex<mpsc::UnboundedReceiver<(String, reqwest::header::HeaderMap, Vec<u8>)>>,
+    answer: std::sync::Arc<std::sync::Mutex<(u16, String)>>,
+}
+
+impl FcmStub {
+    async fn start() -> Self {
+        use http_body_util::BodyExt;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        let (tx, got) = mpsc::unbounded_channel();
+        let answer = std::sync::Arc::new(std::sync::Mutex::new((200, "{}".to_string())));
+        let said = answer.clone();
+        tokio::spawn(async move {
+            loop {
+                let (stream, _) = listener.accept().await.unwrap();
+                let (tx, said) = (tx.clone(), said.clone());
+                tokio::spawn(async move {
+                    let svc = hyper::service::service_fn(
+                        move |req: hyper::Request<hyper::body::Incoming>| {
+                            let (tx, said) = (tx.clone(), said.clone());
+                            async move {
+                                let (head, body) = req.into_parts();
+                                let body = body.collect().await.unwrap().to_bytes().to_vec();
+                                let path = head.uri.path().to_string();
+                                let (status, text) = match path.as_str() {
+                                    "/token" => (
+                                        200,
+                                        r#"{"access_token":"tok-1","expires_in":3599}"#.into(),
+                                    ),
+                                    _ => said.lock().unwrap().clone(),
+                                };
+                                let _ = tx.send((path, head.headers, body));
+                                let mut res = hyper::Response::new(http_body_util::Full::new(
+                                    hyper::body::Bytes::from(text),
+                                ));
+                                *res.status_mut() = hyper::StatusCode::from_u16(status).unwrap();
+                                Ok::<_, std::convert::Infallible>(res)
+                            }
+                        },
+                    );
+                    let io = hyper_util::rt::TokioIo::new(stream);
+                    let _ = hyper::server::conn::http1::Builder::new()
+                        .serve_connection(io, svc)
+                        .await;
+                });
+            }
+        });
+        Self {
+            origin,
+            got: tokio::sync::Mutex::new(got),
+            answer,
+        }
+    }
+
+    async fn next(&self) -> (String, reqwest::header::HeaderMap, Vec<u8>) {
+        let mut got = self.got.lock().await;
+        tokio::time::timeout(WAIT, got.recv())
+            .await
+            .expect("a request in time")
+            .unwrap()
+    }
+}
+
+/// A gateway whose vault holds an `fcm` service (test key) and whose Google is `stub`.
+fn fcm_gateway(name: &str, stub: &FcmStub, saved: bool) -> Gateway {
+    let home = new_home(name);
+    if saved {
+        let sa = json!({"type": "service_account", "project_id": "demo-1",
+            "client_email": "z@demo-1.iam.gserviceaccount.com",
+            "private_key": include_str!("fixtures/fcm-test-key.pem")});
+        let key = data_encoding::BASE64.encode(sa.to_string().as_bytes());
+        let vault =
+            format!("[[service]]\nname = \"fcm\"\nprovider = \"google\"\nkey = \"{key}\"\n");
+        std::fs::write(home.join("vault.toml"), vault).unwrap();
+    }
+    let origin = stub.origin.clone();
+    start_in(
+        &home,
+        free_port(),
+        "[approvals]\npreset = \"manual\"\n",
+        move |cfg| {
+            cfg.fcm_api = origin.clone();
+            cfg.fcm_oauth = format!("{origin}/token");
+        },
+    )
+}
+
+async fn subscribe_fcm(gw: &Gateway, cookie: &str, phone: &Subscriber, token: &str) {
+    let body = phone.subscription(&format!("fcm:{token}"));
+    let res = (gw.req(reqwest::Method::POST, "/api/push"))
+        .header("Cookie", cookie)
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 204);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_fcm_subscription_gets_the_sealed_card_through_firebase() {
+    let stub = FcmStub::start().await;
+    let gw = fcm_gateway("fcm-card", &stub, true);
+    gw.up().await;
+    let cookie = gw.cookie("phone");
+    let phone = Subscriber::new();
+    // The allowlist still refuses what it refused: no scheme of ours, no empty or spaced token.
+    for bad in ["fcm:", "fcm:a b", "ftp://x/y", "https://evil.example/x"] {
+        let res = (gw.req(reqwest::Method::POST, "/api/push"))
+            .header("Cookie", &cookie)
+            .json(&phone.subscription(bad))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 400, "{bad}");
+    }
+    subscribe_fcm(&gw, &cookie, &phone, "reg:token-1").await;
+    let id = gw.hold_send();
+    let (path, headers, body) = stub.next().await;
+    assert_eq!(path, "/token");
+    let form = String::from_utf8(body).unwrap();
+    assert!(form.contains("grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer"));
+    let (path, headers_m, body) = stub.next().await;
+    assert_eq!(path, "/v1/projects/demo-1/messages:send");
+    assert_eq!(headers_m["authorization"], "Bearer tok-1");
+    drop(headers);
+    let sent: Value = serde_json::from_slice(&body).unwrap();
+    let m = &sent["message"];
+    assert_eq!(
+        (&m["token"], &m["android"]),
+        (
+            &json!("reg:token-1"),
+            &json!({"priority": "high", "ttl": "86400s"})
+        )
+    );
+    assert_eq!(m["data"].as_object().unwrap().len(), 1);
+    let z = data_encoding::BASE64.decode(m["data"]["z"].as_str().unwrap().as_bytes());
+    let card = phone.open(&z.unwrap());
+    assert_eq!((&card["kind"], &card["id"]), (&json!("card"), &json!(id)));
+    assert!(
+        !sent.to_string().contains("messages to a@x.org"),
+        "plaintext leaked"
+    );
+    // A reply is pushed too, and the token was minted once (cached).
+    gw.store().notify("web", "web", "[zephyr] hi").unwrap();
+    let (path, _, body) = stub.next().await;
+    assert_eq!(path, "/v1/projects/demo-1/messages:send", "no second mint");
+    let sent: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(sent["message"]["android"]["ttl"], "3600s");
+    gw.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unregistered_fcm_token_is_dropped() {
+    let stub = FcmStub::start().await;
+    *stub.answer.lock().unwrap() = (
+        404,
+        r#"{"error":{"code":404,"status":"NOT_FOUND","details":[{"errorCode":"UNREGISTERED"}]}}"#
+            .into(),
+    );
+    let gw = fcm_gateway("fcm-gone", &stub, true);
+    gw.up().await;
+    let cookie = gw.cookie("phone");
+    subscribe_fcm(&gw, &cookie, &Subscriber::new(), "reg:gone").await;
+    assert_eq!(gw.store().pushes().unwrap().len(), 1);
+    gw.hold_send();
+    stub.next().await; // the mint
+    stub.next().await; // the refused message
+    let store = gw.store();
+    let deadline = std::time::Instant::now() + WAIT;
+    while !store.pushes().unwrap().is_empty() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the subscription stays"
+        );
+        tokio::task::yield_now().await;
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    gw.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn without_an_fcm_service_the_subscription_is_kept_and_nothing_is_sent() {
+    let stub = FcmStub::start().await;
+    let gw = fcm_gateway("fcm-none", &stub, false);
+    gw.up().await;
+    let cookie = gw.cookie("phone");
+    subscribe_fcm(&gw, &cookie, &Subscriber::new(), "reg:kept").await;
+    gw.hold_send();
+    gw.hold_send();
+    let quiet = tokio::time::timeout(Duration::from_millis(800), stub.next()).await;
+    assert!(quiet.is_err(), "nothing reaches Google");
+    assert_eq!(gw.store().pushes().unwrap().len(), 1);
+    gw.shutdown().await;
+}
