@@ -901,12 +901,14 @@ impl<'a> Router<'a> {
                     self.tick_actions();
                     // A limit raised over today's spend ends its pause, as midnight does: after
                     // the actions' look, so a delay due meanwhile is asked again, never sent.
-                    if self.store.lift_budget(self.cfg.budget.as_ref()).unwrap_or(false) {
+                    let lifted = self.store.lift_budget(self.cfg.budget.as_ref()).unwrap_or(false);
+                    if lifted {
                         log(self.store.notify_last_owner(BUDGET_LIFTED).map_err(Into::into));
                     }
                     // A budget pause ends at UTC midnight with nothing else to wake the router;
                     // a run in progress reconciles at its settle, a new child when it starts.
-                    let ended = std::mem::replace(&mut was_paused, paused(&self.store));
+                    // A lift counts even when no tick saw the pause it ended.
+                    let ended = std::mem::replace(&mut was_paused, paused(&self.store)) || lifted;
                     if ended && !was_paused && !self.busy && self.child.is_some() {
                         log(self.reconcile(None, false).await);
                     }

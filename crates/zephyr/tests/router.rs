@@ -847,7 +847,8 @@ async fn waiting_messages_go_when_the_budget_pause_ends_at_midnight() {
 async fn a_budget_raised_over_the_spend_lifts_the_pause() {
     let home = home("budget-raised");
     let mut cfg = on_file(&home, "[budget]\ndaily_tokens = 100");
-    cfg.tick = Duration::from_millis(200);
+    // Slower than the pause and the /set together, so no tick sees the pause before its lift.
+    cfg.tick = Duration::from_millis(3000);
     std::fs::write(home.join("usage.json"), r#"{"totalTokens": 120}"#).unwrap();
     let gw = start(cfg);
     gw.say("m1", "owner", "big").await;
