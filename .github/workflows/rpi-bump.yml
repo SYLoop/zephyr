@@ -2,7 +2,7 @@
 # proposal, and merges it when that passed. Red, or not a pure pin move, the PR stays open with its
 # run for a person to fix. A manual run can name a version (`gh workflow run rpi-bump.yml -f
 # version=0.22.0`) or only look for a tested bump to merge (`-f merge=true`).
-# Merging does not release: tag as usual (README "Releasing") to publish an image with the new rpi.
+# Merging does not release: tag as usual (docs/maintainers.md "Releasing") to publish an image with the new rpi.
 # Needs, in the repo's Settings > Actions > General, "Allow GitHub Actions to create and approve pull
 # requests". No secret: a PR opened with GITHUB_TOKEN starts no `pull_request` run, so `propose`
 # starts ci.yml on the branch itself (`workflow_dispatch`, which always runs), with its real-rpi
@@ -22,7 +22,7 @@
 # The bot's branch is the bot's only while every commit on it was both written and committed by
 # github-actions[bot]: one a person amended, rebased or added is never replaced or closed. To
 # decline a bump, close its PR: it is not proposed again until a run names that version.
-# Every job follows variable ZEPHYR_CI as ci.yml's plan does (README "CI"): on zephyr-local, unless
+# Every job follows variable ZEPHYR_CI as ci.yml's plan does (docs/maintainers.md "CI"): on zephyr-local, unless
 # that is `hosted`. Nothing here needs a GitHub-hosted runner or Docker.
 name: rpi-bump
 on:

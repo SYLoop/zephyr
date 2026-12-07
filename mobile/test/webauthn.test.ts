@@ -1,0 +1,104 @@
+import { createPublicKey, createVerify } from 'node:crypto';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { p256 } from '@noble/curves/nist.js';
+import { fromB64, fromUtf8, hex, sha256, toB64, unhex, utf8, concat } from '../src/bytes';
+import { encode } from '../src/cbor';
+import {
+  assertionAuthData, assertionBody, attestationObject, clientDataJSON, coseKey, prepareAssertion,
+  registrationAuthData, registrationBody, spki,
+} from '../src/webauthn';
+
+// A software stand-in for the Keystore key: fixed so the vectors never change.
+const HOST = 'zephyr.tail1234.ts.net';
+const SK = unhex('0f1e1d1c1b1a191817161514131211100f0e0d0c0b0a09080706050403020100');
+const POINT = p256.getPublicKey(SK, false);
+const X = POINT.slice(1, 33);
+const Y = POINT.slice(33, 65);
+const CRED_ID = unhex('a1a2a3a4a5a6a7a8a9aaabacadaeafb0');
+const CH_ENROL = toB64(sha256(utf8('enrol challenge')));
+const CH_LOGIN = toB64(sha256(utf8('login challenge')));
+const sign = (msg: Uint8Array) => p256.sign(msg, SK, { prehash: true, format: 'der' }) as Uint8Array;
+
+describe('registration', () => {
+  it('builds authData with UP|UV|AT, a zero AAGUID, the id and a COSE EC2 key', () => {
+    const a = registrationAuthData(HOST, CRED_ID, X, Y);
+    expect(hex(a.slice(0, 32))).toBe(hex(sha256(utf8(HOST))));
+    expect(a[32]).toBe(0x45);
+    expect(Array.from(a.slice(33, 37))).toEqual([0, 0, 0, 0]);
+    expect(Array.from(a.slice(37, 53))).toEqual(new Array(16).fill(0));
+    expect(Array.from(a.slice(53, 55))).toEqual([0, 16]);
+    expect(hex(a.slice(55, 71))).toBe(hex(CRED_ID));
+    // the offsets passkey::check_created reads, then the key: a5 01 02 03 26 20 01 21 58 20 x 22 58 20 y
+    expect(hex(a.slice(71, 71 + 10))).toBe('a50102032620012158' + '20');
+    expect(hex(coseKey(X, Y))).toBe('a5010203262001215820' + hex(X) + '225820' + hex(Y));
+    expect(a.length).toBe(71 + 77);
+  });
+  it('wraps authData in a "none" attestation object', () => {
+    const a = registrationAuthData(HOST, CRED_ID, X, Y);
+    const o = attestationObject(a);
+    // a3 63 'fmt' 64 'none' 67 'attStmt' a0 68 'authData' 58 94 ...
+    expect(hex(o.slice(0, 1 + 4 + 5 + 8 + 1 + 9 + 2))).toBe(
+      'a3' + '63666d74' + '646e6f6e65' + '6761747453746d74' + 'a0' + '686175746844617461' + '5894',
+    );
+    expect(hex(o.slice(-a.length))).toBe(hex(a));
+    expect(hex(encode(new Map([['x', 1]])))).toBe('a1617801');
+  });
+  it('sends the fields app.js sends to /api/enrol/finish', () => {
+    const { body } = registrationBody({ challengeId: 'cid', challenge: CH_ENROL, host: HOST, credId: CRED_ID, x: X, y: Y, name: 'pixel' });
+    expect(Object.keys(body).sort()).toEqual(['alg', 'authenticatorData', 'challengeId', 'clientDataJSON', 'id', 'name', 'publicKey']);
+    expect(body.alg).toBe(-7);
+    expect(JSON.parse(fromUtf8(fromB64(body.clientDataJSON as string)))).toEqual({
+      type: 'webauthn.create', challenge: CH_ENROL, origin: `https://${HOST}`,
+    });
+    const key = fromB64(body.publicKey as string);
+    expect(key.length).toBe(26 + 65);
+    expect(hex(key)).toBe(hex(spki(X, Y)));
+    expect(body.id).toBe(toB64(CRED_ID));
+  });
+  it('refuses a credential id outside 16..32 bytes', () => {
+    expect(() => registrationAuthData(HOST, new Uint8Array(8), X, Y)).toThrow();
+  });
+});
+
+describe('assertion', () => {
+  it('signs authData || SHA-256(clientDataJSON) with UP|UV and a growing counter', () => {
+    const p = prepareAssertion(HOST, CH_LOGIN, 7);
+    expect(p.authData.length).toBe(37);
+    expect(p.authData[32]).toBe(0x05);
+    expect(Array.from(p.authData.slice(33))).toEqual([0, 0, 0, 7]);
+    expect(hex(p.toSign)).toBe(hex(concat(p.authData, sha256(p.clientData))));
+    expect(hex(assertionAuthData(HOST, 0x01020304).slice(33))).toBe('01020304');
+    expect(new TextDecoder().decode(clientDataJSON('webauthn.get', 'abc', HOST))).toBe(
+      `{"type":"webauthn.get","challenge":"abc","origin":"https://${HOST}"}`,
+    );
+  });
+  it('verifies under the public key like the daemon does (SPKI, ECDSA P-256 SHA-256, DER)', () => {
+    const p = prepareAssertion(HOST, CH_LOGIN, 1);
+    const der = sign(p.toSign);
+    const pub = createPublicKey({ key: Buffer.from(spki(X, Y)), format: 'der', type: 'spki' });
+    expect(createVerify('SHA256').update(p.toSign).verify(pub, der)).toBe(true);
+    const bad = prepareAssertion(HOST, CH_LOGIN, 2);
+    expect(createVerify('SHA256').update(bad.toSign).verify(pub, der)).toBe(false);
+  });
+});
+
+describe('cross-check vectors for the Rust verifier', () => {
+  it('writes test/vectors/webauthn.json', () => {
+    const reg = registrationBody({ challengeId: 'enrol-cid', challenge: CH_ENROL, host: HOST, credId: CRED_ID, x: X, y: Y, name: 'phone' });
+    const counter = 1;
+    const p = prepareAssertion(HOST, CH_LOGIN, counter);
+    const sig = sign(p.toSign);
+    const login = assertionBody(p, CRED_ID, sig, toB64(utf8('zephyr owner')), 'login-cid');
+    const vectors = {
+      note: 'Generated by mobile/test/webauthn.test.ts with a fixed software P-256 key. challenge fields are 32-byte base64url values; bodies are exactly what the app POSTs to /api/enrol/finish and /api/login/finish.',
+      host: HOST,
+      registration: { challenge: CH_ENROL, body: reg.body, attestationObject: toB64(reg.attestationObject) },
+      assertion: { challenge: CH_LOGIN, counter, storedCountBefore: 0, body: login },
+      publicKey: { x: hex(X), y: hex(Y), point: hex(POINT), spki: hex(spki(X, Y)) },
+    };
+    mkdirSync(__dirname + '/vectors', { recursive: true });
+    writeFileSync(__dirname + '/vectors/webauthn.json', JSON.stringify(vectors, null, 2) + '\n');
+    expect(fromB64(CH_ENROL).length).toBe(32);
+    expect(fromB64(CH_LOGIN).length).toBe(32);
+  });
+});

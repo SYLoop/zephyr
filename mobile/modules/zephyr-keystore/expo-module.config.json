@@ -1,0 +1,9 @@
+{
+  "platforms": ["android", "ios"],
+  "android": {
+    "modules": ["io.github.yansigit.zephyr.keystore.ZephyrKeystoreModule"]
+  },
+  "ios": {
+    "modules": ["ZephyrKeystoreModule"]
+  }
+}

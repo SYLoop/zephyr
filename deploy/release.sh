@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-command release (README "Releasing"), run from a clean, pushed `main`:
+# One-command release (docs/maintainers.md "Releasing"), run from a clean, pushed `main`:
 #   deploy/release.sh 0.2.1   bump, tag, wait for ghcr, install the CLI, upgrade
 #   deploy/release.sh --cli   a host-only change: test and install the CLI, nothing published
 set -euo pipefail

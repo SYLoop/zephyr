@@ -67,6 +67,9 @@ header { display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem 0.7rem
 
 .msg { margin: 0 0 0.9rem; }
 .msg .prose { margin: 0 0 0.5rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.msg .prose code { background: var(--panel); border-radius: 4px; padding: 0 0.25rem; }
+.msg .prose a { color: var(--accent); }
+#offline { background: var(--warn); color: var(--bg); padding: 0.4rem 0.75rem; font-size: 0.9rem; }
 .msg.user { border-left: 3px solid var(--accent); padding-left: 0.6rem; }
 .msg.notice { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 0.6rem; }
 .tools { color: var(--muted); font-size: 0.85rem; margin: 0 0 0.9rem; }

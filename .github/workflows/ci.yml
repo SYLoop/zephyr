@@ -1,6 +1,6 @@
 # Two checks on every PR and push to main, each compiling once: lint (shellcheck, fmt, cargo deny,
 # clippy) and test (the whole suite), on the owner's runners (zephyr-local, deploy/runner/start.sh)
-# seeded from main's last build; `ci-ok` is the one check to gate merges on (README "CI").
+# seeded from main's last build; `ci-ok` is the one check to gate merges on (docs/maintainers.md "CI").
 # .github/ci.sh holds the placement, the checks and when none are needed (only Markdown outside the
 # code changed, or main's merge of a PR whose head passed on the same tree).
 # Variable ZEPHYR_CI: unset or `both` runs the nightly run's test on GitHub-hosted and everything

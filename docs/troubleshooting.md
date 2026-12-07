@@ -1,0 +1,82 @@
+# Where things live, and when something goes wrong
+
+[← README](../README.md)
+
+## Where things live
+
+- `~/.zephyr/` (mode 0700), seen as `/zephyr` in the container: the agent's home, with sessions,
+  memory and `accounts/<name>/auth.json`. The agent runs as you, so what it makes is yours.
+- `~/.zephyr-daemon/` (root's, 0700), seen as `/var/lib/zephyr`: the daemon's own files, which the
+  agent cannot read or change. The daemon runs as root without file overrides (only SETUID, SETGID
+  and KILL), `no-new-privileges`, at most 4096 processes. `zephyr config`, `model`, `channel` and
+  the rest edit these files through the container; to read one yourself, use `sudo`.
+  - `zephyr.toml`: the settings.
+  - `secrets.env` (0600): `KEY=value` lines, such as bot tokens. The daemon reads it at start and
+    again after a change, and a variable already set in its environment wins. The agent never sees
+    them: they are removed from rpi's environment and every other process zephyr starts for it. To
+    give the agent one (an API key a provider reads, say), list its name in `[agent] env = ["NAME"]`.
+  - `tui.token`: the `zephyr attach` token.
+  - `vault.toml` (0600): the [vault](vault-and-cards.md#the-vault)'s logins and tokens, and what each may be used
+    for. `zephyr vault` edits it; comments you add by hand are kept.
+  - `facts.toml` (0600): your private facts: name, kind (`text`, `digits`, `email`), value and the
+    targets each may go to. `zephyr facts` edits it. A value is matched however it is written (case,
+    spacing, `+1 (555) 010-2345` against `5550102345`, percent-encoded, base64); a digits fact
+    needs 6 digits and a text one 4 characters or it never matches.
+  - `host.toml`: the projects folder, `network` (`"bridge"`, the [network floor](network.md#the-agents-network), or `"host"` to run without it), optionally `memory = "8g"` to cap the container's memory (75% of the machine's when unset),
+    `packages`: the apt packages `zephyr packages` bakes into the local image, and `offered_extensions`: the image extensions `init`, `up` and `upgrade` have already added to `zephyr.toml`, so one you remove stays removed. The first `up` after upgrading to a zephyr that keeps this record adds once any image extension removed earlier, or every one if the config lists none; after that, a removal sticks.
+    Used only on the host, at `zephyr up`.
+  - `state.db`: inbox, outbox, jobs, spend, the actions waiting for your approval and the
+    recipients you approved, and the audit of tool calls. Rows older than 90 days
+    are pruned (a held action that old keeps its number and summary, not its message); a reply
+    that could not be sent for 7 days is given up as `expired`.
+  - `backups/` (0700): a daily copy of `state.db` and five of the files above (`zephyr.toml`,
+    `secrets.env`, `vault.toml`, `facts.toml` and `host.toml`; not `tui.token`), the newest 7 kept.
+    `zephyr doctor` warns when the newest is over 2 days old. Copy this folder off the machine
+    yourself (it holds secrets: keep the copy encrypted).
+
+`zephyr up` caps the container's logs (100 MB), open files (65536) and memory (host.toml's
+`memory`, else 75% of the machine's). A daemon that hangs is restarted inside the container after 5
+minutes without a heartbeat.
+
+An install from before this layout is moved over by the next `zephyr up`.
+
+## When something goes wrong
+
+**The upgrade failed, or the container will not start.** `docker logs --tail 100 zephyr` shows why.
+`zephyr upgrade <previous version>` goes back: it restores that version's `state.db`,
+`zephyr.toml`, `vault.toml` and `host.toml` backups (works offline when the image is still local).
+If `up` failed to create the new container, the old one was put back and is running.
+
+**Restoring by hand** (the CLI itself is broken, or you want a nightly backup):
+
+```sh
+docker stop zephyr
+sudo ls ~/.zephyr-daemon/backups/                # state-YYYYMMDD.db, zephyr.toml.YYYYMMDD, ...
+sudo cp ~/.zephyr-daemon/backups/state-20261105.db ~/.zephyr-daemon/state.db
+sudo rm -f ~/.zephyr-daemon/state.db-wal ~/.zephyr-daemon/state.db-shm
+sudo cp ~/.zephyr-daemon/backups/zephyr.toml.20261105 ~/.zephyr-daemon/zephyr.toml   # if needed
+zephyr up                                        # with the CLI of the version that made the backup
+```
+
+A newer `state.db` cannot be read by an older zephyr (migrations only go forward), so restore a
+backup made by the version you start, or start a newer one.
+
+**A token leaked.** Rotate it where it was issued, then:
+- the attach token: `sudo rm ~/.zephyr-daemon/tui.token`, then `zephyr doctor --fix` writes a new one
+  and `zephyr restart` applies it;
+- Discord, BlueBubbles or Telegram: `zephyr channel add discord|imessage|telegram` asks for the new secret;
+- a provider account: `zephyr login <provider> --account NAME`;
+- a vault entry: `zephyr vault edit NAME` (grants are kept);
+- a connector's secret: edit `secrets.env` through `zephyr config` or `sudo`, then `zephyr reload`.
+
+**Moving to a new machine.** `zephyr down`, then copy `~/.zephyr` and `~/.zephyr-daemon`
+(`sudo rsync -aHAX`, keeping owners), and the projects folder at the same path. On the new
+machine: install the CLI of the same version, `zephyr up`, `zephyr doctor`.
+
+**The disk is full.** Look at, in this order: `docker image prune` (keep the running release and
+the one before it, for going back), `~/.zephyr-daemon/*.bak` (the newest 5 versions are kept),
+`~/.zephyr/sessions` (task and job sessions go after 30 days; `main` sessions stay), `.procs` logs
+(50 MB each, gone 30 days after they end), and the projects' checkpoints (50 per project).
+
+**Hearing about outages.** `zephyr alert setup <topic>` (pick a long random topic: anyone who
+knows it can read it), subscribe to the topic in the ntfy app, then `zephyr alert test`.

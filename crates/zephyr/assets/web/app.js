@@ -111,6 +111,9 @@
     try {
       key = await api("GET", "/api/push/key");
     } catch (_) {
+      // Unreachable: show the app as it was, marked offline, never a blank page.
+      showApp();
+      linked(false);
       retry();
       return;
     }
@@ -129,6 +132,7 @@
       try {
         const sub = await rpc("zephyr.subscribe", {});
         renderHistory(sub.messages || []);
+        linked(true);
         await loadProposals();
         syncPush();
       } catch (_) {
@@ -140,8 +144,15 @@
       if (state.ws === ws) state.ws = null;
       for (const waiter of state.pending.values()) waiter.reject({ message: "the connection closed; try again" });
       state.pending.clear();
+      linked(false);
       if (!document.hidden) retry();
     };
+  }
+
+  // Whether the socket is up: the banner says so and Send waits for it.
+  function linked(up) {
+    $("offline").hidden = up;
+    $("send").disabled = !up;
   }
 
   function onFrame(text) {
@@ -290,7 +301,7 @@
     const parts = text.split(/^```.*$/m);
     parts.forEach((part, i) => {
       if (i % 2 === 0) {
-        if (part.trim()) node.append(el("p", "prose", part.trim()));
+        if (part.trim()) node.append(inline(el("p", "prose"), part.trim()));
         return;
       }
       const code = part.replace(/^\n/, "").replace(/\n$/, "");
@@ -301,6 +312,29 @@
       block.append(copy, el("pre", "", code));
       node.append(block);
     });
+  }
+
+  // `code`, **bold**, [text](https://...) and bare http(s) links, as text nodes and elements
+  // only: nothing the agent wrote is ever parsed as HTML.
+  const INLINE = /`([^`\n]+)`|\*\*([^*\n]+)\*\*|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>()]*[^\s<>().,;:!?'"])/g;
+
+  function inline(node, text) {
+    let at = 0;
+    for (const m of text.matchAll(INLINE)) {
+      node.append(clean(text.slice(at, m.index)));
+      if (m[1] !== undefined) node.append(el("code", "", m[1]));
+      else if (m[2] !== undefined) node.append(el("strong", "", m[2]));
+      else {
+        const link = el("a", "", m[3] !== undefined ? m[3] : m[5]);
+        link.href = m[4] !== undefined ? m[4] : m[5];
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        node.append(link);
+      }
+      at = m.index + m[0].length;
+    }
+    node.append(clean(text.slice(at)));
+    return node;
   }
 
   function addUser(message) {
@@ -1104,7 +1138,9 @@
     $("enrol-go").addEventListener("click", enrol);
     $("send").addEventListener("click", sendDraft);
     $("draft").addEventListener("keydown", (event) => {
-      if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+      // A phone's keyboard has no Shift+Enter: there Enter is a new line and Send sends.
+      const touch = matchMedia("(pointer: coarse)").matches;
+      if (event.key === "Enter" && !event.shiftKey && !event.isComposing && !touch) {
         event.preventDefault();
         sendDraft();
       }

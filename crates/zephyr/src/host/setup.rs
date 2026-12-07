@@ -89,6 +89,13 @@ pub fn init(h: &Host, mut a: Args) -> anyhow::Result<()> {
                 .interact_text()?,
         ),
     };
+    // The suggested ~/Projects is made for a new user who pressed Enter; a path typed in
+    // must exist, so a typo makes no folder.
+    if projects == home().join("Projects") && !projects.exists() {
+        std::fs::create_dir(&projects)
+            .with_context(|| format!("creating {}", projects.display()))?;
+        println!("created {}", projects.display());
+    }
     if !projects.is_dir() {
         bail!("{} is not a directory", projects.display());
     }
@@ -1178,7 +1185,8 @@ pub fn vault(h: &Host, mut a: Args) -> anyhow::Result<()> {
                  [--user U] [--totp] [--host HOST].. [--header HEADER].. | rm NAME | rm service NAME | \
                  revoke NAME [PROGRAM] | add service cards --provider NAME [--account ID] | \
                  add service calls --provider telnyx --account CONNECTION_ID --from +1NUMBER \
-                 --public-key KEY";
+                 --public-key KEY | add service fcm --provider google | \
+                 add service apns --provider apple --account TEAMID.KEYID.BUNDLEID";
     // Read again after a prompt: the daemon writes this file too (a grant, a bind), and what it
     // wrote while the owner typed must not be undone.
     let read = || -> anyhow::Result<Vault> {

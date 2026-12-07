@@ -130,6 +130,27 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("Agent", "/ok <n>", "run the agent's proposal n"),
     ("Agent", "/no <n>", "drop the agent's proposal n"),
     (
+        "Agent",
+        "/held",
+        "messages, posts and payments waiting for you",
+    ),
+    (
+        "Agent",
+        "/cancel <n>",
+        "stop a delayed action before it goes",
+    ),
+    ("Agent", "/hangup", "end the phone call in progress"),
+    (
+        "Agent",
+        "/forget <text>",
+        "remove every memory line holding it",
+    ),
+    (
+        "Agent",
+        "/activity [today|6h|7d] [kind]",
+        "what ran, what left, what waited or was refused",
+    ),
+    (
         "Memory",
         "/memory diff",
         "the memory change waiting for you",
@@ -145,6 +166,17 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
         "drop the waiting change, else the last one",
     ),
     ("Memory", "/memory log", "the last 10 memory commits"),
+    ("Memory", "/goals", "the goals the agent keeps in mind"),
+    (
+        "Memory",
+        "/goal add|done|rm ...",
+        "give, finish or remove a goal",
+    ),
+    (
+        "Memory",
+        "/persona [set <text>|clear]",
+        "who the agent is with you",
+    ),
     ("Memory", "/skills", "approved skills and waiting drafts"),
     (
         "Memory",
@@ -196,6 +228,11 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     ("Vault", "/vault rm <name>", "delete an entry"),
     (
+        "Vault",
+        "/facts",
+        "your private facts' names, never a value",
+    ),
+    (
         "Gateway",
         "/status",
         "agent, accounts, channels, spend and jobs",
@@ -218,6 +255,21 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
         "Gateway",
         "/set <key> <value> [for <time>]",
         "change one setting, for good or for a while",
+    ),
+    (
+        "Gateway",
+        "/web",
+        "the web app: address, passkeys, sessions",
+    ),
+    (
+        "Gateway",
+        "/pair telegram|signal",
+        "a one-time code; who sends it becomes an owner",
+    ),
+    (
+        "Gateway",
+        "/unpair telegram|signal <id>",
+        "that id is an owner no more",
     ),
     (
         "Keys",
@@ -270,6 +322,19 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
         "Esc Esc",
         "rewind: pick a message to take back and edit",
     ),
+    ("Keys", "Esc", "while a reply runs: stop it and every task"),
+    (
+        "Keys",
+        "Ctrl+O / Ctrl+T",
+        "show or hide tool output / thinking",
+    ),
+    (
+        "Keys",
+        "Ctrl+X",
+        "copy a code block; again for the one before",
+    ),
+    ("Keys", "Ctrl+L / Ctrl+S", "the model / status panel"),
+    ("Keys", "Ctrl+C", "clear the box; twice on empty to detach"),
 ];
 
 /// What goes in the composer for a command: up to its first argument.
@@ -1935,17 +2000,17 @@ mod tests {
         let got = plain(&render(&mut o, &rows, &DARK, 80, 8));
         assert_eq!(got.len(), 8);
         assert_eq!(got[2], format!("│ Chat{}│", " ".repeat(73)));
-        assert!(got[7].ends_with(" 1-5 of 91 ─╯"), "{got:?}");
-        for _ in 0..40 {
+        assert!(got[7].ends_with(" 1-5 of 108 ─╯"), "{got:?}");
+        for _ in 0..45 {
             key(&mut o, press(KeyCode::Down), &rows);
         }
         let got = plain(&render(&mut o, &rows, &DARK, 80, 8));
-        // The forty-first command is /memory ok; the window follows it down.
+        // The forty-sixth command is /memory ok; the window follows it down.
         assert_eq!(
             got[6],
             "│  › /memory ok                  let the agent see the waiting change          │"
         );
-        assert!(got[7].ends_with(" 40-44 of 91 ─╯"), "{got:?}");
+        assert!(got[7].ends_with(" 45-49 of 108 ─╯"), "{got:?}");
         key(&mut o, press(KeyCode::Down), &rows);
         assert_eq!(
             key(&mut o, press(KeyCode::Enter), &rows),
@@ -1956,7 +2021,7 @@ mod tests {
         let got = plain(&render(&mut o, &rows, &DARK, 80, 8));
         assert_eq!(
             got[6],
-            "│  › Esc Esc                     rewind: pick a message to take back and edit  │"
+            "│  › Ctrl+C                      clear the box; twice on empty to detach       │"
         );
         // A key is not something to put in the composer.
         assert_eq!(

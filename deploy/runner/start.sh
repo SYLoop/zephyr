@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The owner's self-hosted CI runners, label zephyr-local, which .github/workflows run on beside
-# GitHub's (README "CI"):
+# GitHub's (docs/maintainers.md "CI"):
 #   deploy/runner/start.sh up [N]   build zephyr-runner:local (deploy/runner/Dockerfile), start
 #                                   zephyr-buildkitd and N runner slots (default 2) as systemd user
 #                                   units zephyr-runner@<i>; run again after changing the
@@ -308,7 +308,7 @@ up() {
 
   cat <<EOF
 
-done. CI places jobs by repo variable ZEPHYR_CI (README "CI"):
+done. CI places jobs by repo variable ZEPHYR_CI (docs/maintainers.md "CI"):
   everything here:     gh variable set ZEPHYR_CI --body local
   everything on GitHub: gh variable set ZEPHYR_CI --body hosted   (this machine is down)
   both (the default):  gh variable delete ZEPHYR_CI

@@ -190,6 +190,12 @@ pub fn spawn(
     });
 }
 
+/// Whether the missing-service line was logged since an fcm push last had a service.
+static FCM_WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The same for an apns push.
+static APNS_WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// One aes128gcm body for a subscription, under a key pair and a salt made for this message.
 fn sealed(sub: &crate::store::WebPush, plaintext: &[u8]) -> Option<Vec<u8>> {
     use ring::agreement::{agree_ephemeral, EphemeralPrivateKey, UnparsedPublicKey, ECDH_P256};
@@ -228,7 +234,56 @@ async fn send(
         .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(10))
         .build()?;
+    // An `fcm:` subscription gets the same sealed body through Firebase; read the service
+    // account fresh, once for this batch.
+    let mut account = None;
+    let mut apple = None;
     for sub in subs {
+        // An `apns:` subscription gets an alert with no content (DESIGN §4.3.3).
+        if let Some(token) = super::apns::token(&sub.endpoint) {
+            apple = apple.or_else(|| Some(super::apns::Key::load(cfg)));
+            let Some(Ok(k)) = &apple else {
+                if !APNS_WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                    eprintln!("zephyr: apns push is skipped: no usable apns service (zephyr vault add service apns)");
+                }
+                continue;
+            };
+            APNS_WARNED.store(false, std::sync::atomic::Ordering::Relaxed);
+            match super::apns::deliver(cfg, &client, k, token, payload, urgency, ttl).await {
+                super::fcm::Sent::Ok => {}
+                super::fcm::Sent::Gone => {
+                    crate::store::Store::open(&cfg.db_path())?.drop_push(&sub.endpoint)?
+                }
+                super::fcm::Sent::Failed(why) => eprintln!("zephyr: an apns push {why}"),
+            }
+            continue;
+        }
+        if let Some(token) = super::fcm::token(&sub.endpoint) {
+            if plaintext.len() > super::fcm::MAX_PLAINTEXT {
+                continue;
+            }
+            account = account.or_else(|| Some(super::fcm::Account::load(cfg)));
+            let Some(Ok(a)) = &account else {
+                // One line until the service works again, not one per message.
+                if !FCM_WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                    eprintln!("zephyr: fcm push is skipped: no usable fcm service (zephyr vault add service fcm)");
+                }
+                continue;
+            };
+            FCM_WARNED.store(false, std::sync::atomic::Ordering::Relaxed);
+            let Some(body) = sealed(&sub, plaintext.as_bytes()) else {
+                eprintln!("zephyr: an fcm push subscription has no usable key");
+                continue;
+            };
+            match super::fcm::deliver(cfg, &client, a, token, &body, ttl).await {
+                super::fcm::Sent::Ok => {}
+                super::fcm::Sent::Gone => {
+                    crate::store::Store::open(&cfg.db_path())?.drop_push(&sub.endpoint)?
+                }
+                super::fcm::Sent::Failed(why) => eprintln!("zephyr: an fcm push {why}"),
+            }
+            continue;
+        }
         // Checked when it was saved, and again here: the daemon posts to push services only.
         let Some(endpoint) = allowed_endpoint(&sub.endpoint, &cfg.push_hosts) else {
             continue;
@@ -289,7 +344,9 @@ impl super::App {
                 B64.decode(text.as_bytes()).unwrap_or_default()
             };
             let (p256dh, auth) = (key("p256dh"), key("auth"));
-            let known = allowed_endpoint(endpoint, &self.cfg().push_hosts).is_some();
+            let known = super::fcm::token(endpoint).is_some()
+                || super::apns::token(endpoint).is_some()
+                || allowed_endpoint(endpoint, &self.cfg().push_hosts).is_some();
             if !known || p256dh.len() != 65 || auth.len() != 16 {
                 return bad();
             }

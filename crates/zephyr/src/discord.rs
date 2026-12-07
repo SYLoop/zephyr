@@ -419,25 +419,49 @@ impl EventHandler for Handler {
     }
 }
 
+/// The longest wait between reconnects.
+const MAX_WAIT: Duration = Duration::from_secs(300);
+
 impl Channel for Discord {
     fn name(&self) -> &str {
         "discord"
     }
 
+    /// Connects, and after a fatal error (a refused token, an outage) tries again, 5 s doubling
+    /// to 5 min: an error here would end the router, and every other channel with it.
     async fn run(&self, tx: mpsc::Sender<Inbound>) -> anyhow::Result<()> {
-        // DIRECT_MESSAGES only. DM content arrives without MESSAGE_CONTENT (privileged).
-        let mut client = Client::builder(&self.token, GatewayIntents::DIRECT_MESSAGES)
-            .event_handler(Handler::new(
-                tx.clone(),
-                self.live.clone(),
-                self.files.clone(),
-                self.lookback,
-                self.limit,
-            ))
-            .await?;
-        tokio::select! {
-            r = client.start() => r?,
-            _ = tx.closed() => {}
+        const FIRST: Duration = Duration::from_secs(5);
+        let mut wait = FIRST;
+        loop {
+            let started = std::time::Instant::now();
+            let session = async {
+                // DIRECT_MESSAGES only. DM content arrives without MESSAGE_CONTENT (privileged).
+                let mut client = Client::builder(&self.token, GatewayIntents::DIRECT_MESSAGES)
+                    .event_handler(Handler::new(
+                        tx.clone(),
+                        self.live.clone(),
+                        self.files.clone(),
+                        self.lookback,
+                        self.limit,
+                    ))
+                    .await?;
+                client.start().await
+            };
+            tokio::select! {
+                r = session => if let Err(e) = r {
+                    // serenity's errors name no token.
+                    eprintln!("zephyr: discord: {e}; trying again in {} s", wait.as_secs());
+                },
+                _ = tx.closed() => break,
+            }
+            if started.elapsed() > MAX_WAIT {
+                wait = FIRST; // it was up a while: this is a new outage
+            }
+            tokio::select! {
+                _ = tokio::time::sleep(wait) => {}
+                _ = tx.closed() => break,
+            }
+            wait = (wait * 2).min(MAX_WAIT);
         }
         anyhow::bail!("discord adapter stopped")
     }
@@ -584,6 +608,23 @@ mod tests {
         assert!(to_inbound(false, false, 1, 2, "guild", false).is_none());
         assert!(to_inbound(true, true, 1, 2, "bot or own message", false).is_none());
         assert!(to_inbound(true, false, 1, 2, "", false).is_none());
+    }
+
+    /// A token Discord refuses (or no network) is retried, never an error that ends the router.
+    #[tokio::test]
+    async fn a_refused_token_keeps_trying_until_shutdown() {
+        // SAFETY: a variable no other test reads.
+        unsafe { std::env::set_var("ZEPHYR_DISCORD_TEST_BAD_TOKEN", "not-a-token") };
+        let cfg: Config = toml::from_str("token_env = 'ZEPHYR_DISCORD_TEST_BAD_TOKEN'").unwrap();
+        let discord = Discord::new(&cfg).unwrap();
+        let (tx, rx) = mpsc::channel(1);
+        let run = discord.run(tx);
+        tokio::pin!(run);
+        let early = tokio::time::timeout(Duration::from_secs(2), &mut run).await;
+        assert!(early.is_err(), "returned before shutdown: {early:?}");
+        drop(rx);
+        let end = tokio::time::timeout(Duration::from_secs(10), run).await;
+        assert!(end.expect("ends at shutdown").is_err());
     }
 
     #[test]

@@ -722,10 +722,26 @@ async fn doctor(cfg: &Config) -> anyhow::Result<()> {
             "the web push key loads",
             zephyr::web::push::vapid(cfg, false).is_ok(),
         );
+        if let Some((label, good)) = zephyr::web::fcm::doctor(cfg).await {
+            ok &= check(&label, good);
+        }
+        if let Some((label, good)) = zephyr::web::apns::doctor(cfg).await {
+            ok &= check(&label, good);
+        }
     }
     if let Some(d) = &cfg.discord {
         let label = format!("env {} is set (discord token)", d.token_env);
         ok &= check(&label, env_set(&d.token_env));
+        if let Ok(token) = std::env::var(&d.token_env) {
+            let me = serenity::http::Http::new(&token).get_current_user().await;
+            ok &= match me {
+                Ok(bot) => check(
+                    &format!("discord bot {} answers /users/@me", bot.name),
+                    true,
+                ),
+                Err(e) => check(&format!("discord /users/@me: {e}"), false),
+            };
+        }
     }
     if let Some(t) = &cfg.telegram {
         let label = format!("env {} is set (telegram token)", t.token_env);

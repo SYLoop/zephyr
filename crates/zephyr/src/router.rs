@@ -268,13 +268,45 @@ fn stale(m: &Inbound) -> Option<&str> {
     let at = m.sent_at?;
     let text = m.text.trim();
     let mut words = text.split_whitespace();
-    let late = match words.next()? {
-        "/ok" | "/no" | "/stop" | "/pause" => true,
-        "/vault" => words.next() == Some("grant"),
-        _ => false,
-    };
+    let late = control_word(text).is_some_and(|c| c != "/resume")
+        || match words.next()? {
+            "/ok" | "/no" => true,
+            "/vault" => words.next() == Some("grant"),
+            _ => false,
+        };
     (late && crate::now() - at > STALE_AFTER).then_some(text)
 }
+
+/// `/stop`, `/pause` or `/resume` as the owner may type it on a phone: any case, with words
+/// after it (`/Stop now`), so a kill switch never reaches the agent as a message.
+fn control_word(text: &str) -> Option<&'static str> {
+    let first = text.split_whitespace().next()?;
+    ["/stop", "/pause", "/resume"]
+        .into_iter()
+        .find(|c| first.eq_ignore_ascii_case(c))
+}
+
+/// `/help` on a channel with no help panel: the TUI's list, less what only the TUI does.
+fn help() -> String {
+    const TUI_ONLY: &[&str] = &["/shell", "/copy", "/p", "/focus", "/help", "/quit"];
+    let mut out = String::from("[zephyr] commands:");
+    let mut group = "";
+    for (g, usage, what) in crate::tui::overlays::COMMANDS {
+        let first = usage.split_whitespace().next().unwrap_or("");
+        if *g == "Keys" || !first.starts_with('/') || TUI_ONLY.contains(&first) {
+            continue;
+        }
+        if *g != group {
+            group = g;
+            out.push_str(&format!("\n{g}:"));
+        }
+        out.push_str(&format!("\n{usage} - {what}"));
+    }
+    out
+}
+
+/// How a notice of an undelivered reply begins (`Router::undelivered`).
+const UNDELIVERED: &str = "[zephyr] a reply could not be sent on";
 
 /// How long a reply may be retried: only as long as the platform still dedupes the client id
 /// (or, without one, the adapter remembers what it delivered: `channel::Delivered`).
@@ -869,12 +901,14 @@ impl<'a> Router<'a> {
                     self.tick_actions();
                     // A limit raised over today's spend ends its pause, as midnight does: after
                     // the actions' look, so a delay due meanwhile is asked again, never sent.
-                    if self.store.lift_budget(self.cfg.budget.as_ref()).unwrap_or(false) {
+                    let lifted = self.store.lift_budget(self.cfg.budget.as_ref()).unwrap_or(false);
+                    if lifted {
                         log(self.store.notify_last_owner(BUDGET_LIFTED).map_err(Into::into));
                     }
                     // A budget pause ends at UTC midnight with nothing else to wake the router;
                     // a run in progress reconciles at its settle, a new child when it starts.
-                    let ended = std::mem::replace(&mut was_paused, paused(&self.store));
+                    // A lift counts even when no tick saw the pause it ended.
+                    let ended = std::mem::replace(&mut was_paused, paused(&self.store)) || lifted;
                     if ended && !was_paused && !self.busy && self.child.is_some() {
                         log(self.reconcile(None, false).await);
                     }
@@ -2022,8 +2056,8 @@ impl<'a> Router<'a> {
         if let Some(reply) = self.command(text, (&m.channel, &m.sender)).await {
             return Some(reply);
         }
-        if matches!(text, "/stop" | "/pause" | "/resume") {
-            return Some(self.control(text).await);
+        if let Some(cmd) = control_word(text) {
+            return Some(self.control(cmd).await);
         }
         None
     }
@@ -2281,7 +2315,7 @@ impl<'a> Router<'a> {
             Some(Ok(command)) => format!("[zephyr] {} approved {command}\n{reply}", m.text.trim()),
             _ => reply,
         };
-        let resume = text == "/resume";
+        let resume = control_word(text) == Some("/resume");
         let row = InboxRow {
             id,
             channel: m.channel,
@@ -2897,6 +2931,7 @@ impl<'a> Router<'a> {
         let (cmd, arg) = text.split_once(' ').unwrap_or((text, ""));
         Some(match (cmd, arg.trim()) {
             ("/reload", "") => self.reload().await,
+            ("/help", "") => help(),
             ("/status", "") => self.status(),
             ("/model", "") => self.models(),
             ("/model", model) => self.owner_set("model", model, from.0, |a| a).await,
@@ -5283,6 +5318,7 @@ impl<'a> Router<'a> {
                         "zephyr: reply {} to {} failed for good: {e:#}",
                         row.id, row.channel
                     );
+                    self.undelivered(&row.channel, &msg.text);
                     "failed"
                 }
                 Err(_) => continue, // retried on the next pass
@@ -5295,6 +5331,28 @@ impl<'a> Router<'a> {
                 .map_err(Into::into));
             if let Some(file) = &row.attachment {
                 crate::tools::discard(file);
+            }
+        }
+    }
+
+    /// A reply `channel` never took: every owner elsewhere is told, so it is not lost in
+    /// silence (a refused password, an outage). Never for such a notice itself, which would
+    /// bounce between two channels that are both down.
+    fn undelivered(&self, channel: &str, text: &str) {
+        if text.starts_with(UNDELIVERED) {
+            return;
+        }
+        let start: String = text.chars().take(80).collect();
+        let more = if start.len() < text.len() { "…" } else { "" };
+        let notice = format!(
+            "{UNDELIVERED} {channel} for {} min and was dropped; zephyr doctor checks the \
+             channel. It began: {start}{more}",
+            retry_window(channel) / 60
+        );
+        self.show(&notice, None, None);
+        for (to_channel, id) in owner_targets(&self.cfg, None) {
+            if to_channel != channel {
+                log((self.store.notify(&to_channel, &id, &notice)).map_err(Into::into));
             }
         }
     }

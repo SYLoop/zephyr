@@ -54,6 +54,14 @@ impl Channel for TestChannel {
         {
             return Err(zephyr::channel::Paused.into());
         }
+        // A `fail-<name>` file: the platform refuses every send (a revoked token, an outage).
+        if self
+            .db
+            .with_file_name(format!("fail-{}", self.name))
+            .exists()
+        {
+            anyhow::bail!("refused");
+        }
         // A `stall-<name>` file in the home makes this channel's sends hang, like a stuck client.
         if self
             .db
@@ -188,8 +196,13 @@ impl Gateway {
     /// machine can change.
     async fn wait_reply(&self, has: &str) -> String {
         let found = || self.replies().into_iter().rev().find(|r| r.contains(has));
-        wait(10, || found().is_some()).await;
-        found().unwrap()
+        for _ in 0..200 {
+            if let Some(r) = found() {
+                return r;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("no reply with {has:?} in {:?}", self.replies());
     }
     async fn shutdown(mut self) {
         let _ = self.stop.take().unwrap().send(());
@@ -735,6 +748,26 @@ async fn a_pause_survives_restart() {
     gw.shutdown().await;
 }
 
+/// A phone capitalises and the owner adds words: `/Pause now` and `/RESUME please` are still
+/// the kill switch, never a message for the agent; `/help` lists the commands on any channel.
+#[tokio::test]
+async fn the_kill_switch_takes_any_case_and_trailing_words() {
+    let home = home("pause-case");
+    let gw = start(config(&home));
+    gw.say("m1", "owner", "/Pause now").await;
+    assert_eq!(gw.wait_replies(1).await, [PAUSED]);
+    gw.say("m2", "owner", "/RESUME please").await;
+    assert_eq!(gw.wait_replies(2).await[1], "[zephyr] resumed");
+    gw.say("m3", "owner", "/help").await;
+    let help = &gw.wait_replies(3).await[2];
+    assert!(help.starts_with("[zephyr] commands:"), "{help}");
+    assert!(help.contains("\n/stop - "), "{help}");
+    assert!(help.contains("\n/held - "), "{help}");
+    assert!(!help.contains("/quit") && !help.contains("Ctrl+"), "{help}");
+    assert!(log(&home, "prompt").is_empty(), "none went to the agent");
+    gw.shutdown().await;
+}
+
 #[tokio::test]
 async fn budget_pauses_at_the_limit_and_holds_until_resume() {
     let home = home("budget");
@@ -814,13 +847,20 @@ async fn waiting_messages_go_when_the_budget_pause_ends_at_midnight() {
 async fn a_budget_raised_over_the_spend_lifts_the_pause() {
     let home = home("budget-raised");
     let mut cfg = on_file(&home, "[budget]\ndaily_tokens = 100");
-    cfg.tick = Duration::from_millis(200);
+    // Slower than the pause and the /set together, so no tick sees the pause before its lift.
+    cfg.tick = Duration::from_millis(3000);
     std::fs::write(home.join("usage.json"), r#"{"totalTokens": 120}"#).unwrap();
     let gw = start(cfg);
     gw.say("m1", "owner", "big").await;
     gw.wait_reply(BUDGET_NOTICE).await;
     gw.say("m2", "owner", "held").await;
-    wait(10, || inbox_status(&home, "new") == 1).await;
+    for _ in 0..200 {
+        if inbox_status(&home, "new") == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(inbox_status(&home, "new"), 1, "{:?}", gw.replies());
     gw.say("m3", "owner", "/set budget.daily_tokens 1000").await;
     assert_eq!(
         gw.wait_reply("held").await,
@@ -3669,6 +3709,44 @@ async fn a_web_reply_with_no_web_app_is_settled_not_kept() {
     gw.shutdown().await;
 }
 
+/// A reply a channel never took within its window is dropped, and the owner is told on the
+/// other channels, never on the dead one.
+#[tokio::test]
+async fn a_reply_that_fails_for_good_is_told_on_the_other_channels() {
+    let home = home("failed-for-good");
+    let mut cfg = config(&home);
+    cfg.tick = Duration::from_millis(200);
+    let gw = start_on(cfg, &["chat", "discord"]);
+    wait(10, || !log(&home, "start").is_empty()).await;
+    std::fs::write(home.join("fail-discord"), "").unwrap();
+    let store = Store::open(&home.join("state.db")).unwrap();
+    store
+        .notify("discord", "downer", "the build is green")
+        .unwrap();
+    // Older than Discord's retry window.
+    let db = rusqlite::Connection::open(home.join("state.db")).unwrap();
+    db.execute("UPDATE outbox SET created_at = created_at - 600", [])
+        .unwrap();
+    let told = gw.wait_replies_on("chat", 1).await;
+    assert!(
+        told[0].starts_with("[zephyr] a reply could not be sent on discord for 5 min"),
+        "{told:?}"
+    );
+    assert!(
+        told[0].ends_with("It began: the build is green"),
+        "{told:?}"
+    );
+    let counts = || store.counts().unwrap();
+    let failed = |c: Vec<(String, String, i64)>| {
+        (c.into_iter())
+            .find(|(t, s, _)| t == "outbox" && s == "failed")
+            .map_or(0, |c| c.2)
+    };
+    wait(10, || failed(counts()) == 1).await;
+    assert!(gw.sent["discord"].lock().unwrap().is_empty());
+    gw.shutdown().await;
+}
+
 #[tokio::test]
 async fn the_agent_cannot_run_web_commands() {
     let home = home("gateway-no-web");
@@ -5886,7 +5964,7 @@ const VAULT: &str = r#"[[login]]
 name = "github"
 site = "https://github.com"
 username = "aiden"
-password = "example-test-password"
+password = "fixture-s3cr3t-7Qz"
 
 [[token]]
 name = "GH_TOKEN"
@@ -7769,8 +7847,8 @@ async fn stop_denies_a_waiting_click() {
 async fn the_vaults_fill_runs_the_real_browser_by_its_path() {
     let (home, cfg) = browser_home("vault-real-browser", "https://github.com/login");
     let vault = VAULT.replace(
-        "password = \"hunter2-secret\"\n",
-        "password = \"hunter2-secret\"\ngranted = true\n",
+        "password = \"fixture-s3cr3t-7Qz\"\n",
+        "password = \"fixture-s3cr3t-7Qz\"\ngranted = true\n",
     );
     std::fs::write(home.join("vault.toml"), vault).unwrap();
     let gw = start(cfg);
@@ -7783,10 +7861,10 @@ async fn the_vaults_fill_runs_the_real_browser_by_its_path() {
     );
     // The password reached the browser on standard input: it is in no process's arguments,
     // which any uid can read.
-    assert_eq!(typed(&home), ["fill #pw hunter2-secret"]);
+    assert_eq!(typed(&home), ["fill #pw fixture-s3cr3t-7Qz"]);
     let argv = browser_argv(&home);
     assert!(
-        !argv.iter().any(|l| l.contains("hunter2-secret")),
+        !argv.iter().any(|l| l.contains("fixture-s3cr3t-7Qz")),
         "{argv:?}"
     );
     assert!(
@@ -7802,8 +7880,8 @@ async fn the_vaults_fill_runs_the_real_browser_by_its_path() {
 async fn a_logins_ref_and_shadow_selectors_go_to_the_browsers_own_fill() {
     let (home, cfg) = browser_home("vault-fill-refs", "https://github.com/login");
     let vault = VAULT.replace(
-        "password = \"hunter2-secret\"\n",
-        "password = \"hunter2-secret\"\ngranted = true\n",
+        "password = \"fixture-s3cr3t-7Qz\"\n",
+        "password = \"fixture-s3cr3t-7Qz\"\ngranted = true\n",
     );
     std::fs::write(home.join("vault.toml"), vault).unwrap();
     let gw = start(cfg);
@@ -7818,7 +7896,7 @@ async fn a_logins_ref_and_shadow_selectors_go_to_the_browsers_own_fill() {
         typed(&home),
         [
             "fill @e2 aiden",
-            "fill css=login-form >> internal:shadow=input#pw hunter2-secret"
+            "fill css=login-form >> internal:shadow=input#pw fixture-s3cr3t-7Qz"
         ]
     );
     // agent-browser's own `fill`, in the main frame: not a script's `querySelector`.
@@ -7831,7 +7909,7 @@ async fn a_logins_ref_and_shadow_selectors_go_to_the_browsers_own_fill() {
     assert!(
         !argv
             .iter()
-            .any(|l| l.contains("hunter2-secret") || l.contains("aiden")),
+            .any(|l| l.contains("fixture-s3cr3t-7Qz") || l.contains("aiden")),
         "{argv:?}"
     );
     gw.shutdown().await;
@@ -7843,8 +7921,8 @@ async fn a_logins_ref_and_shadow_selectors_go_to_the_browsers_own_fill() {
 async fn a_login_is_never_typed_into_a_page_that_left_the_site() {
     let (home, cfg) = browser_home("vault-fill-moved", "https://github.com/login");
     let vault = VAULT.replace(
-        "password = \"hunter2-secret\"\n",
-        "password = \"hunter2-secret\"\ngranted = true\n",
+        "password = \"fixture-s3cr3t-7Qz\"\n",
+        "password = \"fixture-s3cr3t-7Qz\"\ngranted = true\n",
     );
     std::fs::write(home.join("vault.toml"), vault).unwrap();
     std::fs::write(
@@ -7889,8 +7967,8 @@ async fn a_login_is_never_typed_into_a_page_that_left_the_site() {
 async fn a_login_goes_to_the_main_frame_whatever_frame_was_selected() {
     let (home, cfg) = browser_home("vault-fill-frame", "https://github.com/login");
     let vault = VAULT.replace(
-        "password = \"hunter2-secret\"\n",
-        "password = \"hunter2-secret\"\ngranted = true\n",
+        "password = \"fixture-s3cr3t-7Qz\"\n",
+        "password = \"fixture-s3cr3t-7Qz\"\ngranted = true\n",
     );
     std::fs::write(home.join("vault.toml"), vault).unwrap();
     std::fs::write(home.join("ab-frame"), "https://evil.example").unwrap();
@@ -7910,8 +7988,8 @@ async fn a_login_goes_to_the_main_frame_whatever_frame_was_selected() {
 async fn a_refused_login_fill_does_not_echo_the_browsers_error() {
     let (home, cfg) = browser_home("vault-fill-refused", "https://github.com/login");
     let vault = VAULT.replace(
-        "password = \"hunter2-secret\"\n",
-        "password = \"hunter2-secret\"\ngranted = true\n",
+        "password = \"fixture-s3cr3t-7Qz\"\n",
+        "password = \"fixture-s3cr3t-7Qz\"\ngranted = true\n",
     );
     std::fs::write(home.join("vault.toml"), vault).unwrap();
     std::fs::write(

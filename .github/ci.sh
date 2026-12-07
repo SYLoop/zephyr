@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# What the workflows run (README "CI"), so placement and the checks live in one place:
+# What the workflows run (docs/maintainers.md "CI"), so placement and the checks live in one place:
 #   .github/ci.sh plan          where jobs go, from repo variable ZEPHYR_CI (both|local|hosted)
 #   .github/ci.sh skip          why this ci run needs no checks (docs only, or main's merge of a
 #                               PR that already passed on the same tree); nothing when it does

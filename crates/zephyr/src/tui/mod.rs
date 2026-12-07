@@ -6,7 +6,7 @@ mod chrome;
 mod conn;
 mod files;
 mod history;
-mod overlays;
+pub(crate) mod overlays;
 mod settings_panel;
 mod shell;
 mod theme;
