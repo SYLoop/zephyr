@@ -57,6 +57,7 @@ export function Chat({ v }: { v: V }) {
   const [draft, setDraftState] = useState(kept);
   const setDraft = (t: string) => setDraftState((kept = t));
   const [inputH, setInputH] = useState(44);
+  const [focused, setFocused] = useState(false);
   const lastY = useRef(0);
   const list = useRef<FlatList<Item>>(null);
   const input = useRef<TextInput>(null);
@@ -71,6 +72,12 @@ export function Chat({ v }: { v: V }) {
     setDraft('');
     atEnd.current = true; // your own message is followed to the end
     if (!(await session.send(text)) && !kept) setDraft(text);
+  };
+  // A frame later as well: a virtualised list can still be laying out rows it just measured.
+  const follow = () => {
+    if (!atEnd.current) return;
+    list.current?.scrollToEnd({ animated: false });
+    requestAnimationFrame(() => atEnd.current && list.current?.scrollToEnd({ animated: false }));
   };
   // Only the daemon's notices (as after /new) still count as an empty conversation: they show above the greeting.
   const empty = !v.items.some((i) => i.kind === 'user' || i.kind === 'agent');
@@ -122,16 +129,19 @@ export function Chat({ v }: { v: V }) {
             else if (o.y < lastY.current - 4) atEnd.current = false;
             lastY.current = o.y;
           }}
-          onContentSizeChange={() => { if (atEnd.current) list.current?.scrollToEnd({ animated: false }); }}
+          onContentSizeChange={follow}
+          onLayout={follow}
         />
       )}
       {mine.length > 0 && <Muted style={{ paddingHorizontal: 16 }}>{clean(mine.length + ' queued: ' + (mine[0]?.preview ?? ''))}</Muted>}
       <View style={{ padding: 12 }}>
-      <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8, backgroundColor: c.panel, borderRadius: radius.pill, padding: 6, maxWidth: 760, width: '100%', alignSelf: 'center' }}>
+      <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8, backgroundColor: c.panel, borderRadius: radius.pill, padding: 6, borderWidth: 1, borderColor: focused ? c.accent : 'transparent', maxWidth: 760, width: '100%', alignSelf: 'center' }}>
         <TextInput
           ref={input}
           accessibilityLabel="message"
-          style={{ flex: 1, maxHeight: 160, minHeight: 44, paddingHorizontal: 12, paddingVertical: 10, color: c.text, fontSize: 16, textAlignVertical: 'top', ...(Platform.OS === 'web' ? { height: Math.min(160, inputH) } : null) }}
+          style={{ flex: 1, maxHeight: 160, minHeight: 44, paddingHorizontal: 12, paddingVertical: 10, color: c.text, fontSize: 16, textAlignVertical: 'top', ...(Platform.OS === 'web' ? ({ height: Math.min(160, inputH), outlineStyle: 'none' } as object) : null) }}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
           onContentSizeChange={(e) => setInputH(Math.max(44, e.nativeEvent.contentSize.height))}
           value={draft}
           onChangeText={setDraft}

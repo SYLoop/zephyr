@@ -43,7 +43,7 @@ export function Settings({ v }: { v: V }) {
         <View style={[cell, { flexDirection: 'row', alignItems: 'center', gap: 12 }]}>
           <View style={{ flex: 1, gap: 2 }}>
             <Text style={s.text}>Notifications</Text>
-            <Muted>{built ? (v.pushOn ? 'on' : 'off') : 'off: this build has no google-services.json (see mobile/README.md, "Enable push")'}</Muted>
+            <Muted>{built ? (v.pushOn ? 'on' : 'off') : 'off: this copy of the app was built without push (mobile/README.md, "Enable push", says how to add it)'}</Muted>
           </View>
           {built && !v.pushOn && <Button title="Turn notifications on" onPress={() => void session.enablePush().then(setPushNote)} />}
           {built && v.pushOn && <Button title="Turn notifications off" onPress={() => void session.disablePush()} />}
@@ -51,12 +51,12 @@ export function Settings({ v }: { v: V }) {
       </View>
       <Note>{pushNote}</Note>
       <View style={{ gap: 8, marginTop: 16 }}>
-        <Button title="Sign out" onPress={() => void session.signOut()} />
+        <Button title="Sign out" onPress={() => void session.signOut()} hint="Ends this session; sign in again with this phone's passkey" />
         <Pressable accessibilityRole="button" accessibilityLabel="Forget this phone" onPress={forget} style={({ pressed }) => [s.btn, pressed && { opacity: 0.7 }]}>
           <Text style={[s.btnText, { color: c.danger }]}>Forget this phone</Text>
         </Pressable>
       </View>
-      <Muted style={{ marginTop: 8, marginLeft: 4 }}>Forgetting deletes this phone's key; remove it on the daemon with /web rm NAME.</Muted>
+      <Muted style={{ marginTop: 8, marginLeft: 4 }}>Sign out ends this session; you sign in again with the same passkey. Forgetting deletes this phone's key: to also remove it from zephyr, run /web rm NAME in zephyr chat.</Muted>
       <Note>{note}</Note>
       {(settings?.sections || []).map((sec: any) => (
         <View key={sec.name}>

@@ -15,6 +15,7 @@ function CardSheet({ p, onClose }: { p: Proposal; onClose: () => void }) {
   const shown = useRef({ hash: cardHash(p), parts: sheetParts(p) }).current;
   const [note, setNote] = useState('');
   const [stale, setStale] = useState(false);
+  const [done, setDone] = useState(false);
   const [busy, setBusy] = useState(false);
   const [reason, setReason] = useState(false);
   const v = session.getView();
@@ -29,6 +30,7 @@ function CardSheet({ p, onClose }: { p: Proposal; onClose: () => void }) {
     const r = await session.decide(p, verb);
     setBusy(false);
     if (r.ok) setStale(true);
+    setDone(r.ok);
     setNote(r.text);
     (closeRef.current as unknown as HTMLElement | null)?.focus?.();
   };
@@ -37,7 +39,7 @@ function CardSheet({ p, onClose }: { p: Proposal; onClose: () => void }) {
     <Modal visible animationType="slide" onRequestClose={onClose} transparent={false}>
       <SafeAreaView style={{ flex: 1, backgroundColor: c.bg }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingTop: 8 }}>
-          <Text accessibilityRole="header" style={{ color: c.text, fontSize: 18, fontWeight: '600', flex: 1 }}>{`#${p.id}${left}`}</Text>
+          <Text accessibilityRole="header" style={{ color: c.text, fontSize: 18, fontWeight: '600', flex: 1 }}>{`#${p.id}${done ? ' · handled' : left}`}</Text>
           <Pressable ref={closeRef} accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} style={{ width: TARGET, height: TARGET, borderRadius: TARGET / 2, backgroundColor: c.panel, justifyContent: 'center', alignItems: 'center' }}>
             <CloseIcon />
           </Pressable>
@@ -53,9 +55,14 @@ function CardSheet({ p, onClose }: { p: Proposal; onClose: () => void }) {
             </View>
           )}
           {changed && !stale && <Note>this card changed or was handled; close and look again</Note>}
-          <Note>{note}</Note>
+          {done ? (
+            <Text accessibilityRole="alert" style={{ color: c.accent, fontSize: 16, fontWeight: '600' }}>{'✓ ' + note}</Text>
+          ) : (
+            <Note>{note}</Note>
+          )}
         </ScrollView>
         <View style={{ gap: 8, padding: 16, borderTopWidth: 1, borderTopColor: c.line, backgroundColor: c.bg }}>
+          <Muted>Approving asks for your fingerprint, face or screen lock. Denying needs none and tells the agent no.</Muted>
           <Button primary title="Approve" disabled={off} onPress={() => void act('ok')} label="Approve" hint="Asks for your fingerprint, face or screen lock" />
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
             <Button title="Approve once" style={{ flex: 1 }} hidden={!p.once} disabled={off} onPress={() => void act('once')} />

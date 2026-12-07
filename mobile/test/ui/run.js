@@ -143,6 +143,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
     step('cancelled prompt: nothing approved');
 
     // ---- a draft survives a visit to another screen ----
+    await go('Chat');
     await page.getByRole('textbox', { name: 'message' }).fill('half-written thought');
     await go('Activity');
     await go('Chat');
@@ -156,7 +157,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
     await page.getByText('daily review').waitFor();
     await shot('11-activity');
     await go('Settings');
-    await page.getByText('this build has no google-services.json', { exact: false }).waitFor();
+    await page.getByText('built without push', { exact: false }).waitFor();
     await shot('12-settings');
     // Forget this phone asks first; dismissing it keeps the phone signed in.
     let asked = 0;

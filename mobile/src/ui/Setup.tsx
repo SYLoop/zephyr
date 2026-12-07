@@ -56,12 +56,13 @@ export function Setup({ v }: { v: V }) {
       </View>
       {lock !== 'ready' && <Note>{lock === 'none_enrolled' ? 'Set a passcode or screen lock in this phone\'s settings first; the passkey needs one.' : 'This phone cannot verify you with a fingerprint, face or screen lock.'}</Note>}
       <Text style={s.h}>Address of your zephyr</Text>
-      <TextInput accessibilityLabel="zephyr address" style={s.input} value={host} onChangeText={setHost} placeholder="zephyr.your-tailnet.ts.net" placeholderTextColor={c.muted} autoCapitalize="none" autoCorrect={false} keyboardType="url" />
+      <TextInput accessibilityLabel="zephyr address" style={s.input} value={host} onChangeText={setHost} placeholder="e.g. zephyr.your-tailnet.ts.net" placeholderTextColor={c.muted} autoCapitalize="none" autoCorrect={false} keyboardType="url" />
       <Text style={s.h}>One-time code</Text>
-      <TextInput accessibilityLabel="enrolment code" style={s.input} value={code} onChangeText={setCode} placeholder="ABCD-1234" placeholderTextColor={c.muted} autoCapitalize="characters" autoCorrect={false} />
+      <TextInput accessibilityLabel="enrolment code" style={s.input} value={code} onChangeText={setCode} placeholder="e.g. ABCD-1234" placeholderTextColor={c.muted} autoCapitalize="characters" autoCorrect={false} />
       <Text style={s.h}>Name for this phone (optional)</Text>
-      <TextInput accessibilityLabel="device name" style={s.input} value={name} onChangeText={setName} placeholder="phone" placeholderTextColor={c.muted} autoCapitalize="none" autoCorrect={false} />
+      <TextInput accessibilityLabel="device name" style={s.input} value={name} onChangeText={setName} placeholder="e.g. phone" placeholderTextColor={c.muted} autoCapitalize="none" autoCorrect={false} />
       <Note>{v.note}</Note>
+      {/code/.test(v.note) && <Muted>A code works once and expires: run /web enrol phone in zephyr chat for a new one.</Muted>}
       <View style={{ marginTop: 8 }}>
         <Button primary title={v.busy ? 'Adding…' : 'Add this phone'} disabled={v.busy || lock === 'none'} onPress={() => void session.enrol(host, code, name)} />
       </View>
