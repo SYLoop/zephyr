@@ -196,8 +196,13 @@ impl Gateway {
     /// machine can change.
     async fn wait_reply(&self, has: &str) -> String {
         let found = || self.replies().into_iter().rev().find(|r| r.contains(has));
-        wait(10, || found().is_some()).await;
-        found().unwrap()
+        for _ in 0..200 {
+            if let Some(r) = found() {
+                return r;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("no reply with {has:?} in {:?}", self.replies());
     }
     async fn shutdown(mut self) {
         let _ = self.stop.take().unwrap().send(());
@@ -848,7 +853,13 @@ async fn a_budget_raised_over_the_spend_lifts_the_pause() {
     gw.say("m1", "owner", "big").await;
     gw.wait_reply(BUDGET_NOTICE).await;
     gw.say("m2", "owner", "held").await;
-    wait(10, || inbox_status(&home, "new") == 1).await;
+    for _ in 0..200 {
+        if inbox_status(&home, "new") == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(inbox_status(&home, "new"), 1, "{:?}", gw.replies());
     gw.say("m3", "owner", "/set budget.daily_tokens 1000").await;
     assert_eq!(
         gw.wait_reply("held").await,
