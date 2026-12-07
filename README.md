@@ -670,10 +670,11 @@ that your other channels could approve too. A payment, or anything that loosens 
 setting, opens the app, where approving takes your passkey. Up to 10 devices; `/web rm NAME`
 removes a passkey's devices with it. Swiping a card's notification away denies it, on Android only.
 
-**Android app.** `mobile/` is a native Android app (Expo, React Native) for the same screens:
-chat, approvals, activity. It is its own passkey: `/web enrol phone` gives the code, and the phone
-makes a P-256 key in its Keystore that signs only after a fingerprint, face or screen lock, for
-each sign-in and approval. Build and test steps are in `mobile/README.md`; iOS is not done yet.
+**Phone app (Android and iOS).** `mobile/` is a native app (Expo, React Native) for the same
+screens: chat, approvals, activity. It is its own passkey: `/web enrol phone` gives the code, and
+the phone makes a P-256 key in its Keystore (Android) or Secure Enclave (iOS) that signs only after
+a fingerprint, face or screen lock, for each sign-in and approval. Build and test steps are in
+`mobile/README.md`.
 
 **Android app notifications (FCM).** The native Android app gets the same pushes through Firebase
 Cloud Messaging. The message is encrypted for the app the way a web push is; Google carries
@@ -683,6 +684,15 @@ settings, Service accounts, generate a private key (a JSON file); then on the ho
 hidden prompt (the file needs `project_id`, `client_email` and `private_key`). `zephyr doctor`
 checks that Google gives the account an access token. Without the service, the app's
 subscriptions are kept and nothing is sent to them.
+
+**iPhone app notifications (APNs).** The daemon sends to Apple itself. The alert says only
+"zephyr: approve #N" or "New reply"; what the card asks and the reply's text never go to Apple, and
+you read them in the app. To enable it: in the Apple Developer site, Keys, make a key with Apple Push
+Notifications service and download its `.p8` file (note its Key ID and your Team ID); then on the
+host run `zephyr vault add service apns --provider apple --account TEAMID.KEYID.io.github.yansigit.zephyr`
+(the last part is the app's bundle id) and paste `base64 -w0 AuthKey_KEYID.p8` at the hidden
+prompt. Development and App Store builds both work: a token the production service does not know
+is tried on Apple's sandbox.
 
 **Take over the desktop.** The menu's **Desktop** screen (there when the agent has a desktop)
 lets you use the agent's screen yourself: tap **Take over** and approve with your passkey. While

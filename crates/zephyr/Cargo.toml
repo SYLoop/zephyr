@@ -31,7 +31,7 @@ hyper = { version = "1", features = ["server", "http1", "client"] }
 tokio-tungstenite = { version = "=0.21.0", default-features = false, features = ["handshake"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 http-body-util = "0.1"
-reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "rustls-tls", "http2"] }
 # The token broker (DESIGN §4.21): its CA, and TLS on both legs of a decrypted host. rustls,
 # tokio-rustls and webpki-roots are already in the tree through reqwest.
 rcgen = "0.14"

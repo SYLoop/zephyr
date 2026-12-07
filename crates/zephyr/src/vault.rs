@@ -216,7 +216,7 @@ pub struct Service {
 }
 
 /// The services a vault may hold, one of each.
-pub const SERVICES: [&str; 3] = ["cards", "calls", "fcm"];
+pub const SERVICES: [&str; 4] = ["cards", "calls", "fcm", "apns"];
 
 impl std::fmt::Debug for Service {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -255,6 +255,7 @@ impl Service {
             "cards" => "link",
             "calls" => "telnyx",
             "fcm" => "google",
+            "apns" => "apple",
             _ => return Err(format!("a service is named {}", SERVICES.join(" or "))),
         };
         if self.provider != provider {
@@ -266,6 +267,18 @@ impl Service {
                 false => {
                     Err("service cards: --from and --public-key are the calls service's".into())
                 }
+            };
+        }
+        if name == "apns" {
+            if !(self.from.is_empty() && self.public_key.is_empty()) {
+                return Err("service apns: only --account and the .p8 key".into());
+            }
+            return match crate::web::apns::Key::parse(&self.account, &self.key) {
+                Ok(_) => Ok(()),
+                Err(why) => Err(format!(
+                    "service apns: --account TEAMID.KEYID.BUNDLEID and the key is the .p8 \
+                     file in base64 (base64 -w0 FILE): {why}"
+                )),
             };
         }
         if name == "fcm" {

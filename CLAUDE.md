@@ -30,7 +30,7 @@ cargo install --path crates/zephyr && zephyr up --build   # build deploy/Dockerf
 deploy/release.sh 0.2.1 | --cli                           # release from a clean main (README "Releasing")
 deploy/runner/start.sh up [N]|down                        # the owner's zephyr-local CI runners (README "CI")
 cargo nextest run --workspace --profile ci   # CI's test job, as .github/ci.sh runs it
-(cd mobile && npm test && npm run test:ui)                # the Android app; mobile/README.md builds the APK
+(cd mobile && npm test && npm run test:ui)                # the phone app; mobile/README.md builds Android and iOS
 deploy/bump-rpi.sh [0.22.0]                               # move every rpi pin; .github/workflows/rpi-bump.yml runs it daily
 ```
 
@@ -217,7 +217,8 @@ shells into the container. In the container it runs the daemon (`run`) and the c
   lockout and `/web`. A decision made in the app is signed over the proposal's digest and its
   card's hash (`zephyr.web_challenge`), and the router compares both again on its loop before
   `/ok`. `push::spawn` posts new cards (`Router::push_cards`) and, while no web socket is open,
-  replies, to the allowlisted push services only; `/api/push/decide` (a notification button)
+  replies, to the allowlisted push services only, or for the phone app (`mobile/`) to FCM
+  (`fcm.rs`, the same sealed body) and APNs (`apns.rs`, an alert with no content); `/api/push/decide` (a notification button)
   approves only what `web` may. The app starts only under the network floor (`web::floored`).
   A command that approves, grants, adds or undoes takes `may_approve` (false on channel `web`)
   and refuses its own verbs with `tools::NEEDS_PASSKEY`: give a new such verb the same check.

@@ -199,6 +199,12 @@ pub struct Config {
     pub fcm_api: String,
     #[serde(skip, default = "fcm_oauth")]
     pub fcm_oauth: String,
+    /// APNs' production and sandbox hosts (the iOS app's push). Not configurable; tests point
+    /// them at a stub.
+    #[serde(skip, default = "apns_api")]
+    pub apns_api: String,
+    #[serde(skip, default = "apns_sandbox_api")]
+    pub apns_sandbox_api: String,
     /// The signal-cli the daemon runs as root, by full path. Not configurable; tests set a fake.
     #[serde(skip, default = "signal_cli")]
     pub signal_cli: PathBuf,
@@ -262,6 +268,14 @@ fn fcm_api() -> String {
 
 fn fcm_oauth() -> String {
     "https://oauth2.googleapis.com/token".into()
+}
+
+fn apns_api() -> String {
+    "https://api.push.apple.com".into()
+}
+
+fn apns_sandbox_api() -> String {
+    "https://api.sandbox.push.apple.com".into()
 }
 
 fn signal_cli() -> PathBuf {
@@ -773,6 +787,8 @@ impl Config {
         self.telegram_api = running.telegram_api.clone();
         self.fcm_api = running.fcm_api.clone();
         self.fcm_oauth = running.fcm_oauth.clone();
+        self.apns_api = running.apns_api.clone();
+        self.apns_sandbox_api = running.apns_sandbox_api.clone();
         self.signal_cli = running.signal_cli.clone();
         self.desktop_hold = running.desktop_hold;
         self.desktop = running.desktop.clone();

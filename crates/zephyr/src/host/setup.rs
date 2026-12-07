@@ -1185,7 +1185,8 @@ pub fn vault(h: &Host, mut a: Args) -> anyhow::Result<()> {
                  [--user U] [--totp] [--host HOST].. [--header HEADER].. | rm NAME | rm service NAME | \
                  revoke NAME [PROGRAM] | add service cards --provider NAME [--account ID] | \
                  add service calls --provider telnyx --account CONNECTION_ID --from +1NUMBER \
-                 --public-key KEY | add service fcm --provider google";
+                 --public-key KEY | add service fcm --provider google | \
+                 add service apns --provider apple --account TEAMID.KEYID.BUNDLEID";
     // Read again after a prompt: the daemon writes this file too (a grant, a bind), and what it
     // wrote while the owner typed must not be undone.
     let read = || -> anyhow::Result<Vault> {

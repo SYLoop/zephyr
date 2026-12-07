@@ -3510,6 +3510,118 @@ async fn without_an_fcm_service_the_subscription_is_kept_and_nothing_is_sent() {
     gw.shutdown().await;
 }
 
+// ---- APNs (the iOS app's push) ----
+
+const APNS_ACCOUNT: &str = "ABCDE12345.KEY0000001.io.github.yansigit.zephyr";
+
+/// A gateway whose vault holds an `apns` service (test key); APNs production is `stub`'s
+/// `/prod`, the sandbox its `/dev`.
+fn apns_gateway(name: &str, stub: &FcmStub) -> Gateway {
+    let home = new_home(name);
+    let key = data_encoding::BASE64.encode(include_bytes!("fixtures/apns-test-key.p8"));
+    let vault = format!(
+        "[[service]]\nname = \"apns\"\nprovider = \"apple\"\naccount = \"{APNS_ACCOUNT}\"\nkey = \"{key}\"\n"
+    );
+    std::fs::write(home.join("vault.toml"), vault).unwrap();
+    let origin = stub.origin.clone();
+    start_in(
+        &home,
+        free_port(),
+        "[approvals]\npreset = \"manual\"\n",
+        move |cfg| {
+            cfg.apns_api = format!("{origin}/prod");
+            cfg.apns_sandbox_api = format!("{origin}/dev");
+        },
+    )
+}
+
+async fn subscribe_apns(gw: &Gateway, cookie: &str, token: &str) {
+    let body = Subscriber::new().subscription(&format!("apns:{token}"));
+    let res = (gw.req(reqwest::Method::POST, "/api/push"))
+        .header("Cookie", cookie)
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 204);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_apns_subscription_gets_an_alert_with_no_content() {
+    let stub = FcmStub::start().await;
+    let gw = apns_gateway("apns-card", &stub);
+    gw.up().await;
+    let cookie = gw.cookie("iphone");
+    let token = "a1".repeat(32);
+    subscribe_apns(&gw, &cookie, &token).await;
+    let id = gw.hold_send();
+    let (path, headers, body) = stub.next().await;
+    assert_eq!(path, format!("/prod/3/device/{token}"));
+    assert_eq!(headers["apns-topic"], "io.github.yansigit.zephyr");
+    assert_eq!(headers["apns-push-type"], "alert");
+    assert_eq!(headers["apns-priority"], "10");
+    assert_eq!(headers["apns-collapse-id"], format!("card-{id}"));
+    // The provider token is the test key's ES256 over Apple's header and claims.
+    let jwt = (headers["authorization"].to_str().unwrap())
+        .strip_prefix("bearer ")
+        .or_else(|| {
+            headers["authorization"]
+                .to_str()
+                .unwrap()
+                .strip_prefix("Bearer ")
+        })
+        .unwrap()
+        .to_string();
+    let parts: Vec<_> = jwt.split('.').collect();
+    let header: Value = serde_json::from_slice(&b64_decode(&json!(parts[0]))).unwrap();
+    assert_eq!(header, json!({"alg": "ES256", "kid": "KEY0000001"}));
+    let sent: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        sent["body"],
+        json!({"kind": "card", "id": id, "quick": true})
+    );
+    assert_eq!(
+        sent["aps"]["alert"]["title"],
+        format!("zephyr: approve #{id}")
+    );
+    assert!(
+        !sent.to_string().contains("a@x.org"),
+        "content leaked: {sent}"
+    );
+    // A reply: a lower priority, its own collapse id, and the same provider token (cached).
+    gw.store().notify("web", "web", "[zephyr] hi").unwrap();
+    let (_, headers, body) = stub.next().await;
+    assert_eq!(headers["apns-priority"], "5");
+    assert_eq!(headers["apns-collapse-id"], "reply");
+    assert!(headers["authorization"].to_str().unwrap().ends_with(&jwt));
+    assert!(!String::from_utf8(body).unwrap().contains("hi"));
+    gw.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bad_apns_token_is_tried_on_the_sandbox_then_dropped() {
+    let stub = FcmStub::start().await;
+    *stub.answer.lock().unwrap() = (400, r#"{"reason":"BadDeviceToken"}"#.into());
+    let gw = apns_gateway("apns-bad", &stub);
+    gw.up().await;
+    let cookie = gw.cookie("iphone");
+    let token = "b2".repeat(32);
+    subscribe_apns(&gw, &cookie, &token).await;
+    gw.hold_send();
+    assert_eq!(stub.next().await.0, format!("/prod/3/device/{token}"));
+    assert_eq!(stub.next().await.0, format!("/dev/3/device/{token}"));
+    let store = gw.store();
+    let deadline = std::time::Instant::now() + WAIT;
+    while !store.pushes().unwrap().is_empty() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the subscription stays"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    gw.shutdown().await;
+}
+
 /// The Android app is its own WebAuthn authenticator: what it builds (mobile/test/vectors,
 /// written by its Jest test) must pass the daemon's own checks, byte for byte.
 #[test]

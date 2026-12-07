@@ -2,6 +2,7 @@
 //! checks Host, Origin and the Tailscale header on every request, serves the embedded files, and
 //! upgrades `/api/ws` into an attach connection on channel `web`. `passkey` and `push` are pure.
 
+pub mod apns;
 pub mod fcm;
 pub mod passkey;
 pub mod push;
