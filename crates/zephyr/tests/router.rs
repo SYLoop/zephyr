@@ -54,6 +54,14 @@ impl Channel for TestChannel {
         {
             return Err(zephyr::channel::Paused.into());
         }
+        // A `fail-<name>` file: the platform refuses every send (a revoked token, an outage).
+        if self
+            .db
+            .with_file_name(format!("fail-{}", self.name))
+            .exists()
+        {
+            anyhow::bail!("refused");
+        }
         // A `stall-<name>` file in the home makes this channel's sends hang, like a stuck client.
         if self
             .db
@@ -3686,6 +3694,44 @@ async fn a_web_reply_with_no_web_app_is_settled_not_kept() {
     };
     wait(10, || outbox("failed") == 1).await;
     assert_eq!(outbox("pending"), 0);
+    gw.shutdown().await;
+}
+
+/// A reply a channel never took within its window is dropped, and the owner is told on the
+/// other channels, never on the dead one.
+#[tokio::test]
+async fn a_reply_that_fails_for_good_is_told_on_the_other_channels() {
+    let home = home("failed-for-good");
+    let mut cfg = config(&home);
+    cfg.tick = Duration::from_millis(200);
+    let gw = start_on(cfg, &["chat", "discord"]);
+    wait(10, || !log(&home, "start").is_empty()).await;
+    std::fs::write(home.join("fail-discord"), "").unwrap();
+    let store = Store::open(&home.join("state.db")).unwrap();
+    store
+        .notify("discord", "downer", "the build is green")
+        .unwrap();
+    // Older than Discord's retry window.
+    let db = rusqlite::Connection::open(home.join("state.db")).unwrap();
+    db.execute("UPDATE outbox SET created_at = created_at - 600", [])
+        .unwrap();
+    let told = gw.wait_replies_on("chat", 1).await;
+    assert!(
+        told[0].starts_with("[zephyr] a reply could not be sent on discord for 5 min"),
+        "{told:?}"
+    );
+    assert!(
+        told[0].ends_with("It began: the build is green"),
+        "{told:?}"
+    );
+    let counts = || store.counts().unwrap();
+    let failed = |c: Vec<(String, String, i64)>| {
+        (c.into_iter())
+            .find(|(t, s, _)| t == "outbox" && s == "failed")
+            .map_or(0, |c| c.2)
+    };
+    wait(10, || failed(counts()) == 1).await;
+    assert!(gw.sent["discord"].lock().unwrap().is_empty());
     gw.shutdown().await;
 }
 

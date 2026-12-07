@@ -305,6 +305,9 @@ fn help() -> String {
     out
 }
 
+/// How a notice of an undelivered reply begins (`Router::undelivered`).
+const UNDELIVERED: &str = "[zephyr] a reply could not be sent on";
+
 /// How long a reply may be retried: only as long as the platform still dedupes the client id
 /// (or, without one, the adapter remembers what it delivered: `channel::Delivered`).
 pub fn retry_window(channel: &str) -> i64 {
@@ -5313,6 +5316,7 @@ impl<'a> Router<'a> {
                         "zephyr: reply {} to {} failed for good: {e:#}",
                         row.id, row.channel
                     );
+                    self.undelivered(&row.channel, &msg.text);
                     "failed"
                 }
                 Err(_) => continue, // retried on the next pass
@@ -5325,6 +5329,28 @@ impl<'a> Router<'a> {
                 .map_err(Into::into));
             if let Some(file) = &row.attachment {
                 crate::tools::discard(file);
+            }
+        }
+    }
+
+    /// A reply `channel` never took: every owner elsewhere is told, so it is not lost in
+    /// silence (a refused password, an outage). Never for such a notice itself, which would
+    /// bounce between two channels that are both down.
+    fn undelivered(&self, channel: &str, text: &str) {
+        if text.starts_with(UNDELIVERED) {
+            return;
+        }
+        let start: String = text.chars().take(80).collect();
+        let more = if start.len() < text.len() { "…" } else { "" };
+        let notice = format!(
+            "{UNDELIVERED} {channel} for {} min and was dropped; zephyr doctor checks the \
+             channel. It began: {start}{more}",
+            retry_window(channel) / 60
+        );
+        self.show(&notice, None, None);
+        for (to_channel, id) in owner_targets(&self.cfg, None) {
+            if to_channel != channel {
+                log((self.store.notify(&to_channel, &id, &notice)).map_err(Into::into));
             }
         }
     }
