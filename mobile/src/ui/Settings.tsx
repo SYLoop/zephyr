@@ -1,17 +1,14 @@
 import React, { useEffect, useState } from 'react';
-import { Alert, Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import { Alert, Platform, ScrollView, View } from 'react-native';
 import { said } from '../api';
 import { availability } from '../keystore';
 import { clean } from '../markdown';
 import { pushBuilt } from '../push';
 import { session, View as V } from '../session';
-import { c, radius } from '../theme';
-import { Button, Muted, Note, s } from './kit';
+import { c } from '../theme';
+import { Button, Group, Heading, Muted, Note, Row } from './kit';
 
-const card = { backgroundColor: c.panel, borderRadius: radius.card, overflow: 'hidden' as const };
-const cell = { paddingVertical: 14, paddingHorizontal: 16, gap: 2 };
-const divider = { height: 1, backgroundColor: c.line };
-
+const small = { height: 36, paddingHorizontal: 14 };
 const forget = () => {
   const go = () => void session.forget();
   const msg = "This deletes this phone's key. Remove it on the daemon with /web rm NAME.";
@@ -34,44 +31,39 @@ export function Settings({ v }: { v: V }) {
   const built = pushBuilt();
   return (
     <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 32 }}>
-      <Text style={s.h}>This phone</Text>
-      <View style={card}>
-        <View style={cell}><Text style={s.text}>{v.host}</Text><Muted>{v.linked ? 'connected' : 'not connected'}</Muted></View>
-        <View style={divider} />
-        <View style={cell}><Text style={s.text}>Passkey</Text><Muted>{`hardware-backed key; screen lock check: ${availability()}`}</Muted></View>
-        <View style={divider} />
-        <View style={[cell, { flexDirection: 'row', alignItems: 'center', gap: 12 }]}>
-          <View style={{ flex: 1, gap: 2 }}>
-            <Text style={s.text}>Notifications</Text>
-            <Muted>{built ? (v.pushOn ? 'on' : 'off') : 'off: this copy of the app was built without push (mobile/README.md, "Enable push", says how to add it)'}</Muted>
-          </View>
-          {built && !v.pushOn && <Button title="Turn notifications on" onPress={() => void session.enablePush().then(setPushNote)} />}
-          {built && v.pushOn && <Button title="Turn notifications off" onPress={() => void session.disablePush()} />}
-        </View>
-      </View>
+      <Heading>This phone</Heading>
+      <Group>
+        <Row icon="phone" title={v.host} subtitle={v.linked ? 'connected' : 'not connected'} />
+        <Row icon="key" title="Passkey" subtitle={`hardware-backed key; screen lock check: ${availability()}`} />
+        <Row
+          icon="bell"
+          title="Notifications"
+          subtitle={built ? (v.pushOn ? 'on' : 'off') : 'off: this copy of the app was built without push (mobile/README.md, "Enable push", says how to add it)'}
+          trailing={
+            <>
+              {built && !v.pushOn && <Button title="Turn notifications on" style={small} onPress={() => void session.enablePush().then(setPushNote)} />}
+              {built && v.pushOn && <Button title="Turn notifications off" style={small} onPress={() => void session.disablePush()} />}
+            </>
+          }
+        />
+      </Group>
       <Note>{pushNote}</Note>
-      <View style={{ gap: 8, marginTop: 16 }}>
-        <Button title="Sign out" onPress={() => void session.signOut()} hint="Ends this session; sign in again with this phone's passkey" />
-        <Pressable accessibilityRole="button" accessibilityLabel="Forget this phone" onPress={forget} style={({ pressed }) => [s.btn, pressed && { opacity: 0.7 }]}>
-          <Text style={[s.btnText, { color: c.danger }]}>Forget this phone</Text>
-        </Pressable>
+      <View style={{ marginTop: 16 }}>
+        <Group>
+          <Row icon="logout" title="Sign out" label="Sign out" onPress={() => void session.signOut()} />
+          <Row icon="trash" iconColor={c.danger} titleColor={c.danger} title="Forget this phone" label="Forget this phone" onPress={forget} />
+        </Group>
       </View>
-      <Muted style={{ marginTop: 8, marginLeft: 4 }}>Sign out ends this session; you sign in again with the same passkey. Forgetting deletes this phone's key: to also remove it from zephyr, run /web rm NAME in zephyr chat.</Muted>
+      <Muted style={{ marginTop: 8, marginLeft: 16 }}>Sign out ends this session; you sign in again with the same passkey. Forgetting deletes this phone's key: to also remove it from zephyr, run /web rm NAME in zephyr chat.</Muted>
       <Note>{note}</Note>
       {(settings?.sections || []).map((sec: any) => (
         <View key={sec.name}>
-          <Text style={s.h}>{clean(String(sec.name))}</Text>
-          <View style={card}>
-            {(sec.settings || []).map((row: any, i: number) => (
-              <View key={row.key}>
-                {i > 0 && <View style={divider} />}
-                <View style={cell}>
-                  <Text style={s.text}>{clean(String(row.label))}</Text>
-                  <Muted>{clean(`${row.value === null || row.value === undefined ? 'unset' : row.value} · ${row.source}`)}</Muted>
-                </View>
-              </View>
+          <Heading>{clean(String(sec.name))}</Heading>
+          <Group>
+            {(sec.settings || []).map((row: any) => (
+              <Row key={row.key} title={clean(String(row.label))} subtitle={clean(`${row.value === null || row.value === undefined ? 'unset' : row.value} · ${row.source}`)} />
             ))}
-          </View>
+          </Group>
         </View>
       ))}
     </ScrollView>

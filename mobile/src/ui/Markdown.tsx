@@ -1,20 +1,27 @@
 import React from 'react';
-import { Linking, Text, View } from 'react-native';
-import { blocks, Span } from '../markdown';
-import { c, mono } from '../theme';
-import { s } from './kit';
+import { Linking, ScrollView, Text, View } from 'react-native';
+import { blocks, Block, Span } from '../markdown';
+import { c, mono, type } from '../theme';
 
 const host = (url: string) => url.replace(/^https?:\/\//, '').split(/[/?#]/)[0];
+const body = { ...type.body, color: c.text };
 
-function Spans({ spans }: { spans: Span[] }) {
+function Spans({ spans, style }: { spans: Span[]; style?: object }) {
   return (
-    <Text style={s.text} selectable>
+    <Text style={[body, style]} selectable>
       {spans.map((sp, i) => {
-        if (sp.t === 'code') return <Text key={i} style={{ fontFamily: mono, backgroundColor: c.panel }}>{sp.text}</Text>;
+        if (sp.t === 'code') return <Text key={i} style={{ fontFamily: mono, fontSize: 15, backgroundColor: c.panel }}>{` ${sp.text} `}</Text>;
         if (sp.t === 'bold') return <Text key={i} style={{ fontWeight: '700' }}>{sp.text}</Text>;
+        if (sp.t === 'italic') return <Text key={i} style={{ fontStyle: 'italic' }}>{sp.text}</Text>;
+        if (sp.t === 'strike') return <Text key={i} style={{ textDecorationLine: 'line-through' }}>{sp.text}</Text>;
         if (sp.t === 'link') {
           return (
-            <Text key={i} accessibilityRole="link" style={{ color: c.accent, textDecorationLine: 'underline' }} onPress={() => void Linking.openURL(sp.href!)}>
+            <Text
+              key={i}
+              accessibilityRole="link"
+              style={{ color: c.accent, textDecorationLine: 'underline', textDecorationStyle: 'dotted', textDecorationColor: c.accent }}
+              onPress={() => void Linking.openURL(sp.href!)}
+            >
               {sp.text}
               {/* A label can name another site than its link opens: show where it goes. */}
               {sp.text === sp.href ? null : <Text style={{ color: c.muted, textDecorationLine: 'none' }}>{` (${host(sp.href!)})`}</Text>}
@@ -27,19 +34,74 @@ function Spans({ spans }: { spans: Span[] }) {
   );
 }
 
-/** Agent text: prose with `code`, **bold** and links, and fenced code in a scrollable box. Never HTML. */
+const IND = 24; // hanging indent: marker column width, dp
+
+function Bullet({ level, n }: { level: number; n?: number }) {
+  const box = { width: IND, height: body.lineHeight, justifyContent: 'center' as const, alignItems: 'flex-start' as const };
+  if (n !== undefined) return <View style={box}><Text style={body}>{`${n}.`}</Text></View>;
+  const ring = level === 0 ? { borderWidth: 1.5, borderColor: c.text } : { backgroundColor: c.text };
+  return <View style={box}><View style={[{ width: level === 0 ? 6 : 4, height: level === 0 ? 6 : 4, borderRadius: 3 }, ring]} /></View>;
+}
+
+function Table({ head, rows }: { head: Span[][]; rows: Span[][][] }) {
+  const cell = (spans: Span[], j: number, bold: boolean) => (
+    <View key={j} style={{ minWidth: 96, maxWidth: 220, paddingVertical: 6, paddingHorizontal: 10 }}>
+      <Spans spans={spans} style={{ ...type.small, ...(bold ? { fontWeight: '600' } : null) }} />
+    </View>
+  );
+  return (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+      <View style={{ borderColor: c.line, borderWidth: 1, borderRadius: 12, overflow: 'hidden' }}>
+        <View style={{ flexDirection: 'row', backgroundColor: c.panel }}>{head.map((h, j) => cell(h, j, true))}</View>
+        {rows.map((r, i) => (
+          <View key={i} style={{ flexDirection: 'row', borderTopWidth: 1, borderTopColor: c.line }}>{r.map((x, j) => cell(x, j, false))}</View>
+        ))}
+      </View>
+    </ScrollView>
+  );
+}
+
+function Item({ b, i }: { b: Block; i: number }) {
+  switch (b.t) {
+    case 'prose':
+      return <Spans spans={b.spans} />;
+    case 'heading':
+      return <Spans spans={b.spans} style={{ ...(b.level === 1 ? type.h1 : type.h2), ...(b.level === 3 ? { fontSize: 17, lineHeight: 26 } : null), fontWeight: '700', marginTop: i === 0 ? 0 : 6 }} />;
+    case 'list':
+      return (
+        <View style={{ gap: 8 }}>
+          {b.items.map((it, k) => (
+            <View key={k} style={{ flexDirection: 'row', paddingLeft: it.level * IND }}>
+              <Bullet level={it.level} n={it.n} />
+              <View style={{ flex: 1 }}><Spans spans={it.spans} /></View>
+            </View>
+          ))}
+        </View>
+      );
+    case 'quote':
+      return (
+        <View style={{ borderLeftWidth: 3, borderLeftColor: c.line, paddingLeft: 12 }}>
+          <Spans spans={b.spans} style={{ color: c.muted }} />
+        </View>
+      );
+    case 'rule':
+      return <View style={{ height: 1, backgroundColor: c.line }} />;
+    case 'table':
+      return <Table head={b.head} rows={b.rows} />;
+    case 'code':
+      return (
+        <ScrollView horizontal style={{ backgroundColor: c.panel, borderRadius: 12 }} contentContainerStyle={{ padding: 12 }}>
+          <Text selectable style={{ color: c.text, fontFamily: mono, fontSize: 14 }}>{b.text}</Text>
+        </ScrollView>
+      );
+  }
+}
+
+/** Agent text: headings, lists, quotes, rules, tables, code and inline styles. Never HTML. */
 export function Markdown({ text }: { text: string }) {
   return (
-    <View style={{ gap: 8 }}>
-      {blocks(text).map((b, i) =>
-        b.t === 'prose' ? (
-          <Spans key={i} spans={b.spans} />
-        ) : (
-          <View key={i} style={{ backgroundColor: c.panel, borderColor: c.line, borderWidth: 1, borderRadius: 8, padding: 10 }}>
-            <Text selectable style={{ color: c.text, fontFamily: mono, fontSize: 14 }}>{b.text}</Text>
-          </View>
-        ),
-      )}
+    <View style={{ gap: 12 }}>
+      {blocks(text).map((b, i) => <Item key={i} b={b} i={i} />)}
     </View>
   );
 }

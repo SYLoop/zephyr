@@ -1,6 +1,13 @@
 // A stand-in daemon for the UI test: serves the exported web build and speaks the same HTTP
 // routes and WebSocket JSON-RPC as crates/zephyr/src/web/*.rs and attach.rs, and verifies
 // passkeys by the same rules as passkey.rs (rpIdHash, origin, UP+UV(+AT), ES256, counter).
+//
+// Test-only surface: /__test/state (everything recorded: prompts, decided, keys, model, failures),
+// /__test/drop|allow|expire (socket and cookie faults), /__test/history?n=K (long transcript),
+// /__test/propose (a waiting approval). Slash commands (/new /model X /compact /retry /undo
+// /pause /resume) are recorded in `prompts` and answered with a zephyr_reply, no run, like the
+// daemon; `/model X` also sets st.model, which the next snapshot carries. zephyr.models lists
+// test-model and other-model.
 'use strict';
 const http = require('node:http');
 const fs = require('node:fs');
@@ -17,7 +24,7 @@ function createStub({ dist, port = 0 }) {
   const st = {
     host: '', code: 'ABCD-1234', challenges: new Map(), signs: new Map(), keys: [], cookies: new Set(),
     sockets: new Set(), blocked: false, proposals: [], decided: [], prompts: [], loginCount: 0, busy: false,
-    stopped: 0, log: [], failures: [],
+    stopped: 0, log: [], model: 'test-model', failures: [],
     history: [{ role: 'user', content: 'earlier question', origin: { channel: 'chat' } }, { role: 'assistant', content: [{ type: 'text', text: 'earlier answer' }] }],
   };
   const fail = (m) => { st.failures.push(m); return m; };
@@ -68,7 +75,7 @@ function createStub({ dist, port = 0 }) {
   const readBody = (req) => new Promise((ok) => { let s = ''; req.on('data', (d) => (s += d)); req.on('end', () => ok(s ? JSON.parse(s) : {})); });
 
   const snapshot = () => ({
-    model: 'test-model', paused: false, proposals: st.proposals.length, queue: [], jobs: [{ name: 'daily review', next_unix: Math.floor(Date.now() / 1000) + 3600 }],
+    model: st.model, paused: false, proposals: st.proposals.length, queue: [], jobs: [{ name: 'daily review', next_unix: Math.floor(Date.now() / 1000) + 3600 }],
     run: st.busy ? { busy: true, since_unix_ms: Date.now() - 3000, current_tool: 'bash', tools_done: 1 } : { busy: false },
   });
   const proposalView = (p) => ({ id: p.id, card: p.card, class: 'run', summary: p.summary, status: 'pending', age_secs: 5, expires_in_secs: 86000, once: true, strong: false });
@@ -194,9 +201,17 @@ function createStub({ dist, port = 0 }) {
         st.prompts.push(c.content); st.history = []; reply(ws, id, { ok: true });
         return broadcast({ type: 'zephyr_reply', text: '[zephyr] new conversation from the next message; memory and rules are kept', command: '/new' });
       }
+      const cmd = c.type === 'prompt' && /^\/(model|compact|retry|undo|pause|resume)\b/.exec(c.content);
+      if (cmd) {
+        st.prompts.push(c.content); reply(ws, id, { ok: true });
+        if (cmd[1] === 'model') st.model = c.content.slice(7).trim();
+        broadcast({ type: 'zephyr_reply', text: `[zephyr] ${c.content} done`, command: '/' + cmd[1] });
+        return status();
+      }
       if (c.type === 'prompt') { st.prompts.push(c.content); reply(ws, id, { ok: true }); void runPrompt(c.content); return; }
       if (c.type === 'abort') { st.stopped++; st.stopRequested = true; return reply(ws, id, { ok: true }); }
     }
+    if (method === 'zephyr.models') return reply(ws, id, { accounts: [{ name: 'a', model: st.model, models: ['test-model', 'other-model'] }] });
     if (method === 'zephyr.proposals') return reply(ws, id, { proposals: st.proposals.map(proposalView) });
     if (method === 'zephyr.settings') return reply(ws, id, { sections: [{ name: 'Model', settings: [{ key: 'model', label: 'Model', value: 'test-model', source: 'config', access: 'read-only' }] }] });
     if (method === 'zephyr.activity') return reply(ws, id, { entries: [{ line: 'bash ls ran', kind: 'tool' }], next: null });

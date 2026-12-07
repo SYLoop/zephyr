@@ -21,6 +21,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
   const get = async (p, body) => (await fetch(`http://${stub.host}${p}`, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {})).json();
   const browser = await chromium.launch();
   const ctx = await browser.newContext({ viewport: { width: 412, height: 860 }, deviceScaleFactor: 2 });
+  await ctx.grantPermissions(['clipboard-read', 'clipboard-write']);
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
@@ -34,6 +35,8 @@ fs.mkdirSync(SHOTS, { recursive: true });
     await page.getByRole('tab', { name, exact: true }).click();
     await btn('Close menu').waitFor({ state: 'hidden' });
   };
+  const prompts = async () => (await get('/__test/state')).prompts;
+  const sent = async (text) => { for (let i = 0; i < 100; i++) { if ((await prompts()).includes(text)) return; await page.waitForTimeout(100); } assert.fail('prompt never sent: ' + text); };
   const status = (kind) => page.locator(`[aria-label^="status: ${kind}"]`);
 
   try {
@@ -57,6 +60,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
     await page.getByText('new conversation from the next message', { exact: false }).waitFor();
     await page.getByText('earlier answer').waitFor({ state: 'hidden' });
     await page.getByText('What should zephyr do?').waitFor();
+    await page.getByText('zephyr can make mistakes', { exact: false }).waitFor();
     for (const t of ['Summarise what you did today', "What's scheduled this week?", 'Remind me tomorrow at 9 am']) await btn(t).waitFor();
     assert.deepEqual((await get('/__test/state')).prompts, ['/new']);
     await shot('03-empty-state-after-new-chat');
@@ -86,6 +90,31 @@ fs.mkdirSync(SHOTS, { recursive: true });
     assert.equal(await draft.inputValue(), '');
     assert.deepEqual((await get('/__test/state')).prompts, ['/new', 'héllo 한국어']);
     await shot('05-chat-reply');
+    // reply actions: Copy reply copies the text, Retry sends /retry (after the model and menu checks)
+    await btn('Share reply').last().waitFor();
+    const copy = btn('Copy reply').last();
+    await copy.click();
+    await page.getByText('Copied').or(page.getByLabel('Copied')).first().waitFor();
+    assert.ok((await page.evaluate(() => navigator.clipboard.readText())).includes('안녕하세요'), 'clipboard holds the reply');
+    await shot('05b-reply-actions');
+    // model sheet
+    await btn('Choose model').click();
+    await page.getByText('Model', { exact: true }).first().waitFor();
+    await page.getByText('other-model', { exact: true }).first().waitFor();
+    await shot('05c-model-sheet');
+    await page.getByText('other-model', { exact: true }).first().click();
+    await sent('/model other-model');
+    await page.locator('[aria-label^="status: idle"][aria-label*="other-model"]').first().waitFor();
+    await page.getByText('other-model', { exact: true }).first().waitFor({ state: 'hidden' }).catch(() => null);
+    // more menu
+    await btn('More options').click();
+    for (const t of ['Undo last exchange', 'Compact conversation', 'Pause zephyr']) await page.getByText(t, { exact: true }).first().waitFor();
+    await shot('05d-more-menu');
+    await page.getByText('Compact conversation', { exact: true }).first().click();
+    await sent('/compact');
+    await btn('Retry').last().click();
+    await sent('/retry');
+    step('model sheet picks other-model (/model sent, status shows it); more menu sends /compact; Copy reply copies; Retry sends /retry');
     step('chat: newline on Enter, send, streamed markdown reply (code, bold, link, Korean), Stop shown while busy, status working -> idle');
 
     // ---- socket drop ----
@@ -104,6 +133,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
     await shot('07-approvals-badge');
     await btn('Approvals, 1 waiting').click();
     await btn('Approvals, 1 waiting').waitFor({ state: 'hidden' });
+    await shot('07b-approvals-list');
     await page.getByText('#7 run · echo to file').click();
     await page.getByText('what: echo "안녕" > /tmp/x', { exact: false }).waitFor();
     await page.waitForTimeout(500);
@@ -169,21 +199,21 @@ fs.mkdirSync(SHOTS, { recursive: true });
     assert.equal(await page.getByRole('button', { name: 'Sign in', exact: true }).count(), 0);
     step('activity, upcoming and settings render; push explained as off');
 
-    // ---- drawer: open, address and link state, close by scrim ----
+    // ---- drawer: open, address and link state, close by Escape and button ----
     await btn('Open menu').click();
     await btn('Close menu').waitFor();
     await page.getByText(stub.host, { exact: false }).first().waitFor();
-    await page.getByText('connected', { exact: true }).waitFor();
+    await page.getByText('connected', { exact: true }).last().waitFor();
+    await page.getByText('Upcoming', { exact: true }).first().waitFor();
+    await page.getByText('daily review').first().waitFor();
     await page.waitForTimeout(300);
     await shot('13-drawer-open');
     await page.keyboard.press('Escape');
     await btn('Close menu').waitFor({ state: 'hidden' });
     await btn('Open menu').click();
-    // The drawer covers the scrim's middle: tap the strip to its right.
-    const vp = page.viewportSize();
-    await btn('Close menu').click({ position: { x: vp.width - 340, y: 200 }, force: true });
+    await btn('Close menu').click();
     await btn('Close menu').waitFor({ state: 'hidden' });
-    step('drawer: opens, shows address and connected, closes on Escape and on the scrim');
+    step('drawer: opens, shows address and connected, Upcoming job; closes on Escape and the Close menu button');
 
     // ---- session lapses: sign in with the same key ----
     await get('/__test/expire');
