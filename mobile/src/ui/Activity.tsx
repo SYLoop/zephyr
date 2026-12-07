@@ -41,7 +41,7 @@ export function Activity({ v }: { v: V }) {
           <Text style={s.h}>Upcoming</Text>
           {scheduled.map((p) => (
             <Row key={p.id}>
-              <Text style={s.text}>{`#${p.id} ${p.class || ''} · ${p.summary || clean(firstLine(p.card))}`}</Text>
+              <Text style={s.text}>{clean(`#${p.id} ${p.class || ''} · ${p.summary || firstLine(p.card)}`)}</Text>
               <Muted>{'goes by itself ' + (p.due_at ? clock(p.due_at) : 'soon')}</Muted>
             </Row>
           ))}

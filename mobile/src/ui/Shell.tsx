@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, Animated, BackHandler, findNodeHandle, Platform, Pressable, Text, useWindowDimensions, View } from 'react-native';
+import { AccessibilityInfo, Animated, BackHandler, findNodeHandle, Keyboard, Platform, Pressable, Text, useWindowDimensions, View } from 'react-native';
 import { clean } from '../markdown';
 import { session, View as V } from '../session';
 import { c, radius, TARGET } from '../theme';
@@ -27,7 +27,9 @@ export function Shell({ v }: { v: V }) {
   const busy = !!v.snapshot?.run?.busy;
 
   useEffect(() => {
-    if (v.held !== null) setScreen('approvals');
+    if (v.held === null) return;
+    setScreen('approvals');
+    setOpen(false);
   }, [v.held]);
   useEffect(() => {
     if (!busy) return;
@@ -73,7 +75,7 @@ export function Shell({ v }: { v: V }) {
   return (
     <View style={{ flex: 1 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: 56, paddingHorizontal: 4, gap: 4 }}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Open menu" onPress={() => setOpen(true)} style={round}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Open menu" onPress={() => { Keyboard.dismiss(); setOpen(true); }} style={round}>
           <MenuIcon />
         </Pressable>
         <View style={{ flex: 1, paddingHorizontal: 4 }}>
@@ -98,7 +100,8 @@ export function Shell({ v }: { v: V }) {
           </Pressable>
         )}
       </View>
-      <View style={{ flex: 1 }}>
+      {/* Android has no accessibilityViewIsModal: hide the screen behind an open drawer from TalkBack. */}
+      <View style={{ flex: 1 }} importantForAccessibility={shown ? 'no-hide-descendants' : 'auto'}>
         {screen === 'chat' && <Chat v={v} />}
         {screen === 'approvals' && <Approvals v={v} />}
         {screen === 'activity' && <Activity v={v} />}
@@ -111,6 +114,7 @@ export function Shell({ v }: { v: V }) {
           </Animated.View>
           <Animated.View
             accessibilityViewIsModal
+            onAccessibilityEscape={() => setOpen(false)}
             style={{ width: dw, backgroundColor: c.drawer, borderRightWidth: 1, borderRightColor: c.line, padding: 12, transform: [{ translateX: slide.interpolate({ inputRange: [0, 1], outputRange: [-dw, 0] }) }] }}
           >
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8, paddingHorizontal: 4 }}>

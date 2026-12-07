@@ -1,5 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { FlatList, KeyboardAvoidingView, Platform, Pressable, Text, TextInput, View } from 'react-native';
+import React, { useRef, useState } from 'react';
+import { FlatList, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { clean } from '../markdown';
 import { Item, session, View as V } from '../session';
 import { c, radius, TARGET } from '../theme';
@@ -51,16 +52,11 @@ const round = (bg: string, size: number) => ({ width: size, height: size, border
 
 export function Chat({ v }: { v: V }) {
   const [draft, setDraft] = useState('');
-  const [, tick] = useState(0);
   const list = useRef<FlatList<Item>>(null);
   const input = useRef<TextInput>(null);
   const atEnd = useRef(true);
   const busy = !!v.snapshot?.run?.busy;
-  useEffect(() => {
-    if (!busy) return;
-    const t = setInterval(() => tick((n) => n + 1), 1000);
-    return () => clearInterval(t);
-  }, [busy]);
+  const top = useSafeAreaInsets().top;
   const mine = (v.snapshot?.queue || []).filter((q: any) => q.channel === 'web');
   const canSend = v.linked && !!draft.trim();
   const send = async () => {
@@ -69,8 +65,9 @@ export function Chat({ v }: { v: V }) {
   };
   // Only the daemon's notices (as after /new) still count as an empty conversation: they show above the greeting.
   const empty = !v.items.some((i) => i.kind === 'user' || i.kind === 'agent');
+  if (empty) atEnd.current = true; // a new conversation follows its replies again
   return (
-    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={top + 56}>
       {!v.linked && (
         <View accessibilityRole="alert" accessibilityLabel="not connected; trying again" style={{ backgroundColor: c.warn, paddingVertical: 8, paddingHorizontal: 16 }}>
           <Text style={{ color: c.bg }}>not connected; trying again</Text>
@@ -79,9 +76,9 @@ export function Chat({ v }: { v: V }) {
       {empty ? (
         <View style={{ flex: 1, justifyContent: 'space-between' }}>
           {v.items.length > 0 && (
-            <View style={{ padding: 16 }}>
+            <ScrollView style={{ flexGrow: 0, maxHeight: '50%' }} contentContainerStyle={{ padding: 16 }}>
               {v.items.map((item) => <Bubble key={item.key} item={item} />)}
-            </View>
+            </ScrollView>
           )}
           <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', gap: 16, paddingHorizontal: 16 }}>
             <Mark size={48} />

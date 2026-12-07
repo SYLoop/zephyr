@@ -41,6 +41,7 @@ export class Session {
   private key = 1;
   private live: number | null = null;
   private turn: { key: number; names: string[]; started: number; failed: boolean } | null = null;
+  private clearAtSettle = false;
 
   subscribe = (fn: () => void) => {
     this.listeners.add(fn);
@@ -205,6 +206,7 @@ export class Session {
         this.toolLine(true);
         this.turn = null;
         this.live = null;
+        if (this.clearAtSettle) this.clear();
         break;
     }
   }
@@ -223,16 +225,25 @@ export class Session {
 
   /** `/new`: the daemon starts a fresh conversation (memory and rules are kept); its reply follows. */
   async newChat(): Promise<boolean> {
+    // An empty conversation is already new: another /new would only leave an empty session behind.
+    if (!this.view.items.some((i) => i.kind === 'user' || i.kind === 'agent')) return true;
     try {
       await this.rpc('send', { sessionId: 'main', command: { type: 'prompt', content: '/new' } });
-      this.live = null;
-      this.turn = null;
-      this.set({ items: [] });
+      // Mid-run the daemon switches after the current reply, which still streams: clear at its settle.
+      if (this.view.snapshot?.run?.busy) this.clearAtSettle = true;
+      else this.clear();
       return true;
     } catch (e) {
       this.add({ kind: 'notice', text: said(e) });
       return false;
     }
+  }
+
+  private clear() {
+    this.clearAtSettle = false;
+    this.live = null;
+    this.turn = null;
+    this.set({ items: [] });
   }
 
   stop() {

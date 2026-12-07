@@ -94,7 +94,7 @@ export function Approvals({ v }: { v: V }) {
         }
         renderItem={({ item: p }) => (
           <Row onPress={() => setOpen(p)} label={`approval ${p.id}`}>
-            <Text style={s.text}>{`#${p.id} ${p.class ? p.class + ' · ' + (p.summary || '') : clean(firstLine(p.card))}`}</Text>
+            <Text style={s.text}>{clean(`#${p.id} ${p.class ? p.class + ' · ' + (p.summary || '') : firstLine(p.card)}`)}</Text>
             <Muted style={(p.expires_in_secs ?? 0) < 300 ? { color: c.warn } : undefined}>{`${span(p.age_secs ?? 0)} ago · expires in ${span(p.expires_in_secs ?? 0)}`}</Muted>
           </Row>
         )}

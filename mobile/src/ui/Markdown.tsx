@@ -4,6 +4,8 @@ import { blocks, Span } from '../markdown';
 import { c, mono } from '../theme';
 import { s } from './kit';
 
+const host = (url: string) => url.replace(/^https?:\/\//, '').split(/[/?#]/)[0];
+
 function Spans({ spans }: { spans: Span[] }) {
   return (
     <Text style={s.text} selectable>
@@ -14,6 +16,8 @@ function Spans({ spans }: { spans: Span[] }) {
           return (
             <Text key={i} accessibilityRole="link" style={{ color: c.accent, textDecorationLine: 'underline' }} onPress={() => void Linking.openURL(sp.href!)}>
               {sp.text}
+              {/* A label can name another site than its link opens: show where it goes. */}
+              {sp.text === sp.href ? null : <Text style={{ color: c.muted, textDecorationLine: 'none' }}>{` (${host(sp.href!)})`}</Text>}
             </Text>
           );
         }
