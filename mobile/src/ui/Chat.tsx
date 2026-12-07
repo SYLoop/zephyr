@@ -50,8 +50,14 @@ function Bubble({ item }: { item: Item }) {
 
 const round = (bg: string, size: number) => ({ width: size, height: size, borderRadius: size / 2, backgroundColor: bg, justifyContent: 'center' as const, alignItems: 'center' as const });
 
+// Kept outside the component: Chat unmounts while another screen is shown, and a draft must survive that.
+let kept = '';
+
 export function Chat({ v }: { v: V }) {
-  const [draft, setDraft] = useState('');
+  const [draft, setDraftState] = useState(kept);
+  const setDraft = (t: string) => setDraftState((kept = t));
+  const [inputH, setInputH] = useState(44);
+  const lastY = useRef(0);
   const list = useRef<FlatList<Item>>(null);
   const input = useRef<TextInput>(null);
   const atEnd = useRef(true);
@@ -61,7 +67,10 @@ export function Chat({ v }: { v: V }) {
   const canSend = v.linked && !!draft.trim();
   const send = async () => {
     if (!canSend) return;
-    if (await session.send(draft)) setDraft('');
+    const text = draft;
+    setDraft('');
+    atEnd.current = true; // your own message is followed to the end
+    if (!(await session.send(text)) && !kept) setDraft(text);
   };
   // Only the daemon's notices (as after /new) still count as an empty conversation: they show above the greeting.
   const empty = !v.items.some((i) => i.kind === 'user' || i.kind === 'agent');
@@ -105,21 +114,25 @@ export function Chat({ v }: { v: V }) {
           data={v.items}
           keyExtractor={(i) => String(i.key)}
           renderItem={({ item }) => <Bubble item={item} />}
-          contentContainerStyle={{ padding: 16 }}
+          contentContainerStyle={{ padding: 16, width: '100%', maxWidth: 760, alignSelf: 'center' }}
           scrollEventThrottle={100}
           onScroll={(e) => {
             const { contentOffset: o, contentSize: z, layoutMeasurement: l } = e.nativeEvent;
-            atEnd.current = z.height - o.y - l.height < 80;
+            if (z.height - o.y - l.height < 80) atEnd.current = true;
+            else if (o.y < lastY.current - 4) atEnd.current = false;
+            lastY.current = o.y;
           }}
           onContentSizeChange={() => { if (atEnd.current) list.current?.scrollToEnd({ animated: false }); }}
         />
       )}
       {mine.length > 0 && <Muted style={{ paddingHorizontal: 16 }}>{clean(mine.length + ' queued: ' + (mine[0]?.preview ?? ''))}</Muted>}
-      <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8, backgroundColor: c.panel, borderRadius: radius.pill, padding: 6, margin: 12 }}>
+      <View style={{ padding: 12 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8, backgroundColor: c.panel, borderRadius: radius.pill, padding: 6, maxWidth: 760, width: '100%', alignSelf: 'center' }}>
         <TextInput
           ref={input}
           accessibilityLabel="message"
-          style={{ flex: 1, maxHeight: 160, minHeight: 44, paddingHorizontal: 12, paddingVertical: 10, color: c.text, fontSize: 16, textAlignVertical: 'top' }}
+          style={{ flex: 1, maxHeight: 160, minHeight: 44, paddingHorizontal: 12, paddingVertical: 10, color: c.text, fontSize: 16, textAlignVertical: 'top', ...(Platform.OS === 'web' ? { height: Math.min(160, inputH) } : null) }}
+          onContentSizeChange={(e) => setInputH(Math.max(44, e.nativeEvent.contentSize.height))}
           value={draft}
           onChangeText={setDraft}
           multiline
@@ -143,6 +156,7 @@ export function Chat({ v }: { v: V }) {
             <SendIcon />
           </Pressable>
         )}
+      </View>
       </View>
     </KeyboardAvoidingView>
   );

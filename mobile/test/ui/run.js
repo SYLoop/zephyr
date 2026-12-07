@@ -142,6 +142,14 @@ fs.mkdirSync(SHOTS, { recursive: true });
     await btn('Close').click();
     step('cancelled prompt: nothing approved');
 
+    // ---- a draft survives a visit to another screen ----
+    await page.getByRole('textbox', { name: 'message' }).fill('half-written thought');
+    await go('Activity');
+    await go('Chat');
+    assert.equal(await page.getByRole('textbox', { name: 'message' }).inputValue(), 'half-written thought');
+    await page.getByRole('textbox', { name: 'message' }).fill('');
+    step('draft kept across screens');
+
     // ---- activity + settings render ----
     await go('Activity');
     await page.getByText('bash ls ran').waitFor();
@@ -202,6 +210,16 @@ fs.mkdirSync(SHOTS, { recursive: true });
       await p2.getByText('answer 14', { exact: false }).first().waitFor();
       const overflow = () => p2.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
       assert.ok(await overflow(), `${label}: no horizontal overflow in chat`);
+      // Your own message, and the reply under it, are followed to the end of a long transcript.
+      await p2.getByRole('textbox', { name: 'message' }).fill('follow me ' + label);
+      await p2.getByRole('button', { name: 'Send message', exact: true }).click();
+      await p2.getByRole('button', { name: 'Stop the agent', exact: true }).waitFor({ state: 'hidden', timeout: 15000 });
+      await p2.waitForTimeout(300);
+      const gap = await p2.evaluate(() => {
+        const el = [...document.querySelectorAll('div')].filter((d) => d.scrollHeight > d.clientHeight + 10 && getComputedStyle(d).overflowY !== 'visible').sort((a, b) => b.scrollHeight - a.scrollHeight)[0];
+        return el ? el.scrollHeight - el.scrollTop - el.clientHeight : -1;
+      });
+      assert.ok(gap >= 0 && gap < 80, `${label}: transcript followed to the end after a send (gap ${gap}px)`);
       await p2.screenshot({ path: path.join(SHOTS, `15-${label}-chat-long-history.png`) });
       await p2.getByRole('button', { name: 'Open menu', exact: true }).click();
       await p2.getByRole('button', { name: 'Close menu', exact: true }).waitFor();
@@ -209,7 +227,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
       assert.ok(await overflow(), `${label}: no horizontal overflow with the drawer open`);
       await p2.screenshot({ path: path.join(SHOTS, `16-${label}-drawer-open.png`) });
       await c2.close();
-      step(`${label} ${width}x${height}: long history and drawer, no horizontal overflow`);
+      step(`${label} ${width}x${height}: long history followed to the end after a send; drawer; no horizontal overflow`);
     }
 
     s = await get('/__test/state');

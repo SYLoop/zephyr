@@ -226,7 +226,7 @@ export class Session {
   /** `/new`: the daemon starts a fresh conversation (memory and rules are kept); its reply follows. */
   async newChat(): Promise<boolean> {
     // An empty conversation is already new: another /new would only leave an empty session behind.
-    if (!this.view.items.some((i) => i.kind === 'user' || i.kind === 'agent')) return true;
+    if (this.clearAtSettle || !this.view.items.some((i) => i.kind === 'user' || i.kind === 'agent')) return true;
     try {
       await this.rpc('send', { sessionId: 'main', command: { type: 'prompt', content: '/new' } });
       // Mid-run the daemon switches after the current reply, which still streams: clear at its settle.
