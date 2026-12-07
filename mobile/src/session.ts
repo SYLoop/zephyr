@@ -221,6 +221,20 @@ export class Session {
     }
   }
 
+  /** `/new`: the daemon starts a fresh conversation (memory and rules are kept); its reply follows. */
+  async newChat(): Promise<boolean> {
+    try {
+      await this.rpc('send', { sessionId: 'main', command: { type: 'prompt', content: '/new' } });
+      this.live = null;
+      this.turn = null;
+      this.set({ items: [] });
+      return true;
+    } catch (e) {
+      this.add({ kind: 'notice', text: said(e) });
+      return false;
+    }
+  }
+
   stop() {
     this.rpc('send', { sessionId: 'main', command: { type: 'abort' } }).catch((e) => this.add({ kind: 'notice', text: said(e) }));
   }

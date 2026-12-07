@@ -1,6 +1,6 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, TextStyle, View, ViewStyle } from 'react-native';
-import { c, TARGET } from '../theme';
+import { c, radius, TARGET } from '../theme';
 
 export function Button({ title, onPress, primary, disabled, label, style, hidden }: {
   title: string; onPress: () => void; primary?: boolean; disabled?: boolean; label?: string; style?: ViewStyle; hidden?: boolean;
@@ -36,11 +36,11 @@ export const Row = ({ children, onPress, label }: { children: React.ReactNode; o
 );
 
 export const s = StyleSheet.create({
-  btn: { minHeight: TARGET, minWidth: TARGET, paddingHorizontal: 16, justifyContent: 'center', alignItems: 'center', backgroundColor: c.panel, borderColor: c.line, borderWidth: 1, borderRadius: 8 },
+  btn: { minHeight: TARGET, minWidth: TARGET, paddingHorizontal: 16, justifyContent: 'center', alignItems: 'center', backgroundColor: c.panel, borderColor: c.line, borderWidth: 1, borderRadius: radius.pill },
   primary: { backgroundColor: c.accent, borderColor: c.accent },
   btnText: { color: c.text, fontSize: 16 },
-  row: { minHeight: TARGET, paddingVertical: 10, paddingHorizontal: 4, borderBottomWidth: 1, borderBottomColor: c.line },
-  input: { minHeight: TARGET, backgroundColor: c.panel, borderColor: c.line, borderWidth: 1, borderRadius: 8, paddingHorizontal: 12, color: c.text, fontSize: 16 },
-  h: { color: c.muted, fontSize: 13, letterSpacing: 0.5, textTransform: 'uppercase', marginTop: 16, marginBottom: 6 },
+  row: { minHeight: TARGET, paddingVertical: 12, paddingHorizontal: 16, backgroundColor: c.panel, borderRadius: radius.card, marginBottom: 8, justifyContent: 'center' },
+  input: { minHeight: TARGET, backgroundColor: c.panel, borderColor: c.line, borderWidth: 1, borderRadius: 12, paddingHorizontal: 14, color: c.text, fontSize: 16 },
+  h: { color: c.muted, fontSize: 14, fontWeight: '500', marginTop: 20, marginBottom: 8, marginLeft: 4 },
   text: { color: c.text, fontSize: 16, lineHeight: 23 },
 });
