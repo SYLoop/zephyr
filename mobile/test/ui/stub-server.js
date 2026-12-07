@@ -18,6 +18,7 @@ function createStub({ dist, port = 0 }) {
     host: '', code: 'ABCD-1234', challenges: new Map(), signs: new Map(), keys: [], cookies: new Set(),
     sockets: new Set(), blocked: false, proposals: [], decided: [], prompts: [], loginCount: 0, busy: false,
     stopped: 0, log: [], failures: [],
+    history: [{ role: 'user', content: 'earlier question', origin: { channel: 'chat' } }, { role: 'assistant', content: [{ type: 'text', text: 'earlier answer' }] }],
   };
   const fail = (m) => { st.failures.push(m); return m; };
 
@@ -82,6 +83,13 @@ function createStub({ dist, port = 0 }) {
       if (p === '/__test/drop') { st.blocked = true; for (const ws of st.sockets) ws.terminate(); return send(res, 200, {}); }
       if (p === '/__test/allow') { st.blocked = false; return send(res, 200, {}); }
       if (p === '/__test/expire') { st.cookies.clear(); for (const ws of st.sockets) ws.terminate(); return send(res, 200, {}); }
+      if (p === '/__test/history') { // ?n=K: K long exchanges (an unbroken word included) for the overflow pass
+        const n = Number(url.searchParams.get('n') || 0), long = 'lorem ipsum dolor sit amet '.repeat(12);
+        st.history = [];
+        for (let i = 0; i < n; i++) st.history.push({ role: 'user', content: `question ${i} ${long}`, origin: { channel: 'chat' } }, { role: 'assistant', content: [{ type: 'text', text: `answer ${i} ${long}\n\n\`https://example.com/${'x'.repeat(80)}\` ${'W'.repeat(60)}` }] });
+        if (!n) st.history = [];
+        return send(res, 200, {});
+      }
       if (p === '/__test/propose') {
         const b = await readBody(req);
         st.proposals.push({ id: b.id, summary: b.summary, card: b.card });
@@ -176,12 +184,16 @@ function createStub({ dist, port = 0 }) {
   function onMessage(ws, m) {
     const { id, method, params = {} } = m;
     if (method === 'zephyr.subscribe') {
-      reply(ws, id, { subscriptionId: 1, sessionId: 'main', status: 'subscribed', messages: [{ role: 'user', content: 'earlier question', origin: { channel: 'chat' } }, { role: 'assistant', content: [{ type: 'text', text: 'earlier answer' }] }] });
+      reply(ws, id, { subscriptionId: 1, sessionId: 'main', status: 'subscribed', messages: st.history });
       ws.send(JSON.stringify({ jsonrpc: '2.0', method: 'event', params: { event: { type: 'ready' } } }));
       return status();
     }
     if (method === 'send') {
       const c = params.command || {};
+      if (c.type === 'prompt' && c.content === '/new') { // a command: the daemon answers with a notice, no run
+        st.prompts.push(c.content); st.history = []; reply(ws, id, { ok: true });
+        return broadcast({ type: 'zephyr_reply', text: '[zephyr] new conversation from the next message; memory and rules are kept', command: '/new' });
+      }
       if (c.type === 'prompt') { st.prompts.push(c.content); reply(ws, id, { ok: true }); void runPrompt(c.content); return; }
       if (c.type === 'abort') { st.stopped++; st.stopRequested = true; return reply(ws, id, { ok: true }); }
     }

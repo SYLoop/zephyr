@@ -4,6 +4,7 @@ import { Proposal, firstLine } from '../card';
 import { clean } from '../markdown';
 import { said } from '../api';
 import { session, View as V } from '../session';
+import { c } from '../theme';
 import { Button, Muted, Note, Row, s } from './kit';
 
 const clock = (unix: number) => new Date(unix * 1000).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
@@ -34,7 +35,7 @@ export function Activity({ v }: { v: V }) {
     <FlatList
       data={entries}
       keyExtractor={(_, i) => String(i)}
-      contentContainerStyle={{ padding: 12 }}
+      contentContainerStyle={{ padding: 16 }}
       ListHeaderComponent={
         <View>
           <Text style={s.h}>Upcoming</Text>
@@ -57,7 +58,7 @@ export function Activity({ v }: { v: V }) {
       }
       renderItem={({ item }) => (
         <Row>
-          <Text style={[s.text, item.kind === 'tool' && { color: '#8b97a3', fontSize: 14 }]}>{clean(item.line)}</Text>
+          <Text style={[s.text, item.kind === 'tool' && { color: c.muted, fontSize: 14 }]}>{clean(item.line)}</Text>
         </Row>
       )}
       ListFooterComponent={next ? <Button title="Older" onPress={() => void load(next)} /> : entries.length === 0 && !note ? <Muted>nothing in the last 24 hours</Muted> : null}

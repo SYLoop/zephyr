@@ -27,6 +27,14 @@ fs.mkdirSync(SHOTS, { recursive: true });
   const shot = (name) => page.screenshot({ path: path.join(SHOTS, name + '.png') });
   const step = (n) => console.log('ok  ' + n);
   const btn = (name) => page.getByRole('button', { name, exact: true });
+  // Everything but the chat is reached through the drawer.
+  const go = async (name) => {
+    await btn('Open menu').click();
+    await btn('Close menu').waitFor();
+    await page.getByRole('tab', { name, exact: true }).click();
+    await btn('Close menu').waitFor({ state: 'hidden' });
+  };
+  const status = (kind) => page.locator(`[aria-label^="status: ${kind}"]`);
 
   try {
     // ---- enrol ----
@@ -41,35 +49,50 @@ fs.mkdirSync(SHOTS, { recursive: true });
     await btn('Add this phone').click();
     await page.getByText('earlier answer').waitFor();
     assert.equal((await get('/__test/state')).keys.length, 1);
-    await shot('02-chat-after-enrol');
+    await shot('02-chat-after-enrol-history');
     step('enrol: registration verified by the stub (rpIdHash, origin, UP|UV|AT, id, ES256 SPKI)');
 
-    // ---- chat: Enter is a newline, Send sends, reply streams ----
+    // ---- New chat: /new, transcript clears, empty state ----
+    await btn('New chat').click();
+    await page.getByText('new conversation from the next message', { exact: false }).waitFor();
+    await page.getByText('earlier answer').waitFor({ state: 'hidden' });
+    await page.getByText('What should zephyr do?').waitFor();
+    for (const t of ['Summarise what you did today', "What's scheduled this week?", 'Remind me tomorrow at 9 am']) await btn(t).waitFor();
+    assert.deepEqual((await get('/__test/state')).prompts, ['/new']);
+    await shot('03-empty-state-after-new-chat');
+    await btn('Remind me tomorrow at 9 am').click();
     const draft = page.getByRole('textbox', { name: 'message' });
+    assert.equal(await draft.inputValue(), 'Remind me tomorrow at 9 am');
+    assert.deepEqual((await get('/__test/state')).prompts, ['/new'], 'a suggestion sends nothing');
+    await shot('03b-suggestion-in-composer');
+    step('empty state after New chat: /new sent, notice shown, suggestions fill the composer and send nothing');
+
+    // ---- chat: Enter is a newline, Send sends, reply streams ----
     await draft.fill('first');
     await draft.press('Enter');
     await draft.pressSequentially('second');
     assert.equal(await draft.inputValue(), 'first\nsecond');
-    assert.equal((await get('/__test/state')).prompts.length, 0);
+    assert.equal((await get('/__test/state')).prompts.length, 1);
     await draft.fill('héllo 한국어');
     await btn('Send message').click();
     await btn('Stop the agent').waitFor();
-    await shot('03-streaming-with-stop');
+    await status('working').first().waitFor();
+    await shot('04-streaming-with-stop');
     await page.getByText('You said').waitFor();
     await page.getByText('ls -la').waitFor();
     await page.getByText('https://example.com/x').waitFor();
     await page.getByText('안녕하세요!', { exact: false }).waitFor();
-    await page.getByText(/^idle/).waitFor();
+    await status('idle').first().waitFor();
     assert.equal(await draft.inputValue(), '');
-    assert.deepEqual((await get('/__test/state')).prompts, ['héllo 한국어']);
-    await shot('04-chat-reply');
-    step('chat: newline on Enter, send, streamed markdown reply (code, bold, link, Korean), Stop shown while busy');
+    assert.deepEqual((await get('/__test/state')).prompts, ['/new', 'héllo 한국어']);
+    await shot('05-chat-reply');
+    step('chat: newline on Enter, send, streamed markdown reply (code, bold, link, Korean), Stop shown while busy, status working -> idle');
 
     // ---- socket drop ----
     await get('/__test/drop');
     await page.getByText('not connected; trying again').waitFor();
     assert.equal(await btn('Send message').isDisabled(), true);
-    await shot('05-offline-banner');
+    await shot('06-offline-banner');
     await get('/__test/allow');
     await page.getByText('not connected; trying again').waitFor({ state: 'hidden', timeout: 15000 });
     step('socket drop: banner shown, Send disabled, banner clears on reconnect');
@@ -77,18 +100,21 @@ fs.mkdirSync(SHOTS, { recursive: true });
     // ---- approvals: approve (signed) ----
     const card = 'run #7: exec\nwhat: echo "안녕" > /tmp/x\nthe agent says: needed for the report\nexpires soon';
     await get('/__test/propose', { id: 7, summary: 'echo to file', card });
-    await page.getByRole('tab', { name: 'Approvals (1)' }).click();
+    await btn('Approvals, 1 waiting').waitFor();
+    await shot('07-approvals-badge');
+    await btn('Approvals, 1 waiting').click();
+    await btn('Approvals, 1 waiting').waitFor({ state: 'hidden' });
     await page.getByText('#7 run · echo to file').click();
     await page.getByText('what: echo "안녕" > /tmp/x', { exact: false }).waitFor();
     await page.waitForTimeout(500);
-    await shot('06-approval-sheet');
+    await shot('08-approval-sheet');
     const before = (await get('/__test/state')).keys[0].count;
     await btn('Approve with fingerprint').click();
     await page.getByText('approved #7').waitFor();
     let s = await get('/__test/state');
     assert.deepEqual(s.decided, [{ id: 7, verb: 'ok', signed: true }]);
     assert.ok(s.keys[0].count > before, 'sign counter grew');
-    await shot('07-approved');
+    await shot('09-approved');
     await btn('Close').click();
     await page.getByText('nothing waits for you').waitFor();
     step('approve: web_challenge -> signed assertion verified by the stub -> card resolved, counter grew');
@@ -111,33 +137,82 @@ fs.mkdirSync(SHOTS, { recursive: true });
     await page.getByText('cancelled').waitFor();
     assert.equal((await get('/__test/state')).decided.length, 2);
     await page.evaluate(() => { window.__denyBiometric = false; });
-    await shot('08-cancelled-prompt');
+    await shot('10-cancelled-prompt');
     await btn('Deny').click();
     await btn('Close').click();
     step('cancelled prompt: nothing approved');
 
     // ---- activity + settings render ----
-    await page.getByRole('tab', { name: 'Activity' }).click();
+    await go('Activity');
     await page.getByText('bash ls ran').waitFor();
     await page.getByText('daily review').waitFor();
-    await shot('09-activity');
-    await page.getByRole('tab', { name: 'Settings' }).click();
+    await shot('11-activity');
+    await go('Settings');
     await page.getByText('this build has no google-services.json', { exact: false }).waitFor();
-    await shot('10-settings');
+    await shot('12-settings');
+    // Forget this phone asks first; dismissing it keeps the phone signed in.
+    let asked = 0;
+    page.once('dialog', (d) => { asked++; d.dismiss(); });
+    await btn('Forget this phone').click();
+    await page.waitForTimeout(300);
+    assert.equal(asked, 1, 'forget asked for confirmation');
+    await btn('Open menu').waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Sign in', exact: true }).count(), 0);
     step('activity, upcoming and settings render; push explained as off');
+
+    // ---- drawer: open, address and link state, close by scrim ----
+    await btn('Open menu').click();
+    await btn('Close menu').waitFor();
+    await page.getByText(stub.host, { exact: false }).first().waitFor();
+    await page.getByText('connected', { exact: true }).waitFor();
+    await page.waitForTimeout(300);
+    await shot('13-drawer-open');
+    await page.keyboard.press('Escape');
+    await btn('Close menu').waitFor({ state: 'hidden' });
+    await btn('Open menu').click();
+    // The drawer covers the scrim's middle: tap the strip to its right.
+    const vp = page.viewportSize();
+    await btn('Close menu').click({ position: { x: vp.width - 340, y: 200 }, force: true });
+    await btn('Close menu').waitFor({ state: 'hidden' });
+    step('drawer: opens, shows address and connected, closes on Escape and on the scrim');
 
     // ---- session lapses: sign in with the same key ----
     await get('/__test/expire');
     await page.getByRole('button', { name: 'Sign in', exact: true }).waitFor({ timeout: 20000 });
-    await shot('11-signin');
+    await shot('14-signin');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-    await page.getByRole('tab', { name: 'Chat' }).waitFor();
+    await btn('Open menu').waitFor();
     s = await get('/__test/state');
     assert.equal(s.loginCount, 1);
-    await page.getByRole('tab', { name: 'Chat' }).click();
+    await go('Chat');
     await page.getByText('not connected; trying again').waitFor({ state: 'hidden', timeout: 15000 });
     step('sign-in: lapsed cookie -> login ceremony signed with the same key');
 
+    // ---- narrow and tall viewports: enrol again, long history, no horizontal overflow ----
+    for (const [label, width, height] of [['narrow', 360, 740], ['tall', 390, 844]]) {
+      await get('/__test/history?n=15');
+      const c2 = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2 });
+      const p2 = await c2.newPage();
+      p2.on('pageerror', (e) => errors.push(String(e)));
+      await p2.goto(`http://${stub.host}/`);
+      await p2.getByLabel('zephyr address').fill(stub.host);
+      await p2.getByLabel('enrolment code').fill('ABCD-1234');
+      await p2.getByLabel('device name').fill('phone-' + label);
+      await p2.getByRole('button', { name: 'Add this phone', exact: true }).click();
+      await p2.getByText('answer 14', { exact: false }).first().waitFor();
+      const overflow = () => p2.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+      assert.ok(await overflow(), `${label}: no horizontal overflow in chat`);
+      await p2.screenshot({ path: path.join(SHOTS, `15-${label}-chat-long-history.png`) });
+      await p2.getByRole('button', { name: 'Open menu', exact: true }).click();
+      await p2.getByRole('button', { name: 'Close menu', exact: true }).waitFor();
+      await p2.waitForTimeout(300);
+      assert.ok(await overflow(), `${label}: no horizontal overflow with the drawer open`);
+      await p2.screenshot({ path: path.join(SHOTS, `16-${label}-drawer-open.png`) });
+      await c2.close();
+      step(`${label} ${width}x${height}: long history and drawer, no horizontal overflow`);
+    }
+
+    s = await get('/__test/state');
     assert.deepEqual(s.failures, [], 'stub saw no verification failures except those asserted');
     assert.deepEqual(errors, [], 'no page errors');
   } catch (e) {

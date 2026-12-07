@@ -1,11 +1,26 @@
 import React, { useEffect, useState } from 'react';
-import { ScrollView, Text, View } from 'react-native';
+import { Alert, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { said } from '../api';
 import { availability } from '../keystore';
 import { clean } from '../markdown';
 import { pushBuilt } from '../push';
 import { session, View as V } from '../session';
-import { Button, Muted, Note, Row, s } from './kit';
+import { c, radius } from '../theme';
+import { Button, Muted, Note, s } from './kit';
+
+const card = { backgroundColor: c.panel, borderRadius: radius.card, overflow: 'hidden' as const };
+const cell = { paddingVertical: 14, paddingHorizontal: 16, gap: 2 };
+const divider = { height: 1, backgroundColor: c.line };
+
+const forget = () => {
+  const go = () => void session.forget();
+  const msg = "This deletes this phone's key. Remove it on the daemon with /web rm NAME.";
+  if (Platform.OS === 'web') {
+    if (window.confirm('Forget this phone? ' + msg)) go();
+  } else {
+    Alert.alert('Forget this phone?', msg, [{ text: 'Cancel', style: 'cancel' }, { text: 'Forget', style: 'destructive', onPress: go }]);
+  }
+};
 
 /** Read-only for now: the daemon's settings as `zephyr.settings` lists them, then this device. */
 export function Settings({ v }: { v: V }) {
@@ -18,32 +33,45 @@ export function Settings({ v }: { v: V }) {
   }, [v.linked]);
   const built = pushBuilt();
   return (
-    <ScrollView contentContainerStyle={{ padding: 12 }}>
+    <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 32 }}>
       <Text style={s.h}>This phone</Text>
-      <Row><Text style={s.text}>{v.host}</Text><Muted>{v.linked ? 'connected' : 'not connected'}</Muted></Row>
-      <Row><Text style={s.text}>Passkey</Text><Muted>{`hardware-backed key; screen lock check: ${availability()}`}</Muted></Row>
-      <Row>
-        <Text style={s.text}>Notifications</Text>
-        <Muted>{built ? (v.pushOn ? 'on' : 'off') : 'off: this build has no google-services.json (see mobile/README.md, "Enable push")'}</Muted>
-      </Row>
-      <Note>{pushNote}</Note>
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
-        {built && !v.pushOn && <Button title="Turn notifications on" onPress={() => void session.enablePush().then(setPushNote)} />}
-        {built && v.pushOn && <Button title="Turn notifications off" onPress={() => void session.disablePush()} />}
-        <Button title="Sign out" onPress={() => void session.signOut()} />
-        <Button title="Forget this phone" onPress={() => void session.forget()} />
+      <View style={card}>
+        <View style={cell}><Text style={s.text}>{v.host}</Text><Muted>{v.linked ? 'connected' : 'not connected'}</Muted></View>
+        <View style={divider} />
+        <View style={cell}><Text style={s.text}>Passkey</Text><Muted>{`hardware-backed key; screen lock check: ${availability()}`}</Muted></View>
+        <View style={divider} />
+        <View style={[cell, { flexDirection: 'row', alignItems: 'center', gap: 12 }]}>
+          <View style={{ flex: 1, gap: 2 }}>
+            <Text style={s.text}>Notifications</Text>
+            <Muted>{built ? (v.pushOn ? 'on' : 'off') : 'off: this build has no google-services.json (see mobile/README.md, "Enable push")'}</Muted>
+          </View>
+          {built && !v.pushOn && <Button title="Turn notifications on" onPress={() => void session.enablePush().then(setPushNote)} />}
+          {built && v.pushOn && <Button title="Turn notifications off" onPress={() => void session.disablePush()} />}
+        </View>
       </View>
-      <Muted style={{ marginTop: 6 }}>Forgetting deletes this phone's key; remove it on the daemon with /web rm NAME.</Muted>
+      <Note>{pushNote}</Note>
+      <View style={{ gap: 8, marginTop: 16 }}>
+        <Button title="Sign out" onPress={() => void session.signOut()} />
+        <Pressable accessibilityRole="button" accessibilityLabel="Forget this phone" onPress={forget} style={({ pressed }) => [s.btn, pressed && { opacity: 0.7 }]}>
+          <Text style={[s.btnText, { color: c.danger }]}>Forget this phone</Text>
+        </Pressable>
+      </View>
+      <Muted style={{ marginTop: 8, marginLeft: 4 }}>Forgetting deletes this phone's key; remove it on the daemon with /web rm NAME.</Muted>
       <Note>{note}</Note>
       {(settings?.sections || []).map((sec: any) => (
         <View key={sec.name}>
           <Text style={s.h}>{clean(String(sec.name))}</Text>
-          {(sec.settings || []).map((row: any) => (
-            <Row key={row.key}>
-              <Text style={s.text}>{clean(String(row.label))}</Text>
-              <Muted>{clean(`${row.value === null || row.value === undefined ? 'unset' : row.value} · ${row.source}`)}</Muted>
-            </Row>
-          ))}
+          <View style={card}>
+            {(sec.settings || []).map((row: any, i: number) => (
+              <View key={row.key}>
+                {i > 0 && <View style={divider} />}
+                <View style={cell}>
+                  <Text style={s.text}>{clean(String(row.label))}</Text>
+                  <Muted>{clean(`${row.value === null || row.value === undefined ? 'unset' : row.value} · ${row.source}`)}</Muted>
+                </View>
+              </View>
+            ))}
+          </View>
         </View>
       ))}
     </ScrollView>

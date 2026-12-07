@@ -36,8 +36,8 @@ Drawer (left, 85% wide up to 320 dp, a scrim behind it; Android back and a tap o
 
 Chat
 - empty transcript: the mark, header `What should zephyr do?`, and suggestion buttons (a tap fills
-  the composer, never sends): `What did you do today?`, `What's scheduled this week?`,
-  `Remind me tomorrow at 9`
+  the composer, never sends): `Summarise what you did today`, `What's scheduled this week?`,
+  `Remind me tomorrow at 9 am`
 - user messages: right-aligned bubbles (`c.panel`, `radius.bubble`), the channel above in muted
   text when it is not `web`/`you`
 - agent text: full width, no bubble (Markdown); notices: a card; tool lines: a small muted line
@@ -46,7 +46,7 @@ Chat
   multi-line (Enter is a newline); round button `Send message` (accent, arrow) enabled only with
   text and a link; while a run is busy a round button `Stop the agent` (square) sits beside it,
   and Send is still shown when there is text (it steers into the run)
-- messages of this channel waiting: one muted line above the composer `N waiting: …`
+- messages of this channel waiting: one muted line above the composer `N queued: …`
 
 Approvals: rows `#ID CLASS · SUMMARY`, empty `nothing waits for you`; the sheet's buttons
 `Approve with fingerprint`, `Approve once`, `Deny`, `Cancel it`, `Close`.

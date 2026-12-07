@@ -3,8 +3,8 @@ export const c = {
   bg: '#0e0f11',
   panel: '#1b1d21', // composer, user bubbles, cards
   raised: '#26292e', // pressed rows, the drawer's current screen
-  drawer: '#131417',
-  line: '#2c3036',
+  drawer: '#1b1d21',
+  line: '#3a3f46',
   text: '#e8eaed',
   muted: '#9aa0a6',
   accent: '#7cc4ff',

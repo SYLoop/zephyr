@@ -17,7 +17,7 @@ export function statusText(snap: any, now = Date.now()): string {
   return parts.join(' · ');
 }
 
-const SUGGESTIONS = ['What did you do today?', "What's scheduled this week?", 'Remind me tomorrow at 9'];
+const SUGGESTIONS = ['Summarise what you did today', "What's scheduled this week?", 'Remind me tomorrow at 9 am'];
 
 function Bubble({ item }: { item: Item }) {
   if (item.kind === 'user') {
@@ -67,7 +67,8 @@ export function Chat({ v }: { v: V }) {
     if (!canSend) return;
     if (await session.send(draft)) setDraft('');
   };
-  const empty = v.items.length === 0;
+  // Only the daemon's notices (as after /new) still count as an empty conversation: they show above the greeting.
+  const empty = !v.items.some((i) => i.kind === 'user' || i.kind === 'agent');
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       {!v.linked && (
@@ -77,6 +78,11 @@ export function Chat({ v }: { v: V }) {
       )}
       {empty ? (
         <View style={{ flex: 1, justifyContent: 'space-between' }}>
+          {v.items.length > 0 && (
+            <View style={{ padding: 16 }}>
+              {v.items.map((item) => <Bubble key={item.key} item={item} />)}
+            </View>
+          )}
           <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', gap: 16, paddingHorizontal: 16 }}>
             <Mark size={48} />
             <Text accessibilityRole="header" style={{ color: c.text, fontSize: 28, fontWeight: '400', textAlign: 'center' }}>What should zephyr do?</Text>
@@ -111,7 +117,7 @@ export function Chat({ v }: { v: V }) {
           onContentSizeChange={() => { if (atEnd.current) list.current?.scrollToEnd({ animated: false }); }}
         />
       )}
-      {mine.length > 0 && <Muted style={{ paddingHorizontal: 16 }}>{clean(mine.length + ' waiting: ' + (mine[0]?.preview ?? ''))}</Muted>}
+      {mine.length > 0 && <Muted style={{ paddingHorizontal: 16 }}>{clean(mine.length + ' queued: ' + (mine[0]?.preview ?? ''))}</Muted>}
       <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8, backgroundColor: c.panel, borderRadius: radius.pill, padding: 6, margin: 12 }}>
         <TextInput
           ref={input}
