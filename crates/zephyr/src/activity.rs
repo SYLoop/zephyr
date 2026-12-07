@@ -60,13 +60,12 @@ impl Query {
                     return None;
                 }
                 q.window = window;
-            } else if let Some(kind) = kind(w) {
+            } else {
+                let kind = kind(w)?;
                 if std::mem::replace(&mut kinded, true) {
                     return None;
                 }
                 q.kind = Some(kind);
-            } else {
-                return None;
             }
         }
         Some(q)
