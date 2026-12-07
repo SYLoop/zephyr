@@ -37,7 +37,7 @@ export function Setup({ v }: { v: V }) {
     <ScrollView contentContainerStyle={{ padding: 20, gap: 10 }} keyboardShouldPersistTaps="handled">
       <Text accessibilityRole="header" style={{ color: c.text, fontSize: 26, fontWeight: '600', marginTop: 24 }}>zephyr</Text>
       <Muted>Add this phone as a passkey. In `zephyr chat` run /web enrol phone, then type the code here. The key is made in this phone's secure hardware and asks for your fingerprint, face or screen lock each time it signs.</Muted>
-      {lock !== 'ready' && <Note>{lock === 'none_enrolled' ? 'Set a screen lock or fingerprint in Android settings first; the passkey needs one.' : 'This phone cannot verify you with a fingerprint, face or screen lock.'}</Note>}
+      {lock !== 'ready' && <Note>{lock === 'none_enrolled' ? 'Set a passcode or screen lock in this phone\'s settings first; the passkey needs one.' : 'This phone cannot verify you with a fingerprint, face or screen lock.'}</Note>}
       <Text style={s.h}>Address of your zephyr</Text>
       <TextInput accessibilityLabel="zephyr address" style={s.input} value={host} onChangeText={setHost} placeholder="zephyr.your-tailnet.ts.net" placeholderTextColor={c.muted} autoCapitalize="none" autoCorrect={false} keyboardType="url" />
       <Text style={s.h}>One-time code</Text>

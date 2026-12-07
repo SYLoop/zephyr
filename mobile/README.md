@@ -1,14 +1,15 @@
-# zephyr for Android
+# zephyr for Android and iOS
 
-A native Android client (React Native / Expo, TypeScript) for the zephyr daemon's web API: chat,
+A native Android and iOS client (React Native / Expo, TypeScript) for the zephyr daemon's web API: chat,
 approvals, activity, push. It speaks exactly what the PWA (`crates/zephyr/assets/web/app.js`)
 speaks; read that and DESIGN §4.3.3 for the protocol.
 
 ## Why the app is its own passkey
 
-The daemon lives on a tailnet-only host (`https://<name>.ts.net`). Android passkeys need the
-host to serve `/.well-known/assetlinks.json` to Google's servers, which a tailnet-only host can't.
-So the app is the WebAuthn authenticator:
+The daemon lives on a tailnet-only host (`https://<name>.ts.net`). Platform passkeys need the
+host to serve `/.well-known/assetlinks.json` (Android) or `apple-app-site-association` (iOS) to
+Google's or Apple's servers, which a tailnet-only host can't. So the app is the WebAuthn
+authenticator:
 
 - `modules/zephyr-keystore` (Kotlin, `expo-modules-core`) makes an EC P-256 key in AndroidKeyStore
   (StrongBox if present, else the TEE). It is non-exportable and needs the user for every
@@ -19,6 +20,12 @@ So the app is the WebAuthn authenticator:
   allowed so the key stays usable when no biometric is enrolled or one is locked out, and
   `setInvalidatedByBiometricEnrollment(false)` so adding a finger does not destroy the passkey
   (anyone holding the PIN could add a finger anyway).
+- On iOS the same module (`ios/ZephyrKeystoreModule.swift`) makes the P-256 key in the Secure
+  Enclave with `.privateKeyUsage | .userPresence` and `WhenPasscodeSetThisDeviceOnly`: every
+  signature asks for Face ID, Touch ID or the passcode, the key never leaves the chip, and it is
+  not backed up. `.userPresence` rather than `.biometryCurrentSet` for the same reason as
+  Android's enrolment setting. The simulator has no Secure Enclave; there the key is a plain
+  keychain key under the same access control.
 - `src/webauthn.ts` + `src/cbor.ts` build what a browser would: `clientDataJSON`, the
   attestation object (`fmt: none`) and `authenticatorData` (flags `UP|UV|AT` = 0x45 at
   registration, `UP|UV` = 0x05 and a persisted, strictly increasing counter for assertions).
@@ -27,7 +34,7 @@ So the app is the WebAuthn authenticator:
 - Approvals follow app.js: `zephyr.web_challenge` (over the card's SHA-256) → BiometricPrompt →
   `zephyr.decide` with the assertion. Deny and cancel are unsigned.
 
-## Build
+## Build (Android)
 
 Needs Node 22, JDK 17 and the Android SDK (platform 35, build-tools 35.0.0).
 
@@ -45,7 +52,24 @@ The APK is `android/app/build/outputs/apk/release/app-release.apk`. Prebuild sig
 builds with the Expo debug keystore; replace the `signingConfig` in `android/app/build.gradle`
 (or build with EAS) before distributing it.
 
-## Install
+## Build (iOS)
+
+Needs a Mac with Xcode 16 and CocoaPods, and a paid Apple Developer account: the build carries the
+push entitlement, which a free account cannot sign.
+
+```sh
+cd mobile
+npm ci
+npx expo prebuild -p ios --clean               # writes ios/ (git-ignored)
+cd ios && pod install && open zephyr.xcworkspace
+```
+
+In Xcode, pick your team under Signing & Capabilities (the bundle id is
+`io.github.yansigit.zephyr`; change it in `app.config.ts` if it is taken, and use the same one in
+the daemon's `apns` service), plug in the iPhone and Run. Or build in the cloud with
+`npx eas-cli build -p ios` (an Expo account; no Mac needed) and install through TestFlight.
+
+## Install (Android)
 
 ```sh
 adb install -r android/app/build/outputs/apk/release/app-release.apk
@@ -65,7 +89,19 @@ Tailscale app, connected to your tailnet, and a screen lock (the passkey require
 When the session cookie lapses the app shows "Sign in": one fingerprint prompt, a login ceremony
 signed with the same key.
 
-## Enable push (FCM)
+## Enable push on iOS (APNs)
+
+Nothing goes into the build: the daemon sends to Apple itself (DESIGN §4.3.3, `web/apns.rs`).
+Make an APNs key in the Apple Developer site and save it in the daemon's vault (top-level
+README, "iPhone app notifications"). In the app: Settings, "Turn notifications on", which
+registers `POST /api/push {"endpoint": "apns:<device token>", keys}`.
+
+The alert has no content: "zephyr: approve #N" (with Approve on a quick card, and Deny) or "New
+reply". Tapping it opens the card; the buttons call `/api/push/decide` as on Android. What the
+card asks is read in the app, so Apple never carries it. Showing the text in the notification
+would need a Notification Service Extension that decrypts the RFC 8291 body; it is not built.
+
+## Enable push on Android (FCM)
 
 Push is off unless the build has a Firebase config; the app builds and runs without it, and
 Settings says so.
@@ -94,4 +130,5 @@ npm run test:ui     # exports the web build, drives it in Chromium against test/
 `test:ui` runs the real app on react-native-web, with `src/keystore.web.ts` (a WebCrypto software
 key) and `src/storage.web.ts` standing in for the native modules; Metro only picks the `.web.ts`
 files for web builds. It saves screenshots to `$SHOTS`. It does not exercise the Keystore,
-BiometricPrompt or FCM.
+BiometricPrompt, the Secure Enclave, FCM or APNs, and the Swift module has not been compiled in
+this repository's checks: build it in Xcode or EAS before trusting it.

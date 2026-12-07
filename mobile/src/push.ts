@@ -1,5 +1,7 @@
-// FCM push, data-only: `data.z` is an RFC 8291 body the daemon encrypted to a key pair made
-// here. A background task decrypts it and shows the notification sw.js would (DESIGN §4.3.3).
+// Android: FCM push, data-only: `data.z` is an RFC 8291 body the daemon encrypted to a key pair
+// made here. A background task decrypts it and shows the notification sw.js would (DESIGN §4.3.3).
+// iOS: APNs alerts the daemon writes without content (a card's number, "New reply"); the system
+// shows them and a tap opens the card, so nothing runs in the background.
 import Constants from 'expo-constants';
 import * as Crypto from 'expo-crypto';
 import * as Notifications from 'expo-notifications';
@@ -13,8 +15,11 @@ import * as store from './storage';
 export const TASK = 'zephyr-push';
 const KEYS = 'push';
 export const CHANNEL = 'zephyr';
-/** Whether this build has google-services.json (app.config.ts sets it). */
-export const pushBuilt = (): boolean => !!(Constants.expoConfig?.extra as { push?: boolean } | undefined)?.push;
+/** iOS always can; Android when the build has google-services.json (app.config.ts sets it). */
+export const pushBuilt = (): boolean =>
+  Platform.OS === 'ios' || !!(Constants.expoConfig?.extra as { push?: boolean } | undefined)?.push;
+/** The daemon's name for this platform's push service. */
+const scheme = () => (Platform.OS === 'ios' ? 'apns:' : 'fcm:');
 
 type Saved = { priv: string; pub: string; auth: string; token?: string };
 
@@ -33,7 +38,7 @@ export async function resetPushKeys() {
   await store.remove(KEYS);
 }
 
-/** Subscribes this device: the raw FCM token, and the keys the daemon encrypts to. */
+/** Subscribes this device: the raw FCM or APNs token, and the keys the daemon encrypts to. */
 export async function register(client: Client): Promise<void> {
   if (!pushBuilt()) throw { message: 'this build has no google-services.json, so push is off' };
   await ensureChannel();
@@ -42,7 +47,7 @@ export async function register(client: Client): Promise<void> {
   const token = (await Notifications.getDevicePushTokenAsync()).data as string;
   const { keys: k, saved } = await keys();
   const res = await client.http('POST', '/api/push', {
-    endpoint: 'fcm:' + token,
+    endpoint: scheme() + token,
     keys: { p256dh: toB64(k.pub), auth: toB64(k.auth) },
   });
   if (!res.ok) throw { message: res.body.error || 'the daemon does not send to this push service' };
@@ -53,7 +58,7 @@ export async function register(client: Client): Promise<void> {
 export async function unregister(client: Client): Promise<void> {
   const raw = await store.load(KEYS);
   const token = raw ? (JSON.parse(raw) as Saved).token : undefined;
-  if (token) await client.http('DELETE', '/api/push', { endpoint: 'fcm:' + token }).catch(() => null);
+  if (token) await client.http('DELETE', '/api/push', { endpoint: scheme() + token }).catch(() => null);
   await resetPushKeys();
 }
 
@@ -124,14 +129,15 @@ export async function init() {
   if (Platform.OS === 'web') return;
   Notifications.setNotificationHandler({
     handleNotification: async (n) => {
-      // The raw FCM data message has no content of its own: only our local notifications show.
-      const remote = (n.request.trigger as { type?: string } | null)?.type === 'push';
-      return { shouldShowBanner: !remote, shouldShowList: !remote, shouldPlaySound: false, shouldSetBadge: false };
+      // An FCM data message has no content of its own: only our local notifications show.
+      // An APNs alert is the notification itself.
+      const raw = Platform.OS === 'android' && (n.request.trigger as { type?: string } | null)?.type === 'push';
+      return { shouldShowBanner: !raw, shouldShowList: !raw, shouldPlaySound: false, shouldSetBadge: false };
     },
   });
   if (pushBuilt()) {
     await ensureChannel();
     await ensureCategories();
-    await Notifications.registerTaskAsync(TASK).catch(() => null);
+    if (Platform.OS === 'android') await Notifications.registerTaskAsync(TASK).catch(() => null);
   }
 }

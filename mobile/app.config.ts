@@ -1,7 +1,8 @@
 import { existsSync } from 'node:fs';
 import { ExpoConfig } from 'expo/config';
 
-// Push needs a Firebase project: drop its google-services.json next to this file (README, "Enable push").
+// Android push needs a Firebase project: drop its google-services.json next to this file (README,
+// "Enable push"). iOS push is APNs, sent by the daemon itself, and needs nothing in the build.
 const google = existsSync(`${__dirname}/google-services.json`);
 
 const config: ExpoConfig = {
@@ -12,6 +13,15 @@ const config: ExpoConfig = {
   orientation: 'portrait',
   icon: './assets/icon.png',
   backgroundColor: '#101418',
+  ios: {
+    bundleIdentifier: 'io.github.yansigit.zephyr',
+    buildNumber: '1',
+    supportsTablet: false,
+    infoPlist: {
+      NSFaceIDUsageDescription: 'zephyr signs your sign-ins and approvals with a key that needs Face ID or your passcode.',
+      ITSAppUsesNonExemptEncryption: false,
+    },
+  },
   android: {
     package: 'io.github.yansigit.zephyr',
     versionCode: 1,
@@ -26,7 +36,7 @@ const config: ExpoConfig = {
   plugins: [
     'expo-secure-store',
     ['expo-notifications', { color: '#7cc4ff' }],
-    ['expo-build-properties', { android: { compileSdkVersion: 35, targetSdkVersion: 35, minSdkVersion: 26 } }],
+    ['expo-build-properties', { android: { compileSdkVersion: 35, targetSdkVersion: 35, minSdkVersion: 26 }, ios: { deploymentTarget: '15.1' } }],
   ],
   extra: { push: google },
 };
