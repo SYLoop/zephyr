@@ -1,8 +1,16 @@
 # zephyr for Android and iOS
 
-A native Android and iOS client (React Native / Expo, TypeScript) for the zephyr daemon's web API: chat,
-approvals, activity, push. It speaks exactly what the PWA (`crates/zephyr/assets/web/app.js`)
-speaks; read that and DESIGN §4.3.3 for the protocol.
+The phone app for your zephyr: chat with the agent, approve or refuse what it asks with your
+fingerprint or face, and get a notification when something waits for you.
+
+**What you need first:** zephyr's web app set up (`zephyr web setup`, see
+[docs/web-app.md](../docs/web-app.md)), and the Tailscale app on the phone, signed in to the same
+tailnet. **There is no store release:** you build the app yourself (below) and install it. The
+browser web app does the same without building anything; this app adds a hardware key and native
+notifications.
+
+Under the hood it is React Native / Expo (TypeScript) and speaks exactly what the web app
+(`crates/zephyr/assets/web/app.js`) speaks; DESIGN §4.3.3 has the protocol.
 
 ## Why the app is its own passkey
 
@@ -92,8 +100,8 @@ signed with the same key.
 ## Enable push on iOS (APNs)
 
 Nothing goes into the build: the daemon sends to Apple itself (DESIGN §4.3.3, `web/apns.rs`).
-Make an APNs key in the Apple Developer site and save it in the daemon's vault (top-level
-README, "iPhone app notifications"). In the app: Settings, "Turn notifications on", which
+Make an APNs key in the Apple Developer site and save it in the daemon's vault ([docs/web-app.md](../docs/web-app.md),
+"iPhone app notifications"). In the app: Settings, "Turn notifications on", which
 registers `POST /api/push {"endpoint": "apns:<device token>", keys}`.
 
 The alert has no content: "zephyr: approve #N" (with Approve on a quick card, and Deny) or "New
@@ -109,7 +117,8 @@ Settings says so.
 1. Create a Firebase project, add an Android app with package `io.github.yansigit.zephyr`, and
    save its `google-services.json` as `mobile/google-services.json` (git-ignored).
 2. Rebuild (`expo prebuild --clean`, then gradle); `app.config.ts` wires the file in.
-3. Make the daemon send FCM (its side is not part of this app).
+3. Save the Firebase service account in the daemon's vault ([docs/web-app.md](../docs/web-app.md),
+   "Android app notifications").
 4. In the app: Settings, "Turn notifications on". It registers
    `POST /api/push {"endpoint": "fcm:<token>", "keys": {p256dh, auth}}` with a P-256 key pair and
    16-byte auth secret generated on the phone (private parts in secure storage).

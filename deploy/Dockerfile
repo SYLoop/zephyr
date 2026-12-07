@@ -72,8 +72,8 @@ ARG EN_VOICE_JSON_SHA256=efe19c417bed055f2d69908248c6ba650fa135bc868b0e6abb3da18
 ARG KO_VOICE_SHA256=624fd774e26895f24bebae1bd9a3379e3394baeade4b584924f83e414096e2c9
 ARG KO_VOICE_JSON_SHA256=153b5619d0580f824a59108d83ca19434de410eb8e4fe80325b58684fdc8a1df
 
-# The base images, pinned by the digest of each tag's multi-arch index (README "Building the
-# image" says how to move them). Every Ubuntu stage builds FROM ubuntu-24.04.
+# The base images, pinned by the digest of each tag's multi-arch index (docs/building.md says how
+# to move them). Every Ubuntu stage builds FROM ubuntu-24.04.
 FROM node:24-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS node-24
 FROM ubuntu:24.04@sha256:2198e4c65076e9cb0b3d695219df667c0e3b0072da64ca3c2648aca17dcecaf5 AS ubuntu-24.04
 

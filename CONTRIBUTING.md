@@ -2,7 +2,23 @@
 
 Thank you for your interest in contributing to Zephyr!
 
-Before making significant changes, read [DESIGN.md](DESIGN.md) (the architecture and behaviour spec) and [README.md](README.md) (the user-facing reference).
+Before making significant changes, read [DESIGN.md](DESIGN.md) (the architecture and behaviour spec) and the user-facing reference: [README.md](README.md) and the pages it links under [docs/](docs/).
+
+## Where things are
+
+| Path | What it is |
+|---|---|
+| `crates/zephyr` | The one binary: the host CLI (`src/host/`) and, in the container, the daemon (`src/router.rs` and the modules around it), the terminal UI (`src/tui/`) and the web app (`src/web/`, files in `assets/web/`) |
+| `crates/zephyr-policy` | The rpi plugin that vetoes dangerous tool calls and asks the daemon's gate |
+| `crates/zephyr-cursor` | The Cursor provider |
+| `crates/zephyr/tests` | Integration tests, run against `fake-rpi.py`, a scripted stand-in for rpi |
+| `mobile/` | The Android and iOS app (Expo); its own tests are `npm test` and `npm run test:ui` |
+| `deploy/` | The Dockerfile, the installer, release and runner scripts, starter skills and the connector catalog |
+| `docs/` | The user guide the README links; `docs/maintainers.md` covers releases and CI |
+| `CLAUDE.md` | A dense map of the code, written for AI coding agents but useful to anyone |
+
+`cargo test` needs only Rust and `python3`: no Docker, no rpi binary and no network. The tests
+that do need them are `#[ignore]`d and listed below.
 
 ## Prerequisites
 
@@ -90,7 +106,7 @@ Expectations:
 - Avoid wildcard dependency versions ([deny.toml](deny.toml) sets `wildcards = "deny"`, with path dependencies allowed).
 - Never log secrets, tokens, or private facts, and never include them in `Debug` output, audit rows, or notices.
 - Root-owned processes inside the container must never execute binaries from agent-writable paths.
-- Update [DESIGN.md](DESIGN.md) and [README.md](README.md) when behaviour or user-facing commands/settings change.
+- Update [DESIGN.md](DESIGN.md) and the user docs ([README.md](README.md), `docs/*.md`) when behaviour or user-facing commands/settings change.
 
 ## Opening a Pull Request
 

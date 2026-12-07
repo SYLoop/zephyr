@@ -5,7 +5,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 Zephyr is an always-on personal agent gateway over upstream `rpi --mode rpc`, running in one Docker
 container, reachable from a terminal chat, the stock rpi TUI, Discord and iMessage. DESIGN.md is the
 spec (section numbers like "§4.9" in code comments refer to it); README.md is the user-facing
-command reference. Keep both in step with behaviour changes.
+landing page, and `docs/*.md` the reference it links (commands, settings, channels, ...). Keep both in step with behaviour changes.
 
 ## Commands
 
@@ -27,8 +27,8 @@ ZEPHYR_CONTAINER=zephyr-test cargo test -p zephyr --test net_floor -- --ignored
 
 deploy/install.sh [--from-image|--from-source] [--no-init]   # install the CLI on a fresh machine, then zephyr init
 cargo install --path crates/zephyr && zephyr up --build   # build deploy/Dockerfile and run it locally
-deploy/release.sh 0.2.1 | --cli                           # release from a clean main (README "Releasing")
-deploy/runner/start.sh up [N]|down                        # the owner's zephyr-local CI runners (README "CI")
+deploy/release.sh 0.2.1 | --cli                           # release from a clean main (docs/maintainers.md "Releasing")
+deploy/runner/start.sh up [N]|down                        # the owner's zephyr-local CI runners (docs/maintainers.md "CI")
 cargo nextest run --workspace --profile ci   # CI's test job, as .github/ci.sh runs it
 (cd mobile && npm test && npm run test:ui)                # the phone app; mobile/README.md builds Android and iOS
 deploy/bump-rpi.sh [0.22.0]                               # move every rpi pin; .github/workflows/rpi-bump.yml runs it daily
@@ -325,7 +325,7 @@ rpi's frame shapes matter, update fake-rpi.py to match the real binary. `Config:
 router's 5 s housekeeping tick) is a hidden field like `stall_limit`; tests that wait on it set
 200 ms. Wait on events, not fixed sleeps, and don't assume the order of replies a slow machine can
 reorder (a task's report may be steered into main's running turn). CI (`.github/workflows/ci.yml`,
-README "CI") runs two checks on Rust 1.95 (and `real-rpi`, below), each compiling once: `lint`
+docs/maintainers.md "CI") runs two checks on Rust 1.95 (and `real-rpi`, below), each compiling once: `lint`
 (shellcheck, fmt, `cargo deny check advisories bans`, clippy) and `test`, the whole suite in one
 `cargo nextest` run (each
 test in its own process, so no test may rely on another's process-wide state, such as a port

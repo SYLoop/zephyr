@@ -33,4 +33,4 @@ In scope:
 Out of scope:
 
 - Vulnerabilities in upstream model providers, third-party chat platforms, or dependencies unless exploitable through Zephyr itself
-- Threat models that assume root or physical access to the host machine, or documented limitations noted in [README.md](README.md) and [DESIGN.md](DESIGN.md)
+- Threat models that assume root or physical access to the host machine, or documented limitations noted in the user docs ([README.md](README.md), [docs/](docs/)) and [DESIGN.md](DESIGN.md)
