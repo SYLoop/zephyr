@@ -89,6 +89,13 @@ pub fn init(h: &Host, mut a: Args) -> anyhow::Result<()> {
                 .interact_text()?,
         ),
     };
+    // The suggested ~/Projects is made for a new user who pressed Enter; a path typed in
+    // must exist, so a typo makes no folder.
+    if projects == home().join("Projects") && !projects.exists() {
+        std::fs::create_dir(&projects)
+            .with_context(|| format!("creating {}", projects.display()))?;
+        println!("created {}", projects.display());
+    }
     if !projects.is_dir() {
         bail!("{} is not a directory", projects.display());
     }

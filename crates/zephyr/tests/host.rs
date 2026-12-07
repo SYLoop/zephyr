@@ -490,6 +490,29 @@ impl Env {
     }
 }
 
+/// A new user who takes the suggested ~/Projects gets it made; a folder typed in must exist.
+#[test]
+fn init_makes_the_suggested_projects_folder_but_not_a_typed_one() {
+    let env = Env::new("init-projects");
+    let typo = env.home.join("Projcets").display().to_string();
+    let out = env.zephyr(&[
+        "init",
+        "--non-interactive",
+        "--no-start",
+        "--projects",
+        &typo,
+    ]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("is not a directory"));
+    assert!(!env.home.join("Projcets").exists());
+    let shown = env.ok(&["init", "--non-interactive", "--no-start"]);
+    let made = env.home.join("Projects");
+    assert!(
+        made.is_dir() && shown.contains(&format!("created {}", made.display())),
+        "{shown}"
+    );
+}
+
 #[test]
 fn init_asks_for_a_preset_and_writes_it() {
     const PIN: &str = "4829105";
