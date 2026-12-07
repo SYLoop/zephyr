@@ -49,7 +49,7 @@ Chat
 - messages of this channel waiting: one muted line above the composer `N queued: …`
 
 Approvals: rows `#ID CLASS · SUMMARY`, empty `nothing waits for you`; the sheet's buttons
-`Approve with fingerprint`, `Approve once`, `Deny`, `Cancel it`, `Close`.
+`Approve` (hint: asks for the screen lock), `Approve once`, `Deny`, `Cancel it`, `Close`.
 Activity: headings `Upcoming`, `Activity`; `nothing is scheduled`; `Older`.
 Settings: `This phone` section, then the daemon's sections; push explained when off.
 Setup and sign-in: textboxes `zephyr address`, `enrolment code`, `device name`; buttons

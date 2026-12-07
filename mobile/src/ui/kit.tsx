@@ -2,14 +2,15 @@ import React from 'react';
 import { Pressable, StyleSheet, Text, TextStyle, View, ViewStyle } from 'react-native';
 import { c, radius, TARGET } from '../theme';
 
-export function Button({ title, onPress, primary, disabled, label, style, hidden }: {
-  title: string; onPress: () => void; primary?: boolean; disabled?: boolean; label?: string; style?: ViewStyle; hidden?: boolean;
+export function Button({ title, onPress, primary, disabled, label, hint, style, hidden }: {
+  title: string; onPress: () => void; primary?: boolean; disabled?: boolean; label?: string; hint?: string; style?: ViewStyle; hidden?: boolean;
 }) {
   if (hidden) return null;
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label ?? title}
+      accessibilityHint={hint}
       accessibilityState={{ disabled: !!disabled }}
       disabled={disabled}
       onPress={onPress}

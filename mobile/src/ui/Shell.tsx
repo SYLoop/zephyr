@@ -41,8 +41,9 @@ export function Shell({ v }: { v: V }) {
     Animated.timing(slide, { toValue: open ? 1 : 0, duration: 200, useNativeDriver: Platform.OS !== 'web' }).start(({ finished }) => {
       if (finished && !open) setShown(false);
     });
-    if (open && Platform.OS !== 'web') {
+    if (open) {
       const h = setTimeout(() => {
+        if (Platform.OS === 'web') return (first.current as unknown as HTMLElement | null)?.focus?.();
         const node = first.current && findNodeHandle(first.current);
         if (node) AccessibilityInfo.setAccessibilityFocus(node);
       }, 250);
@@ -74,7 +75,7 @@ export function Shell({ v }: { v: V }) {
 
   return (
     <View style={{ flex: 1 }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: 56, paddingHorizontal: 4, gap: 4 }}>
+      <View importantForAccessibility={shown ? 'no-hide-descendants' : 'auto'} style={{ flexDirection: 'row', alignItems: 'center', minHeight: 56, paddingHorizontal: 4, gap: 4 }}>
         <Pressable accessibilityRole="button" accessibilityLabel="Open menu" onPress={() => { Keyboard.dismiss(); setOpen(true); }} style={round}>
           <MenuIcon />
         </Pressable>
@@ -84,7 +85,7 @@ export function Shell({ v }: { v: V }) {
             <View style={{ flexDirection: 'row', gap: 8 }}>
               <Text accessibilityLabel={'status: ' + status} numberOfLines={1} style={{ color: c.muted, fontSize: 13, flexShrink: 1 }}>{status}</Text>
               {/* Announces a change of state only: the timer in the line above changes every second. */}
-              <Text accessibilityLiveRegion="polite" style={{ position: 'absolute', width: 1, height: 1, opacity: 0 }}>{v.snapshot?.run?.busy ? 'working' : 'idle'}</Text>
+              <Text accessibilityLiveRegion="polite" style={{ position: 'absolute', width: 1, height: 1, opacity: 0 }}>{(v.snapshot?.run?.busy ? 'working' : 'idle') + (n ? `, ${n} waiting for approval` : '')}</Text>
               {v.snapshot?.paused ? <Text style={{ color: c.muted, fontSize: 13 }}>paused</Text> : null}
             </View>
           )}

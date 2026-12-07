@@ -22,6 +22,7 @@ function CardSheet({ p, onClose }: { p: Proposal; onClose: () => void }) {
   const changed = !now || cardHash(now) !== shown.hash;
   const dead = stale || changed;
   const left = p.status === 'scheduled' ? '' : ' · expires in ' + span(p.expires_in_secs ?? 0);
+  const closeRef = useRef<View>(null);
   const act = async (verb: 'ok' | 'once' | 'no' | 'cancel') => {
     setBusy(true);
     setNote('');
@@ -29,6 +30,7 @@ function CardSheet({ p, onClose }: { p: Proposal; onClose: () => void }) {
     setBusy(false);
     if (r.ok) setStale(true);
     setNote(r.text);
+    (closeRef.current as unknown as HTMLElement | null)?.focus?.();
   };
   const off = busy || dead;
   return (
@@ -36,7 +38,7 @@ function CardSheet({ p, onClose }: { p: Proposal; onClose: () => void }) {
       <SafeAreaView style={{ flex: 1, backgroundColor: c.bg }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingTop: 8 }}>
           <Text accessibilityRole="header" style={{ color: c.text, fontSize: 18, fontWeight: '600', flex: 1 }}>{`#${p.id}${left}`}</Text>
-          <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} style={{ width: TARGET, height: TARGET, borderRadius: TARGET / 2, backgroundColor: c.panel, justifyContent: 'center', alignItems: 'center' }}>
+          <Pressable ref={closeRef} accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} style={{ width: TARGET, height: TARGET, borderRadius: TARGET / 2, backgroundColor: c.panel, justifyContent: 'center', alignItems: 'center' }}>
             <CloseIcon />
           </Pressable>
         </View>
@@ -54,7 +56,7 @@ function CardSheet({ p, onClose }: { p: Proposal; onClose: () => void }) {
           <Note>{note}</Note>
         </ScrollView>
         <View style={{ gap: 8, padding: 16, borderTopWidth: 1, borderTopColor: c.line, backgroundColor: c.bg }}>
-          <Button primary title="Approve" disabled={off} onPress={() => void act('ok')} label="Approve with fingerprint" />
+          <Button primary title="Approve" disabled={off} onPress={() => void act('ok')} label="Approve" hint="Asks for your fingerprint, face or screen lock" />
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
             <Button title="Approve once" style={{ flex: 1 }} hidden={!p.once} disabled={off} onPress={() => void act('once')} />
             <Pressable accessibilityRole="button" accessibilityLabel="Deny" accessibilityState={{ disabled: off }} disabled={off} onPress={() => void act('no')} style={({ pressed }) => [s.btn, { flex: 1 }, off && { opacity: 0.45 }, pressed && { opacity: 0.7 }]}>
@@ -93,7 +95,7 @@ export function Approvals({ v }: { v: V }) {
           </View>
         }
         renderItem={({ item: p }) => (
-          <Row onPress={() => setOpen(p)} label={`approval ${p.id}`}>
+          <Row onPress={() => setOpen(p)}>
             <Text style={s.text}>{clean(`#${p.id} ${p.class ? p.class + ' · ' + (p.summary || '') : firstLine(p.card)}`)}</Text>
             <Muted style={(p.expires_in_secs ?? 0) < 300 ? { color: c.warn } : undefined}>{`${span(p.age_secs ?? 0)} ago · expires in ${span(p.expires_in_secs ?? 0)}`}</Muted>
           </Row>
