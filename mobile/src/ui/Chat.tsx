@@ -1,10 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { FlatList, KeyboardAvoidingView, Platform, Text, TextInput, View } from 'react-native';
+import { FlatList, KeyboardAvoidingView, Platform, Pressable, Text, TextInput, View } from 'react-native';
 import { clean } from '../markdown';
 import { Item, session, View as V } from '../session';
-import { c } from '../theme';
+import { c, radius, TARGET } from '../theme';
 import { Markdown } from './Markdown';
-import { Button, Muted, s } from './kit';
+import { Mark, SendIcon, StopIcon } from './icons';
+import { Muted, s } from './kit';
 
 export function statusText(snap: any, now = Date.now()): string {
   const run = (snap && snap.run) || {};
@@ -16,80 +17,129 @@ export function statusText(snap: any, now = Date.now()): string {
   return parts.join(' · ');
 }
 
+const SUGGESTIONS = ['What did you do today?', "What's scheduled this week?", 'Remind me tomorrow at 9'];
+
 function Bubble({ item }: { item: Item }) {
   if (item.kind === 'user') {
+    const band = item.band && item.band !== 'web' && item.band !== 'you' ? item.band : '';
     return (
-      <View style={{ borderLeftWidth: 3, borderLeftColor: c.accent, paddingLeft: 10, marginBottom: 14 }}>
-        <Muted>{item.band}</Muted>
-        <Text selectable style={s.text}>{clean(item.text)}</Text>
+      <View style={{ alignItems: 'flex-end', marginBottom: 16 }}>
+        {band ? <Muted style={{ marginBottom: 4 }}>{clean(band)}</Muted> : null}
+        <View style={{ maxWidth: '85%', backgroundColor: c.panel, borderRadius: radius.bubble, paddingVertical: 12, paddingHorizontal: 16 }}>
+          <Text selectable style={s.text}>{clean(item.text)}</Text>
+        </View>
       </View>
     );
   }
   if (item.kind === 'notice') {
     return (
-      <View style={{ backgroundColor: c.panel, borderColor: c.line, borderWidth: 1, borderRadius: 8, padding: 10, marginBottom: 14 }}>
-        {item.band ? <Muted>{item.band}</Muted> : null}
+      <View style={{ backgroundColor: c.panel, borderColor: c.line, borderWidth: 1, borderRadius: radius.card, padding: 12, marginBottom: 16 }}>
+        {item.band ? <Muted style={{ marginBottom: 4 }}>{clean(item.band)}</Muted> : null}
         <Text selectable style={[s.text, { fontSize: 14 }]}>{clean(item.text)}</Text>
       </View>
     );
   }
-  if (item.kind === 'tools') return <Muted style={{ marginBottom: 14 }}>{item.text}</Muted>;
+  if (item.kind === 'tools') return <Muted style={{ marginBottom: 16, fontSize: 12 }}>{clean(item.text)}</Muted>;
   return (
-    <View style={{ marginBottom: 14 }}>
+    <View style={{ marginBottom: 16 }}>
       <Markdown text={item.text} />
     </View>
   );
 }
 
+const round = (bg: string, size: number) => ({ width: size, height: size, borderRadius: size / 2, backgroundColor: bg, justifyContent: 'center' as const, alignItems: 'center' as const });
+
 export function Chat({ v }: { v: V }) {
   const [draft, setDraft] = useState('');
   const [, tick] = useState(0);
   const list = useRef<FlatList<Item>>(null);
+  const input = useRef<TextInput>(null);
+  const atEnd = useRef(true);
   const busy = !!v.snapshot?.run?.busy;
   useEffect(() => {
     if (!busy) return;
     const t = setInterval(() => tick((n) => n + 1), 1000);
     return () => clearInterval(t);
   }, [busy]);
-  const status = clean(statusText(v.snapshot));
   const mine = (v.snapshot?.queue || []).filter((q: any) => q.channel === 'web');
+  const canSend = v.linked && !!draft.trim();
   const send = async () => {
-    if (!v.linked || !draft.trim()) return;
+    if (!canSend) return;
     if (await session.send(draft)) setDraft('');
   };
+  const empty = v.items.length === 0;
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, minHeight: 48, borderBottomWidth: 1, borderBottomColor: c.line, gap: 8 }}>
-        <Text accessibilityLiveRegion="polite" accessibilityLabel={'status: ' + status} numberOfLines={1} style={{ color: c.text, flex: 1 }}>{status}</Text>
-        {v.snapshot?.paused ? <Muted>paused</Muted> : null}
-        <Button title="Stop" hidden={!busy} onPress={() => session.stop()} label="Stop the agent" />
-      </View>
       {!v.linked && (
-        <View accessibilityRole="alert" accessibilityLabel="not connected" style={{ backgroundColor: c.warn, paddingVertical: 8, paddingHorizontal: 12 }}>
+        <View accessibilityRole="alert" accessibilityLabel="not connected; trying again" style={{ backgroundColor: c.warn, paddingVertical: 8, paddingHorizontal: 16 }}>
           <Text style={{ color: c.bg }}>not connected; trying again</Text>
         </View>
       )}
-      <FlatList
-        ref={list}
-        data={v.items}
-        keyExtractor={(i) => String(i.key)}
-        renderItem={({ item }) => <Bubble item={item} />}
-        contentContainerStyle={{ padding: 12 }}
-        onContentSizeChange={() => list.current?.scrollToEnd({ animated: false })}
-        ListEmptyComponent={<Muted>Say something to your agent.</Muted>}
-      />
-      {mine.length > 0 && <Muted style={{ paddingHorizontal: 12 }}>{clean(mine.length + ' waiting: ' + (mine[0]?.preview ?? ''))}</Muted>}
-      <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8, padding: 8, borderTopWidth: 1, borderTopColor: c.line }}>
+      {empty ? (
+        <View style={{ flex: 1, justifyContent: 'space-between' }}>
+          <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', gap: 16, paddingHorizontal: 16 }}>
+            <Mark size={48} />
+            <Text accessibilityRole="header" style={{ color: c.text, fontSize: 28, fontWeight: '400', textAlign: 'center' }}>What should zephyr do?</Text>
+          </View>
+          <View style={{ paddingHorizontal: 16 }}>
+            {SUGGESTIONS.map((t) => (
+              <Pressable
+                key={t}
+                accessibilityRole="button"
+                accessibilityLabel={t}
+                onPress={() => { setDraft(t); input.current?.focus(); }}
+                style={({ pressed }) => ({ minHeight: TARGET, justifyContent: 'center', opacity: pressed ? 0.6 : 1 })}
+              >
+                <Text style={{ color: c.text, fontSize: 16 }}>{t}</Text>
+              </Pressable>
+            ))}
+          </View>
+        </View>
+      ) : (
+        <FlatList
+          ref={list}
+          style={{ flex: 1 }}
+          data={v.items}
+          keyExtractor={(i) => String(i.key)}
+          renderItem={({ item }) => <Bubble item={item} />}
+          contentContainerStyle={{ padding: 16 }}
+          scrollEventThrottle={100}
+          onScroll={(e) => {
+            const { contentOffset: o, contentSize: z, layoutMeasurement: l } = e.nativeEvent;
+            atEnd.current = z.height - o.y - l.height < 80;
+          }}
+          onContentSizeChange={() => { if (atEnd.current) list.current?.scrollToEnd({ animated: false }); }}
+        />
+      )}
+      {mine.length > 0 && <Muted style={{ paddingHorizontal: 16 }}>{clean(mine.length + ' waiting: ' + (mine[0]?.preview ?? ''))}</Muted>}
+      <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8, backgroundColor: c.panel, borderRadius: radius.pill, padding: 6, margin: 12 }}>
         <TextInput
+          ref={input}
           accessibilityLabel="message"
-          style={[s.input, { flex: 1, maxHeight: 160, paddingTop: 12, paddingBottom: 12, textAlignVertical: 'top' }]}
+          style={{ flex: 1, maxHeight: 160, minHeight: 44, paddingHorizontal: 12, paddingVertical: 10, color: c.text, fontSize: 16, textAlignVertical: 'top' }}
           value={draft}
           onChangeText={setDraft}
           multiline
-          placeholder="Message"
+          placeholder="Ask zephyr"
           placeholderTextColor={c.muted}
         />
-        <Button primary title="Send" disabled={!v.linked || !draft.trim()} onPress={() => void send()} label="Send message" />
+        {busy && (
+          <Pressable accessibilityRole="button" accessibilityLabel="Stop the agent" onPress={() => session.stop()} style={round(c.text, 44)}>
+            <StopIcon color={c.bg} />
+          </Pressable>
+        )}
+        {(!busy || !!draft.trim()) && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Send message"
+            accessibilityState={{ disabled: !canSend }}
+            disabled={!canSend}
+            onPress={() => void send()}
+            style={{ ...round(c.accent, TARGET), opacity: canSend ? 1 : 0.45 }}
+          >
+            <SendIcon />
+          </Pressable>
+        )}
       </View>
     </KeyboardAvoidingView>
   );
