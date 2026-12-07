@@ -196,7 +196,7 @@ wrong](#when-something-goes-wrong) and `zephyr uninstall [--keep-data]`.
 | `zephyr attach [--stock]` | Zephyr's terminal UI on the live session: history, tool calls, what the agent is doing, the queue and today's spend; `^D` detaches and the agent keeps running. It never sends the attach token: the daemon has to prove it holds it first, so if something else holds the attach port the UI stops and says so. `--stock` runs the stock `rpi --connect` client instead, which does send the token to whatever answers: use it only while zephyr is up |
 | `zephyr shell [bash\|zsh]` | A login shell in the container as the agent, in its home (`/zephyr`) and on its desktop; needs a terminal |
 | `zephyr chat` | The same UI on a terminal; a line client (`< reply` per line) when piped or scripted |
-| `zephyr pause` / `resume` | Stop and restart dispatch (`/pause` and `/resume` from any channel do the same) |
+| `zephyr pause` / `resume` | Stop and restart dispatch (`/pause` and `/resume` from any channel do the same; `/stop`, `/pause` and `/resume` take any case and words after them, so `/Stop now` from a phone still stops) |
 | `zephyr reload` | Apply hand edits now instead of within 5 s (`/reload` from any channel) |
 | `zephyr uninstall [--keep-data]` | Remove the container and its images (the local package ones too), and `~/.zephyr` unless kept |
 
@@ -340,6 +340,7 @@ changed, see `/rollback`; another `/undo` goes one further back), `/undo N` the 
 conversation so far to make room and tells you how much it kept. These and `/fork` wait for the
 agent to finish (or `/stop` it). `/usage [DAYS]` lists
 the spend per day and per account over the last 7 days, or `DAYS`.
+`/help` lists these commands on any channel (in the terminal chat it opens the help panel).
 `/login` signs an account in from here: `/login` lists the provider ids, `/login PROVIDER [ACCOUNT]
 [MODEL]` starts an OAuth sign-in and needs no re-exec (a key or a token is refused — it is typed in
 `zephyr attach`, which masks it), `/login paste ADDRESS` finishes yours with the `127.0.0.1` address

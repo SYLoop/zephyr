@@ -735,6 +735,26 @@ async fn a_pause_survives_restart() {
     gw.shutdown().await;
 }
 
+/// A phone capitalises and the owner adds words: `/Pause now` and `/RESUME please` are still
+/// the kill switch, never a message for the agent; `/help` lists the commands on any channel.
+#[tokio::test]
+async fn the_kill_switch_takes_any_case_and_trailing_words() {
+    let home = home("pause-case");
+    let gw = start(config(&home));
+    gw.say("m1", "owner", "/Pause now").await;
+    assert_eq!(gw.wait_replies(1).await, [PAUSED]);
+    gw.say("m2", "owner", "/RESUME please").await;
+    assert_eq!(gw.wait_replies(2).await[1], "[zephyr] resumed");
+    gw.say("m3", "owner", "/help").await;
+    let help = &gw.wait_replies(3).await[2];
+    assert!(help.starts_with("[zephyr] commands:"), "{help}");
+    assert!(help.contains("\n/stop - "), "{help}");
+    assert!(help.contains("\n/held - "), "{help}");
+    assert!(!help.contains("/quit") && !help.contains("Ctrl+"), "{help}");
+    assert!(log(&home, "prompt").is_empty(), "none went to the agent");
+    gw.shutdown().await;
+}
+
 #[tokio::test]
 async fn budget_pauses_at_the_limit_and_holds_until_resume() {
     let home = home("budget");
