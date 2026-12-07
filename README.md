@@ -670,6 +670,11 @@ that your other channels could approve too. A payment, or anything that loosens 
 setting, opens the app, where approving takes your passkey. Up to 10 devices; `/web rm NAME`
 removes a passkey's devices with it. Swiping a card's notification away denies it, on Android only.
 
+**Android app.** `mobile/` is a native Android app (Expo, React Native) for the same screens:
+chat, approvals, activity. It is its own passkey: `/web enrol phone` gives the code, and the phone
+makes a P-256 key in its Keystore that signs only after a fingerprint, face or screen lock, for
+each sign-in and approval. Build and test steps are in `mobile/README.md`; iOS is not done yet.
+
 **Android app notifications (FCM).** The native Android app gets the same pushes through Firebase
 Cloud Messaging. The message is encrypted for the app the way a web push is; Google carries
 ciphertext only. To enable it: create a Firebase project and add the Android app; in Project

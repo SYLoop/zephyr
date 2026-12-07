@@ -1,0 +1,228 @@
+// A stand-in daemon for the UI test: serves the exported web build and speaks the same HTTP
+// routes and WebSocket JSON-RPC as crates/zephyr/src/web/*.rs and attach.rs, and verifies
+// passkeys by the same rules as passkey.rs (rpIdHash, origin, UP+UV(+AT), ES256, counter).
+'use strict';
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { WebSocketServer } = require('ws');
+
+const b64 = (buf) => Buffer.from(buf).toString('base64url');
+const sha = (buf) => crypto.createHash('sha256').update(buf).digest();
+const SPKI = Buffer.from('3059301306072a8648ce3d020106082a8648ce3d030107034200', 'hex');
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.png': 'image/png', '.ico': 'image/x-icon' };
+
+function createStub({ dist, port = 0 }) {
+  const st = {
+    host: '', code: 'ABCD-1234', challenges: new Map(), signs: new Map(), keys: [], cookies: new Set(),
+    sockets: new Set(), blocked: false, proposals: [], decided: [], prompts: [], loginCount: 0, busy: false,
+    stopped: 0, log: [], failures: [],
+  };
+  const fail = (m) => { st.failures.push(m); return m; };
+
+  const checkClient = (b, type, challenge) => {
+    const cd = JSON.parse(Buffer.from(b.clientDataJSON, 'base64url').toString());
+    if (cd.type !== type) return fail('wrong type');
+    if (cd.challenge !== challenge) return fail('wrong challenge');
+    if (cd.origin !== `https://${st.host}`) return fail('wrong origin');
+    return null;
+  };
+  const checkAuth = (ad, need) => {
+    if (ad.length < 37) return fail('short authenticator data');
+    if (!ad.subarray(0, 32).equals(sha(st.host))) return fail('wrong rp');
+    for (const [flag, why] of [[1, 'no user presence'], [4, 'no user verification'], [0x40, 'no attested credential']]) {
+      if (need & flag && !(ad[32] & flag)) return fail(why);
+    }
+    return null;
+  };
+  const verifyAssertion = (b, challenge) => {
+    const key = st.keys.find((k) => k.id === b.id);
+    if (!key) return fail('unknown credential');
+    const bad = checkClient(b, 'webauthn.get', challenge);
+    if (bad) return bad;
+    const ad = Buffer.from(b.authenticatorData, 'base64url');
+    const badAuth = checkAuth(ad, 5);
+    if (badAuth) return badAuth;
+    const msg = Buffer.concat([ad, sha(Buffer.from(b.clientDataJSON, 'base64url'))]);
+    const pub = crypto.createPublicKey({ key: Buffer.concat([SPKI, key.point]), format: 'der', type: 'spki' });
+    if (!crypto.createVerify('SHA256').update(msg).verify(pub, Buffer.from(b.signature, 'base64url'))) return fail('bad signature');
+    const count = ad.readUInt32BE(33);
+    if ((count !== 0 || key.count !== 0) && count <= key.count) return fail('sign count went back');
+    key.count = count;
+    return null;
+  };
+
+  const cookieOf = (req) => (/(?:^|; )zephyr=([^;]+)/.exec(req.headers.cookie || '') || [])[1];
+  const authed = (req) => st.cookies.has(cookieOf(req));
+  const session = () => {
+    const t = b64(crypto.randomBytes(24));
+    st.cookies.add(t);
+    return `zephyr=${t}; Path=/; HttpOnly; SameSite=Strict`;
+  };
+  const send = (res, code, obj, headers = {}) => {
+    res.writeHead(code, { 'Content-Type': 'application/json', ...headers });
+    res.end(JSON.stringify(obj));
+  };
+  const readBody = (req) => new Promise((ok) => { let s = ''; req.on('data', (d) => (s += d)); req.on('end', () => ok(s ? JSON.parse(s) : {})); });
+
+  const snapshot = () => ({
+    model: 'test-model', paused: false, proposals: st.proposals.length, queue: [], jobs: [{ name: 'daily review', next_unix: Math.floor(Date.now() / 1000) + 3600 }],
+    run: st.busy ? { busy: true, since_unix_ms: Date.now() - 3000, current_tool: 'bash', tools_done: 1 } : { busy: false },
+  });
+  const proposalView = (p) => ({ id: p.id, card: p.card, class: 'run', summary: p.summary, status: 'pending', age_secs: 5, expires_in_secs: 86000, once: true, strong: false });
+  const broadcast = (event) => { for (const ws of st.sockets) ws.send(JSON.stringify({ jsonrpc: '2.0', method: 'event', params: { event } })); };
+  const status = () => broadcast({ type: 'zephyr_status', snapshot: snapshot() });
+
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://x');
+    const p = url.pathname;
+    if (p.startsWith('/__test/')) {
+      if (p === '/__test/state') return send(res, 200, { ...st, challenges: undefined, signs: undefined, sockets: st.sockets.size, cookies: undefined, keys: st.keys.map((k) => ({ id: k.id, count: k.count })) });
+      if (p === '/__test/drop') { st.blocked = true; for (const ws of st.sockets) ws.terminate(); return send(res, 200, {}); }
+      if (p === '/__test/allow') { st.blocked = false; return send(res, 200, {}); }
+      if (p === '/__test/expire') { st.cookies.clear(); for (const ws of st.sockets) ws.terminate(); return send(res, 200, {}); }
+      if (p === '/__test/propose') {
+        const b = await readBody(req);
+        st.proposals.push({ id: b.id, summary: b.summary, card: b.card });
+        status();
+        return send(res, 200, {});
+      }
+    }
+    if (req.method === 'POST' && p.startsWith('/api/')) {
+      if (req.headers['content-type'] !== 'application/json') return send(res, 415, { error: 'json only' });
+      const body = await readBody(req);
+      if (p === '/api/enrol/start') {
+        if (body.code !== st.code) return send(res, 403, { error: 'wrong enrolment code' });
+        const challenge = b64(crypto.randomBytes(32)), id = b64(crypto.randomBytes(12));
+        st.challenges.set(id, { kind: 'enrol', challenge });
+        return send(res, 200, { challengeId: id, publicKey: { challenge, rp: { id: st.host, name: st.host }, user: { id: b64(Buffer.from('zephyr owner')), name: 'zephyr owner', displayName: 'zephyr owner' }, pubKeyCredParams: [{ type: 'public-key', alg: -7 }], authenticatorSelection: { residentKey: 'required', userVerification: 'required' }, attestation: 'none', timeout: 120000, excludeCredentials: [] } });
+      }
+      if (p === '/api/enrol/finish') {
+        const c = st.challenges.get(body.challengeId); st.challenges.delete(body.challengeId);
+        if (!c || c.kind !== 'enrol') return send(res, 403, { error: 'stale challenge' });
+        const bad = checkClient(body, 'webauthn.create', c.challenge) || checkAuth(Buffer.from(body.authenticatorData, 'base64url'), 5 | 0x40);
+        if (bad) return send(res, 403, { error: bad });
+        const ad = Buffer.from(body.authenticatorData, 'base64url');
+        const len = ad.readUInt16BE(53);
+        if (!ad.subarray(55, 55 + len).equals(Buffer.from(body.id, 'base64url'))) return send(res, 403, { error: fail('credential id differs') });
+        if (body.alg !== -7) return send(res, 403, { error: fail('not ES256') });
+        const spki = Buffer.from(body.publicKey, 'base64url');
+        if (!spki.subarray(0, 26).equals(SPKI) || spki.length !== 91) return send(res, 403, { error: fail('not a P-256 key') });
+        st.keys.push({ id: body.id, point: spki.subarray(26), count: 0 });
+        return send(res, 200, { name: body.name || 'passkey-1' }, { 'Set-Cookie': session() });
+      }
+      if (p === '/api/login/start') {
+        const challenge = b64(crypto.randomBytes(32)), id = b64(crypto.randomBytes(12));
+        st.challenges.set(id, { kind: 'login', challenge });
+        return send(res, 200, { challengeId: id, publicKey: { challenge, rpId: st.host, timeout: 120000, userVerification: 'required' } });
+      }
+      if (p === '/api/login/finish') {
+        const c = st.challenges.get(body.challengeId); st.challenges.delete(body.challengeId);
+        if (!c || c.kind !== 'login') return send(res, 403, { error: 'stale challenge' });
+        const bad = verifyAssertion(body, c.challenge);
+        if (bad) return send(res, 403, { error: bad });
+        st.loginCount++;
+        return send(res, 200, { name: 'phone' }, { 'Set-Cookie': session() });
+      }
+      if (!authed(req)) return send(res, 401, { error: 'sign in first' });
+      if (p === '/api/logout') { st.cookies.delete(cookieOf(req)); return send(res, 200, {}); }
+      return send(res, 404, {});
+    }
+    if (p === '/api/push/key') return authed(req) ? send(res, 200, { key: 'AAAA' }) : send(res, 401, { error: 'sign in first' });
+    if (p.startsWith('/api/')) return send(res, 404, {});
+    // static
+    let file = path.join(dist, p === '/' ? 'index.html' : p);
+    if (!file.startsWith(dist) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(dist, 'index.html');
+    res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream' });
+    fs.createReadStream(file).pipe(res);
+  });
+
+  const wss = new WebSocketServer({ noServer: true });
+  server.on('upgrade', (req, socket, head) => {
+    if (req.url !== '/api/ws' || !authed(req) || st.blocked) return socket.destroy();
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      st.sockets.add(ws);
+      ws.on('close', () => st.sockets.delete(ws));
+      ws.on('message', (raw) => onMessage(ws, JSON.parse(raw.toString())));
+    });
+  });
+
+  const reply = (ws, id, result) => ws.send(JSON.stringify({ jsonrpc: '2.0', id, result }));
+  const fault = (ws, id, message) => ws.send(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32602, message } }));
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  async function runPrompt(text) {
+    st.busy = true; status();
+    broadcast({ type: 'message_end', message: { role: 'user', content: [{ type: 'text', text }], origin: { channel: 'web' } } });
+    broadcast({ type: 'agent_start' });
+    broadcast({ type: 'tool_execution_start', toolName: 'bash' });
+    await sleep(150);
+    broadcast({ type: 'tool_execution_end', toolName: 'bash', isError: false });
+    const full = '안녕하세요! You said **' + text + '** and here is `code`:\n```\nls -la\n```\nSee https://example.com/x.';
+    broadcast({ type: 'message_start', message: { role: 'assistant', content: [{ type: 'text', text: '' }] } });
+    for (const n of [12, 30, full.length]) {
+      await sleep(250);
+      if (st.stopRequested) break;
+      broadcast({ type: 'message_update', message: { role: 'assistant', content: [{ type: 'text', text: full.slice(0, n) }] } });
+    }
+    broadcast({ type: 'message_end', message: { role: 'assistant', content: [{ type: 'text', text: st.stopRequested ? full.slice(0, 30) : full }] } });
+    st.stopRequested = false;
+    st.busy = false;
+    broadcast({ type: 'agent_settled' });
+    status();
+  }
+
+  function onMessage(ws, m) {
+    const { id, method, params = {} } = m;
+    if (method === 'zephyr.subscribe') {
+      reply(ws, id, { subscriptionId: 1, sessionId: 'main', status: 'subscribed', messages: [{ role: 'user', content: 'earlier question', origin: { channel: 'chat' } }, { role: 'assistant', content: [{ type: 'text', text: 'earlier answer' }] }] });
+      ws.send(JSON.stringify({ jsonrpc: '2.0', method: 'event', params: { event: { type: 'ready' } } }));
+      return status();
+    }
+    if (method === 'send') {
+      const c = params.command || {};
+      if (c.type === 'prompt') { st.prompts.push(c.content); reply(ws, id, { ok: true }); void runPrompt(c.content); return; }
+      if (c.type === 'abort') { st.stopped++; st.stopRequested = true; return reply(ws, id, { ok: true }); }
+    }
+    if (method === 'zephyr.proposals') return reply(ws, id, { proposals: st.proposals.map(proposalView) });
+    if (method === 'zephyr.settings') return reply(ws, id, { sections: [{ name: 'Model', settings: [{ key: 'model', label: 'Model', value: 'test-model', source: 'config', access: 'read-only' }] }] });
+    if (method === 'zephyr.activity') return reply(ws, id, { entries: [{ line: 'bash ls ran', kind: 'tool' }], next: null });
+    if (method === 'zephyr.web_challenge') {
+      const p = st.proposals.find((x) => x.id === params.id);
+      if (!p) return fault(ws, id, `no proposal #${params.id} is waiting`);
+      if (params.card_sha256 !== sha(Buffer.from(p.card)).toString('hex')) return fault(ws, id, 'the card changed; look at it again');
+      const challenge = b64(sha(Buffer.from(JSON.stringify({ op: params.op, id: params.id, verb: params.verb, card: params.card_sha256, n: crypto.randomBytes(8).toString('hex') }))));
+      const cid = b64(crypto.randomBytes(12));
+      st.signs.set(cid, { challenge, id: params.id, verb: params.verb });
+      return reply(ws, id, { challengeId: cid, publicKey: { challenge, rpId: st.host, timeout: 120000, userVerification: 'required', allowCredentials: st.keys.map((k) => ({ type: 'public-key', id: k.id })) } });
+    }
+    if (method === 'zephyr.decide') {
+      const p = st.proposals.find((x) => x.id === params.id);
+      if (!p) return reply(ws, id, { ok: false, text: `no proposal #${params.id} is waiting` });
+      if (params.verb === 'ok' || params.verb === 'once') {
+        if (!params.assertion) return fault(ws, id, 'approve with your passkey');
+        const s = st.signs.get(params.challengeId); st.signs.delete(params.challengeId);
+        if (!s || s.id !== params.id || s.verb !== params.verb) return fault(ws, id, 'that signature is for another request');
+        const bad = verifyAssertion(params.assertion, s.challenge);
+        if (bad) return fault(ws, id, 'the passkey signature did not verify: ' + bad);
+      }
+      st.proposals = st.proposals.filter((x) => x.id !== params.id);
+      st.decided.push({ id: params.id, verb: params.verb, signed: !!params.assertion });
+      reply(ws, id, { ok: true, text: params.verb === 'no' ? `denied #${params.id}` : `approved #${params.id}` });
+      return status();
+    }
+    return ws.send(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32601, message: 'method not found' } }));
+  }
+
+  return new Promise((ok) => server.listen(port, '127.0.0.1', () => {
+    st.host = `127.0.0.1:${server.address().port}`;
+    ok({ st, port: server.address().port, host: st.host, close: () => { for (const ws of st.sockets) ws.terminate(); server.close(); } });
+  }));
+}
+
+module.exports = { createStub };
+
+if (require.main === module) {
+  createStub({ dist: path.resolve(__dirname, '../../dist'), port: Number(process.env.PORT || 4400) }).then((s) => console.log('stub on http://' + s.host));
+}

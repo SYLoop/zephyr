@@ -30,6 +30,7 @@ cargo install --path crates/zephyr && zephyr up --build   # build deploy/Dockerf
 deploy/release.sh 0.2.1 | --cli                           # release from a clean main (README "Releasing")
 deploy/runner/start.sh up [N]|down                        # the owner's zephyr-local CI runners (README "CI")
 cargo nextest run --workspace --profile ci   # CI's test job, as .github/ci.sh runs it
+(cd mobile && npm test && npm run test:ui)                # the Android app; mobile/README.md builds the APK
 deploy/bump-rpi.sh [0.22.0]                               # move every rpi pin; .github/workflows/rpi-bump.yml runs it daily
 ```
 

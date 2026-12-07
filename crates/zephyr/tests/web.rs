@@ -3509,3 +3509,54 @@ async fn without_an_fcm_service_the_subscription_is_kept_and_nothing_is_sent() {
     assert_eq!(gw.store().pushes().unwrap().len(), 1);
     gw.shutdown().await;
 }
+
+/// The Android app is its own WebAuthn authenticator: what it builds (mobile/test/vectors,
+/// written by its Jest test) must pass the daemon's own checks, byte for byte.
+#[test]
+fn the_android_apps_registration_and_assertion_pass_the_daemons_checks() {
+    use zephyr::web::passkey;
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mobile/test/vectors/webauthn.json");
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let host = v["host"].as_str().unwrap();
+    let challenge = |c: &Value| <[u8; 32]>::try_from(b64_decode(c)).unwrap();
+
+    let created = passkey::created(&v["registration"]["body"]).unwrap();
+    let point = passkey::check_created(host, &challenge(&v["registration"]["challenge"]), &created)
+        .unwrap();
+    assert_eq!(
+        data_encoding::HEXLOWER.encode(&point),
+        v["publicKey"]["point"].as_str().unwrap()
+    );
+
+    let a = &v["assertion"];
+    let stored = a["storedCountBefore"].as_u64().unwrap() as u32;
+    let assertion = passkey::assertion(&a["body"]).unwrap();
+    let count = passkey::verify(
+        host,
+        &challenge(&a["challenge"]),
+        &point,
+        stored,
+        &assertion,
+    );
+    assert_eq!(count, Ok(a["counter"].as_u64().unwrap() as u32));
+    // The same assertion is refused on another host and once its count has been stored.
+    let again = passkey::assertion(&a["body"]).unwrap();
+    assert!(passkey::verify(
+        "other.test",
+        &challenge(&a["challenge"]),
+        &point,
+        stored,
+        &again
+    )
+    .is_err());
+    let again = passkey::assertion(&a["body"]).unwrap();
+    assert!(passkey::verify(
+        host,
+        &challenge(&a["challenge"]),
+        &point,
+        count.unwrap(),
+        &again
+    )
+    .is_err());
+}
