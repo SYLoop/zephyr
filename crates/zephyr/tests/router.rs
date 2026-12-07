@@ -5886,7 +5886,7 @@ const VAULT: &str = r#"[[login]]
 name = "github"
 site = "https://github.com"
 username = "aiden"
-password = "example-test-password"
+password = "fixture-s3cr3t-7Qz"
 
 [[token]]
 name = "GH_TOKEN"
@@ -7769,8 +7769,8 @@ async fn stop_denies_a_waiting_click() {
 async fn the_vaults_fill_runs_the_real_browser_by_its_path() {
     let (home, cfg) = browser_home("vault-real-browser", "https://github.com/login");
     let vault = VAULT.replace(
-        "password = \"hunter2-secret\"\n",
-        "password = \"hunter2-secret\"\ngranted = true\n",
+        "password = \"fixture-s3cr3t-7Qz\"\n",
+        "password = \"fixture-s3cr3t-7Qz\"\ngranted = true\n",
     );
     std::fs::write(home.join("vault.toml"), vault).unwrap();
     let gw = start(cfg);
@@ -7783,10 +7783,10 @@ async fn the_vaults_fill_runs_the_real_browser_by_its_path() {
     );
     // The password reached the browser on standard input: it is in no process's arguments,
     // which any uid can read.
-    assert_eq!(typed(&home), ["fill #pw hunter2-secret"]);
+    assert_eq!(typed(&home), ["fill #pw fixture-s3cr3t-7Qz"]);
     let argv = browser_argv(&home);
     assert!(
-        !argv.iter().any(|l| l.contains("hunter2-secret")),
+        !argv.iter().any(|l| l.contains("fixture-s3cr3t-7Qz")),
         "{argv:?}"
     );
     assert!(
@@ -7802,8 +7802,8 @@ async fn the_vaults_fill_runs_the_real_browser_by_its_path() {
 async fn a_logins_ref_and_shadow_selectors_go_to_the_browsers_own_fill() {
     let (home, cfg) = browser_home("vault-fill-refs", "https://github.com/login");
     let vault = VAULT.replace(
-        "password = \"hunter2-secret\"\n",
-        "password = \"hunter2-secret\"\ngranted = true\n",
+        "password = \"fixture-s3cr3t-7Qz\"\n",
+        "password = \"fixture-s3cr3t-7Qz\"\ngranted = true\n",
     );
     std::fs::write(home.join("vault.toml"), vault).unwrap();
     let gw = start(cfg);
@@ -7818,7 +7818,7 @@ async fn a_logins_ref_and_shadow_selectors_go_to_the_browsers_own_fill() {
         typed(&home),
         [
             "fill @e2 aiden",
-            "fill css=login-form >> internal:shadow=input#pw hunter2-secret"
+            "fill css=login-form >> internal:shadow=input#pw fixture-s3cr3t-7Qz"
         ]
     );
     // agent-browser's own `fill`, in the main frame: not a script's `querySelector`.
@@ -7831,7 +7831,7 @@ async fn a_logins_ref_and_shadow_selectors_go_to_the_browsers_own_fill() {
     assert!(
         !argv
             .iter()
-            .any(|l| l.contains("hunter2-secret") || l.contains("aiden")),
+            .any(|l| l.contains("fixture-s3cr3t-7Qz") || l.contains("aiden")),
         "{argv:?}"
     );
     gw.shutdown().await;
@@ -7843,8 +7843,8 @@ async fn a_logins_ref_and_shadow_selectors_go_to_the_browsers_own_fill() {
 async fn a_login_is_never_typed_into_a_page_that_left_the_site() {
     let (home, cfg) = browser_home("vault-fill-moved", "https://github.com/login");
     let vault = VAULT.replace(
-        "password = \"hunter2-secret\"\n",
-        "password = \"hunter2-secret\"\ngranted = true\n",
+        "password = \"fixture-s3cr3t-7Qz\"\n",
+        "password = \"fixture-s3cr3t-7Qz\"\ngranted = true\n",
     );
     std::fs::write(home.join("vault.toml"), vault).unwrap();
     std::fs::write(
@@ -7889,8 +7889,8 @@ async fn a_login_is_never_typed_into_a_page_that_left_the_site() {
 async fn a_login_goes_to_the_main_frame_whatever_frame_was_selected() {
     let (home, cfg) = browser_home("vault-fill-frame", "https://github.com/login");
     let vault = VAULT.replace(
-        "password = \"hunter2-secret\"\n",
-        "password = \"hunter2-secret\"\ngranted = true\n",
+        "password = \"fixture-s3cr3t-7Qz\"\n",
+        "password = \"fixture-s3cr3t-7Qz\"\ngranted = true\n",
     );
     std::fs::write(home.join("vault.toml"), vault).unwrap();
     std::fs::write(home.join("ab-frame"), "https://evil.example").unwrap();
@@ -7910,8 +7910,8 @@ async fn a_login_goes_to_the_main_frame_whatever_frame_was_selected() {
 async fn a_refused_login_fill_does_not_echo_the_browsers_error() {
     let (home, cfg) = browser_home("vault-fill-refused", "https://github.com/login");
     let vault = VAULT.replace(
-        "password = \"hunter2-secret\"\n",
-        "password = \"hunter2-secret\"\ngranted = true\n",
+        "password = \"fixture-s3cr3t-7Qz\"\n",
+        "password = \"fixture-s3cr3t-7Qz\"\ngranted = true\n",
     );
     std::fs::write(home.join("vault.toml"), vault).unwrap();
     std::fs::write(
