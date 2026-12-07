@@ -25,7 +25,9 @@ const API_KEY_PREFIXES: [&str; 2] = ["crsr_", "grok_"];
 
 /// Whether a credential is a Cursor user API key (either prefix), as opposed to a bearer token.
 fn is_api_key(key: &str) -> bool {
-    API_KEY_PREFIXES.iter().any(|prefix| key.starts_with(prefix))
+    API_KEY_PREFIXES
+        .iter()
+        .any(|prefix| key.starts_with(prefix))
 }
 const EXCHANGE_PATH: &str = "/auth/exchange_user_api_key";
 const REFRESH_PATH: &str = "/auth/refresh";
