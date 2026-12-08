@@ -1,7 +1,7 @@
 import React, { useEffect } from 'react';
 import { Alert, Modal, Platform, Pressable, Text, View } from 'react-native';
 import { session } from '../session';
-import { c, TARGET } from '../theme';
+import { c, elevation, TARGET, type } from '../theme';
 import { Icon, IconName } from './icons';
 
 /** Escape closes it in the browser build, as back does on Android (Modal's onRequestClose). */
@@ -48,7 +48,7 @@ export function Menu({ open, paused, onClose }: { open: boolean; paused: boolean
         <View
           accessibilityViewIsModal
           onAccessibilityEscape={onClose}
-          style={{ position: 'absolute', top: 72, right: 16, minWidth: 248, paddingVertical: 8, borderRadius: 20, backgroundColor: c.raised, borderWidth: 1, borderColor: 'rgba(255,255,255,0.06)', shadowColor: '#000', shadowOpacity: 0.5, shadowRadius: 16, shadowOffset: { width: 0, height: 4 }, elevation: 8 }}
+          style={{ position: 'absolute', top: 72, right: 16, minWidth: 248, paddingVertical: 8, borderRadius: 20, backgroundColor: c.raised, borderWidth: 1, borderColor: c.rim, borderTopColor: c.rimTop, ...elevation.menu }}
         >
           {rows.map(([icon, label, cmd]) => (
             <React.Fragment key={cmd}>
@@ -61,10 +61,10 @@ export function Menu({ open, paused, onClose }: { open: boolean; paused: boolean
                 if (cmd === '/undo') undo();
                 else run(cmd);
               }}
-              style={({ pressed }) => ({ minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 16, paddingHorizontal: 16, opacity: pressed ? 0.6 : 1, minWidth: TARGET })}
+              style={({ pressed }) => ({ minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 18, backgroundColor: pressed ? c.pressed : 'transparent', minWidth: TARGET })}
             >
-              <Icon name={icon} size={22} />
-              <Text style={{ color: c.text, fontSize: 16 }}>{label}</Text>
+              <Icon name={icon} size={20} />
+              <Text style={[type.row, { color: c.text }]}>{label}</Text>
             </Pressable>
             </React.Fragment>
           ))}

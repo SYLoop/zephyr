@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Linking, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { blocks, Block, Span } from '../markdown';
-import { c, mono, type } from '../theme';
+import { c, font, mono, radius, type } from '../theme';
 import { Icon } from './icons';
 
 const host = (url: string) => url.replace(/^https?:\/\//, '').split(/[/?#]/)[0];
@@ -16,12 +16,12 @@ function Spans({ spans, style }: { spans: Span[]; style?: object }) {
           // Short spans use no-break spaces so a span never splits across lines (no padding spaces).
           const text = sp.text.length <= 24 ? sp.text.replace(/ /g, ' ') : sp.text;
           return (
-            <Text key={i} style={[{ fontFamily: mono, fontSize: 15, backgroundColor: 'rgba(255,255,255,0.08)', borderRadius: 4 }, Platform.OS === 'web' ? { paddingHorizontal: 3 } : null]}>
+            <Text key={i} style={[{ fontFamily: mono, fontWeight: '400', fontSize: 15, backgroundColor: 'rgba(255,255,255,0.08)', borderRadius: 4 }, Platform.OS === 'web' ? { paddingHorizontal: 3 } : null]}>
               {text}
             </Text>
           );
         }
-        if (sp.t === 'bold') return <Text key={i} style={{ fontWeight: '600' }}>{sp.text}</Text>;
+        if (sp.t === 'bold') return <Text key={i} style={[font('600'), { color: c.strong }]}>{sp.text}</Text>;
         if (sp.t === 'italic') return <Text key={i} style={{ fontStyle: 'italic' }}>{sp.text}</Text>;
         if (sp.t === 'strike') return <Text key={i} style={{ textDecorationLine: 'line-through' }}>{sp.text}</Text>;
         if (sp.t === 'link') {
@@ -44,24 +44,25 @@ function Spans({ spans, style }: { spans: Span[]; style?: object }) {
   );
 }
 
-const IND = 24; // hanging indent: marker column width, dp
+const IND = 28; // hanging indent: marker column width, dp
 
 function Bullet({ level, n }: { level: number; n?: number }) {
   const box = { width: IND, height: body.lineHeight, justifyContent: 'center' as const, alignItems: 'flex-start' as const };
-  if (n !== undefined) return <View style={box}><Text style={body}>{`${n}.`}</Text></View>;
-  const ring = level === 0 ? { borderWidth: 1.5, borderColor: c.text } : { backgroundColor: c.text };
-  return <View style={box}><View style={[{ width: level === 0 ? 6 : 4, height: level === 0 ? 6 : 4, borderRadius: 3 }, ring]} /></View>;
+  if (n !== undefined) return <View style={box}><Text style={[body, { color: c.muted, fontVariant: ['tabular-nums'] }]}>{`${n}.`}</Text></View>;
+  // Level 0: a 7 dp ring; deeper: a 5 dp dot. Both 3 dp in from the text edge, centred on the first line.
+  const ring = level === 0 ? { width: 7, height: 7, borderWidth: 1.5, borderColor: c.text } : { width: 5, height: 5, backgroundColor: c.text, marginLeft: 1 };
+  return <View style={box}><View style={[{ borderRadius: 4, marginLeft: 3 }, ring]} /></View>;
 }
 
 function Table({ head, rows }: { head: Span[][]; rows: Span[][][] }) {
   const cell = (spans: Span[], j: number, bold: boolean) => (
     <View key={j} style={{ minWidth: 96, maxWidth: 220, paddingVertical: 6, paddingHorizontal: 10 }}>
-      <Spans spans={spans} style={{ ...type.small, ...(bold ? { fontWeight: '600' } : null) }} />
+      <Spans spans={spans} style={{ ...type.small, ...(bold ? font('600') : null) }} />
     </View>
   );
   return (
     <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-      <View style={{ borderColor: c.line, borderWidth: 1, borderRadius: 12, overflow: 'hidden' }}>
+      <View style={{ borderColor: c.line, borderWidth: 1, borderRadius: radius.md, overflow: 'hidden' }}>
         <View style={{ flexDirection: 'row', backgroundColor: c.panel }}>{head.map((h, j) => cell(h, j, true))}</View>
         {rows.map((r, i) => (
           <View key={i} style={{ flexDirection: 'row', borderTopWidth: 1, borderTopColor: c.line }}>{r.map((x, j) => cell(x, j, false))}</View>
@@ -75,9 +76,9 @@ function Item({ b, i, last }: { b: Block; i: number; last: boolean }) {
   switch (b.t) {
     case 'prose':
       return <Spans spans={b.spans} />;
-    // Container gap is 12: 4 above makes 16 above the heading; -8 below makes 4 below it.
+    // Container gap is 14: +8 above makes 22 above a heading; -8 below makes 6 below it.
     case 'heading':
-      return <Spans spans={b.spans} style={{ ...(b.level === 1 ? type.h1 : type.h2), ...(b.level === 3 ? { fontSize: 17, lineHeight: 26 } : null), fontWeight: '700', marginTop: i === 0 ? 0 : 4, marginBottom: last ? 0 : -8 }} />;
+      return <Spans spans={b.spans} style={{ ...(b.level === 1 ? type.headline : b.level === 2 ? type.h2 : type.h3), color: c.strong, marginTop: i === 0 ? 0 : 8, marginBottom: last ? 0 : -8 }} />;
     case 'list':
       return (
         <View style={{ gap: 8 }}>
@@ -91,7 +92,7 @@ function Item({ b, i, last }: { b: Block; i: number; last: boolean }) {
       );
     case 'quote':
       return (
-        <View style={{ borderLeftWidth: 3, borderLeftColor: c.line, paddingLeft: 12 }}>
+        <View style={{ borderLeftWidth: 3, borderLeftColor: c.raised, paddingLeft: 14 }}>
           <Spans spans={b.spans} style={{ color: c.muted }} />
         </View>
       );
@@ -120,15 +121,15 @@ function CodeBlock({ text }: { text: string }) {
     timer.current = setTimeout(() => setCopied(false), 1500);
   };
   return (
-    <View style={{ backgroundColor: c.panel, borderRadius: 12, overflow: 'hidden' }}>
-      <ScrollView horizontal contentContainerStyle={{ padding: 12, paddingRight: 40 }}>
-        <Text selectable style={{ color: c.text, fontFamily: mono, fontSize: 14 }}>{text}</Text>
+    <View style={{ backgroundColor: c.panel, borderRadius: radius.md, overflow: 'hidden' }}>
+      <ScrollView horizontal contentContainerStyle={{ paddingVertical: 14, paddingLeft: 16, paddingRight: 48 }}>
+        <Text selectable style={{ color: c.text, fontFamily: mono, fontSize: 14, lineHeight: 21 }}>{text}</Text>
       </ScrollView>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="Copy code"
         onPress={copy}
-        style={{ position: 'absolute', top: 6, right: 6, width: 32, height: 32, borderRadius: 16, backgroundColor: `${c.raised}e6`, alignItems: 'center', justifyContent: 'center' }}
+        style={({ pressed }) => ({ position: 'absolute', top: 4, right: 4, width: 40, height: 40, borderRadius: 20, backgroundColor: pressed ? c.pressed : 'transparent', alignItems: 'center', justifyContent: 'center' })}
       >
         <Icon name={copied ? 'check' : 'copy'} size={16} color={c.muted} />
       </Pressable>
@@ -143,7 +144,7 @@ function CodeBlock({ text }: { text: string }) {
 export function Markdown({ text }: { text: string }) {
   const bs = blocks(text);
   return (
-    <View style={{ gap: 12 }}>
+    <View style={{ gap: 14 }}>
       {bs.map((b, i) => <Item key={i} b={b} i={i} last={i === bs.length - 1} />)}
     </View>
   );

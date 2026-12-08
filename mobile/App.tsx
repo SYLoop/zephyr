@@ -6,7 +6,7 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import * as push from './src/push';
 import { session } from './src/session';
 import * as store from './src/storage';
-import { c } from './src/theme';
+import { c, useAppFonts } from './src/theme';
 import { Shell } from './src/ui/Shell';
 import { SignIn, Setup } from './src/ui/Setup';
 
@@ -36,6 +36,7 @@ function useResponses() {
 
 export default function App() {
   const v = useSyncExternalStore(session.subscribe, session.getView);
+  const fonts = useAppFonts(); // nothing is drawn until the face is ready (web: at most 1.5 s)
   useEffect(() => {
     void push.init();
     void session.init();
@@ -45,10 +46,10 @@ export default function App() {
     <SafeAreaProvider>
       <SafeAreaView style={{ flex: 1, backgroundColor: c.bg }}>
         <StatusBar style="light" />
-        {v.phase === 'loading' && <View />}
-        {v.phase === 'setup' && <Setup v={v} />}
-        {v.phase === 'signin' && <SignIn v={v} />}
-        {v.phase === 'app' && (
+        {(v.phase === 'loading' || !fonts) && <View />}
+        {fonts && v.phase === 'setup' && <Setup v={v} />}
+        {fonts && v.phase === 'signin' && <SignIn v={v} />}
+        {fonts && v.phase === 'app' && (
           <Shell v={v} />
         )}
       </SafeAreaView>

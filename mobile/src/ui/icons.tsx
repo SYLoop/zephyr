@@ -3,7 +3,7 @@
 import React, { useId } from 'react';
 import { Text, View } from 'react-native';
 import { Svg, Path, Defs, LinearGradient, RadialGradient, Rect, Stop } from 'react-native-svg';
-import { c } from '../theme';
+import { c, type } from '../theme';
 
 export type IconName =
   | 'menu' | 'close' | 'plus' | 'edit' | 'more' | 'chevronDown' | 'chevronRight'
@@ -90,20 +90,22 @@ export const Mark = ({ size = 40 }: { size?: number }) => {
   );
 };
 
-/** A violet and accent haze filling the bottom of its parent to the very edge, no hard edge. */
+/**
+ * The empty state's floor glow: the lower 55% of its parent ramps from black to deep indigo
+ * (c.glow, measured from the reference), with a faint accent bloom bottom-left so it reads blue to violet.
+ */
 export const Glow = () => {
   const id = useId().replace(/[^a-zA-Z0-9]/g, '');
+  const stops = [0, 0.3, 0.6, 0.85, 1];
   return (
-    <View pointerEvents="none" importantForAccessibility="no-hide-descendants" accessibilityElementsHidden aria-hidden style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: '45%' }}>
+    <View pointerEvents="none" importantForAccessibility="no-hide-descendants" accessibilityElementsHidden aria-hidden style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: '55%' }}>
       <Svg width="100%" height="100%">
         <Defs>
           <LinearGradient id={`${id}v`} x1="0" y1="0" x2="0" y2="1">
-            <Stop offset="0" stopColor={c.violet} stopOpacity={0} />
-            <Stop offset="0.6" stopColor={c.violet} stopOpacity={0.1} />
-            <Stop offset="1" stopColor={c.violet} stopOpacity={0.28} />
+            {stops.map((o, i) => <Stop key={o} offset={o} stopColor={c.glow[i]} />)}
           </LinearGradient>
-          <RadialGradient id={`${id}a`} cx="50%" cy="100%" rx="90%" ry="70%" fx="50%" fy="100%">
-            <Stop offset="0" stopColor={c.accent} stopOpacity={0.1} />
+          <RadialGradient id={`${id}a`} cx="15%" cy="100%" rx="70%" ry="45%" fx="15%" fy="100%">
+            <Stop offset="0" stopColor={c.accent} stopOpacity={0.16} />
             <Stop offset="1" stopColor={c.accent} stopOpacity={0} />
           </RadialGradient>
         </Defs>
@@ -118,7 +120,7 @@ export const Glow = () => {
 export const Badge = ({ n }: { n: number }) =>
   n > 0 ? (
     <View importantForAccessibility="no-hide-descendants" style={{ minWidth: 20, height: 20, borderRadius: 10, paddingHorizontal: 6, backgroundColor: c.warn, justifyContent: 'center', alignItems: 'center' }}>
-      <Text style={{ color: c.onAccent, fontSize: 12, fontWeight: '700' }}>{n > 99 ? '99+' : String(n)}</Text>
+      <Text style={[type.micro, { color: c.onAccent }]}>{n > 99 ? '99+' : String(n)}</Text>
     </View>
   ) : null;
 

@@ -9,13 +9,14 @@ const { chromium } = require('playwright');
 const { createStub } = require('./stub-server');
 
 const root = path.resolve(__dirname, '../..');
-const dist = path.join(root, 'dist');
+// DIST lets parallel runs build into their own folders (e.g. DIST=dist-chat).
+const dist = path.join(root, process.env.DIST || 'dist');
 const SHOTS = process.env.SHOTS || '/tmp/claude-0/s/013560271446/scratchpad/mobile';
 fs.mkdirSync(SHOTS, { recursive: true });
 
 (async () => {
   if (!process.env.SKIP_EXPORT || !fs.existsSync(dist)) {
-    execSync('npx expo export --platform web --output-dir dist', { cwd: root, stdio: 'inherit', env: { ...process.env, CI: '1' } });
+    execSync(`npx expo export --platform web --output-dir ${path.relative(root, dist)}`, { cwd: root, stdio: 'inherit', env: { ...process.env, CI: '1' } });
   }
   const stub = await createStub({ dist });
   const get = async (p, body) => (await fetch(`http://${stub.host}${p}`, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {})).json();
@@ -51,6 +52,8 @@ fs.mkdirSync(SHOTS, { recursive: true });
     await page.getByLabel('device name').fill('testphone');
     await btn('Add this phone').click();
     await page.getByText('earlier answer').waitFor();
+    // The UI face is loaded and used (Korean falls back to the system face).
+    assert.ok(await page.evaluate(() => document.fonts.check('600 16px Figtree') && getComputedStyle(document.querySelector('[aria-label="message"]')).fontFamily.startsWith('Figtree')), 'Figtree is loaded and used');
     assert.equal((await get('/__test/state')).keys.length, 1);
     await shot('02-chat-after-enrol-history');
     step('enrol: registration verified by the stub (rpIdHash, origin, UP|UV|AT, id, ES256 SPKI)');

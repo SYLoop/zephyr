@@ -4,7 +4,7 @@ import { ScrollView, Text, TextInput, View } from 'react-native';
 import { cleanHost } from '../api';
 import { availability } from '../keystore';
 import { session, View as V } from '../session';
-import { c, type } from '../theme';
+import { c, font, type } from '../theme';
 import { Mark } from './icons';
 import { Button, Group, Muted, Note, s } from './kit';
 
@@ -38,7 +38,7 @@ export function Setup({ v }: { v: V }) {
   const step = (n: number, text: string) => (
     <View style={{ flexDirection: 'row', gap: 14, alignItems: 'center', paddingVertical: 14, paddingHorizontal: 16 }}>
       <View style={{ width: 28, height: 28, borderRadius: 14, backgroundColor: c.raised, justifyContent: 'center', alignItems: 'center' }}>
-        <Text style={{ color: c.accent, fontWeight: '600' }}>{n}</Text>
+        <Text style={[type.small, font('600'), { color: c.accent }]}>{n}</Text>
       </View>
       <Text style={[type.body, { color: c.text, flex: 1 }]}>{text}</Text>
     </View>
@@ -48,7 +48,7 @@ export function Setup({ v }: { v: V }) {
     <ScrollView contentContainerStyle={{ padding: 20, paddingBottom: 40, gap: 8 }} keyboardShouldPersistTaps="handled">
       <View style={{ marginTop: 16, marginBottom: 8, gap: 12 }}>
         <Mark size={64} />
-        <Text accessibilityRole="header" style={{ color: c.text, fontSize: 30, fontWeight: '300', letterSpacing: -0.3 }}>zephyr</Text>
+        <Text accessibilityRole="header" style={[type.display, { color: c.text }]}>zephyr</Text>
         <Text style={[type.body, { color: c.muted }]}>Add this phone as a passkey. The key is made in this phone's secure hardware and asks for your fingerprint, face or screen lock each time it signs.</Text>
       </View>
       <Group>
@@ -80,7 +80,7 @@ export function SignIn({ v }: { v: V }) {
     <ScrollView contentContainerStyle={{ padding: 20, paddingBottom: 40, gap: 12 }}>
       <View style={{ marginTop: 16, marginBottom: 8, gap: 12 }}>
         <Mark size={64} />
-        <Text accessibilityRole="header" style={{ color: c.text, fontSize: 30, fontWeight: '300', letterSpacing: -0.3 }}>zephyr</Text>
+        <Text accessibilityRole="header" style={[type.display, { color: c.text }]}>zephyr</Text>
         <Text style={[type.body, { color: c.muted }]}>{v.host}</Text>
         <Text style={[type.body, { color: c.muted }]}>Your session ended. Sign in with this phone's passkey.</Text>
       </View>

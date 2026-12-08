@@ -2,12 +2,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Animated, BackHandler, findNodeHandle, Keyboard, Platform, Pressable, Text, useWindowDimensions, View } from 'react-native';
 import { clean } from '../markdown';
 import { session, View as V } from '../session';
-import { c, radius, type } from '../theme';
+import { BAR, c, font, radius, type } from '../theme';
 import { Activity } from './Activity';
 import { Approvals, waiting } from './Approvals';
 import { Chat, statusText } from './Chat';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { Badge, Icon, IconName, Mark } from './icons';
+import { IconButton, Pill } from './kit';
 import { Menu } from './Menu';
 import { ModelSheet } from './ModelSheet';
 import { Settings } from './Settings';
@@ -16,7 +17,8 @@ type Screen = 'chat' | 'approvals' | 'activity' | 'settings';
 const NAMES: Record<Screen, string> = { chat: 'Chat', approvals: 'Approvals', activity: 'Activity', settings: 'Settings' };
 
 const round = { width: 44, height: 44, borderRadius: 22, justifyContent: 'center' as const, alignItems: 'center' as const };
-const fill = { backgroundColor: c.panel };
+// The top bar's filled round buttons: panel with a lit 1 dp rim (DESIGN-UI.md "Top bar").
+const fill = { backgroundColor: c.panel, borderWidth: 1, borderColor: c.rim, borderTopColor: c.rimTop };
 const dim = ({ pressed }: { pressed: boolean }) => ({ opacity: pressed ? 0.6 : 1 });
 const when = (unix: number) => new Date(unix * 1000).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
 
@@ -109,7 +111,7 @@ export function Shell({ v }: { v: V }) {
   return (
     <View style={{ flex: 1 }}>
       {/* Fade under the bar; it draws first so the bar's buttons sit above it, and never takes touches. */}
-      <Svg pointerEvents="none" width="100%" height={20} style={{ position: 'absolute', top: 64, left: 0, right: 0, zIndex: 1 }}>
+      <Svg pointerEvents="none" width="100%" height={20} style={{ position: 'absolute', top: BAR, left: 0, right: 0, zIndex: 1 }}>
         <Defs>
           <LinearGradient id="barfade" x1="0" y1="0" x2="0" y2="1">
             <Stop offset="0" stopColor={c.bg} stopOpacity="1" />
@@ -118,15 +120,13 @@ export function Shell({ v }: { v: V }) {
         </Defs>
         <Rect x="0" y="0" width="100%" height="20" fill="url(#barfade)" />
       </Svg>
-      <View importantForAccessibility={shown ? 'no-hide-descendants' : 'auto'} style={{ flexDirection: 'row', alignItems: 'center', minHeight: 64, paddingHorizontal: 12, gap: 8 }}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Open menu" onPress={() => { Keyboard.dismiss(); setOpen(true); }} style={(p) => [round, fill, dim(p)]}>
-          <Icon name="menu" />
-        </Pressable>
-        <View style={{ flex: 1, minWidth: 0, paddingHorizontal: 4 }}>
+      <View importantForAccessibility={shown ? 'no-hide-descendants' : 'auto'} style={{ flexDirection: 'row', alignItems: 'center', minHeight: BAR, paddingHorizontal: 16, gap: 8 }}>
+        <IconButton variant="filled" name="menu" label="Open menu" onPress={() => { Keyboard.dismiss(); setOpen(true); }} />
+        <View style={{ flex: 1, minWidth: 0, paddingLeft: 8 }}>
           {screen === 'chat' ? (
             <Pressable accessibilityRole="button" accessibilityLabel="Choose model" onPress={() => setSheet(true)} style={(p) => [{ flexDirection: 'row', alignItems: 'center', gap: 4 }, dim(p)]}>
-              <Text numberOfLines={1} style={[type.title, { color: c.text, flexShrink: 1, minWidth: 0 }]}>
-                zephyr{model ? <Text style={{ color: c.muted, fontWeight: '400' }}>{' ' + model}</Text> : null}
+              <Text numberOfLines={1} style={[type.title, { color: c.strong, flexShrink: 1, minWidth: 0 }]}>
+                zephyr{model ? <Text style={[font('400'), { color: c.muted }]}>{' ' + model}</Text> : null}
               </Text>
               <View style={{ flexShrink: 0 }}>
                 <Icon name="chevronDown" size={16} color={c.muted} />
@@ -134,18 +134,19 @@ export function Shell({ v }: { v: V }) {
             </Pressable>
           ) : (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <Text numberOfLines={1} style={[type.title, { color: c.text, flexShrink: 1 }]}>{NAMES[screen]}</Text>
+              <Text numberOfLines={1} style={[type.title, { color: c.strong, flexShrink: 1 }]}>{NAMES[screen]}</Text>
               {busy && <Pulse />}
             </View>
           )}
           {/* Minimum height, so a longer status never moves the bar; other screens have no line, so the title centres on the button. */}
           {screen === 'chat' && (
-          <View style={{ minHeight: 18, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <View style={{ minHeight: 18, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: busy ? c.accent : v.linked ? c.faint : c.warn }} />
               <>
                 <Text accessibilityLabel={'status: ' + full + (paused ? ', paused' : '')} numberOfLines={1} style={[type.caption, { color: c.muted, flexShrink: 1 }]}>{status}</Text>
                 {/* Announces a change of state only: the timer in the line above changes every second. */}
                 <Text accessibilityLiveRegion="polite" style={{ position: 'absolute', width: 1, height: 1, opacity: 0 }}>{(v.snapshot?.run?.busy ? 'working' : 'idle') + (n ? `, ${n} waiting for approval` : '')}</Text>
-                {paused ? <Text style={[type.caption, { fontSize: 12, color: c.warn, backgroundColor: 'rgba(255,184,107,0.16)', borderRadius: 10, paddingVertical: 2, paddingHorizontal: 8, overflow: 'hidden' }]}>paused</Text> : null}
+                {paused ? <Text style={[type.micro, { color: c.warn, backgroundColor: c.warnSoft, borderRadius: 9, paddingVertical: 2, paddingHorizontal: 8, overflow: 'hidden' }]}>paused</Text> : null}
               </>
           </View>
           )}
@@ -156,14 +157,14 @@ export function Shell({ v }: { v: V }) {
           </Pressable>
         )}
         {screen === 'chat' && (
-          <View style={{ flexDirection: 'row', height: 44, flexShrink: 0, borderRadius: radius.pill, backgroundColor: c.panel }}>
-            <Pressable accessibilityRole="button" accessibilityLabel="New chat" onPress={() => void session.newChat()} style={(p) => [{ width: 52, height: 44, justifyContent: 'center', alignItems: 'center' }, dim(p)]}>
-              <Icon name="edit" />
+          <Pill style={{ flexShrink: 0 }}>
+            <Pressable accessibilityRole="button" accessibilityLabel="New chat" onPress={() => void session.newChat()} style={({ pressed }) => [{ width: 50, height: 42, justifyContent: 'center', alignItems: 'center', paddingLeft: 4 }, pressed && { backgroundColor: c.raised }]}>
+              <Icon name="edit" size={22} />
             </Pressable>
-            <Pressable accessibilityRole="button" accessibilityLabel="More options" onPress={() => setMenu(true)} style={(p) => [{ width: 52, height: 44, justifyContent: 'center', alignItems: 'center' }, dim(p)]}>
-              <Icon name="more" />
+            <Pressable accessibilityRole="button" accessibilityLabel="More options" onPress={() => setMenu(true)} style={({ pressed }) => [{ width: 50, height: 42, justifyContent: 'center', alignItems: 'center', paddingRight: 4 }, pressed && { backgroundColor: c.raised }]}>
+              <Icon name="more" size={22} />
             </Pressable>
-          </View>
+          </Pill>
         )}
       </View>
       {/* Android has no accessibilityViewIsModal: hide the screen behind an open drawer from TalkBack. */}
@@ -195,7 +196,7 @@ export function Shell({ v }: { v: V }) {
             style={(p) => [{ minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 16, paddingHorizontal: 16, borderRadius: radius.pill, backgroundColor: c.panel }, dim(p)]}
           >
             <Icon name="edit" size={22} />
-            <Text style={{ color: c.text, fontSize: 17 }}>New chat</Text>
+            <Text style={[type.row, { color: c.text }]}>New chat</Text>
           </Pressable>
           <View accessibilityRole="tablist" style={{ marginTop: 8 }}>
             {entries.map(([id, icon, label]) => (
@@ -208,7 +209,7 @@ export function Shell({ v }: { v: V }) {
                 style={(p) => [{ minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 16, paddingHorizontal: 16, borderRadius: radius.pill, backgroundColor: screen === id ? tint : 'transparent' }, dim(p)]}
               >
                 <Icon name={icon} size={22} color={screen === id ? c.accent : c.text} />
-                <Text style={{ color: screen === id ? c.accent : c.text, fontSize: 17, fontWeight: screen === id ? '500' : '400', flex: 1 }}>{id === 'approvals' && n ? `Approvals (${n})` : NAMES[id]}</Text>
+                <Text style={[type.row, screen === id && font('500'), { color: screen === id ? c.accent : c.text, flex: 1 }]}>{id === 'approvals' && n ? `Approvals (${n})` : NAMES[id]}</Text>
                 {id === 'approvals' && <Badge n={n} />}
               </Pressable>
             ))}
@@ -219,17 +220,17 @@ export function Shell({ v }: { v: V }) {
             {upcoming.map((u) => (
               <Pressable key={u.key} accessibilityRole="button" accessibilityLabel={u.name + (u.at ? ', ' + when(u.at) : '')} onPress={() => go('activity')} style={(p) => [{ minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 16, paddingHorizontal: 16, marginHorizontal: 8 }, dim(p)]}>
                 <Icon name="clock" size={22} color={c.muted} />
-                <Text numberOfLines={1} style={{ flex: 1, color: c.text, fontSize: 16 }}>{u.name}</Text>
+                <Text numberOfLines={1} style={[type.row, { flex: 1, color: c.text }]}>{u.name}</Text>
                 {!!u.at && <Text style={[type.caption, { color: c.muted }]}>{when(u.at)}</Text>}
               </Pressable>
             ))}
           </View>
           <View style={{ minHeight: 72, flexDirection: 'row', alignItems: 'center', gap: 16, paddingHorizontal: 16 }}>
             <View importantForAccessibility="no-hide-descendants" style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: c.raised, borderWidth: 2, borderColor: c.accent, justifyContent: 'center', alignItems: 'center' }}>
-              {letter ? <Text style={{ color: c.text, fontSize: 17, fontWeight: '500' }}>{letter}</Text> : <Mark size={22} />}
+              {letter ? <Text style={[type.label, { color: c.text }]}>{letter}</Text> : <Mark size={22} />}
             </View>
             <View style={{ flex: 1 }}>
-              <Text numberOfLines={1} style={{ color: c.text, fontSize: 17 }}>{host}</Text>
+              <Text numberOfLines={1} style={[type.row, { color: c.text }]}>{host}</Text>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                 <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: v.linked ? c.accent : c.muted }} />
                 <Text style={[type.caption, { color: c.muted }]}>{v.linked ? 'connected' : 'not connected'}</Text>

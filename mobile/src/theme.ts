@@ -1,30 +1,116 @@
-// A black, chat-first layout (top bar, full-screen drawer, pill composer) around zephyr's own
-// blue-to-violet accent. DESIGN-UI.md says where each token is used.
+// zephyr's design tokens (DESIGN-UI.md "Tokens" is the table; change both together).
+// Black, chat-first, one UI face (Figtree, OFL) over the system's for Korean and other scripts.
+import { useEffect, useState } from 'react';
+import { Platform } from 'react-native';
+import * as Font from 'expo-font';
+import { Asset } from 'expo-asset';
+// Per-weight paths, so only these four faces are bundled (the package root pulls in all fourteen).
+import { Figtree_400Regular } from '@expo-google-fonts/figtree/400Regular';
+import { Figtree_500Medium } from '@expo-google-fonts/figtree/500Medium';
+import { Figtree_600SemiBold } from '@expo-google-fonts/figtree/600SemiBold';
+import { Figtree_700Bold } from '@expo-google-fonts/figtree/700Bold';
+
 export const c = {
+  // surfaces, darkest to lightest
   bg: '#000000',
-  panel: '#1e1f20', // composer, user bubbles, cards, round top-bar buttons
-  raised: '#2a2b2d', // the drawer's current entry, pressed rows
+  sunken: '#141414', // the drawer's New chat pill, inline code, quiet fills
+  panel: '#1f1f1f', // composer, round bar buttons, bubbles, cards, sheets
+  raised: '#2a2a2a', // menus, a selected or pressed row on panel
+  pressed: '#333333', // pressed on raised
   drawer: '#000000',
-  line: '#3c4043',
-  text: '#e3e3e3',
-  muted: '#a8abaf',
+  // text: three levels (AA on every surface above: 16:1, 6:1, decorative only)
+  strong: '#ffffff', // titles, the action row's icons
+  text: '#e3e3e3', // body
+  muted: '#9e9e9e', // secondary text, section headings, placeholders (6.1:1 on panel)
+  faint: '#6e6e6e', // disabled glyphs and hairline icons only, never text you must read
+  // lines
+  line: '#2e2e2e', // dividers inside a panel group
+  rim: 'rgba(255,255,255,0.08)', // the 1 dp edge of a floating pill
+  rimTop: 'rgba(255,255,255,0.16)', // its lit top edge
+  // zephyr's accent: blue to violet
   accent: '#7cc4ff',
-  violet: '#8b7cf6', // the second stop of the mark's and the glow's gradient
+  violet: '#8b7cf6',
+  onAccent: '#06121c', // ink on accent fills (10:1)
+  accentSoft: 'rgba(124,196,255,0.14)', // a selected row, a focused field's wash
+  focus: 'rgba(124,196,255,0.7)', // the keyboard focus ring
+  // states
   warn: '#ffb86b',
+  warnSoft: 'rgba(255,184,107,0.14)',
   danger: '#ff8a80',
-  onAccent: '#06121c',
+  dangerSoft: 'rgba(255,138,128,0.14)',
   scrim: 'rgba(0,0,0,0.6)',
+  // the empty state's floor glow, top to bottom (measured from the reference, nudged to zephyr's violet)
+  glow: ['#000000', '#0a0a1e', '#16133e', '#211d5a', '#28226b'],
+  glass: 'rgba(20,18,48,0.55)', // the composer over the glow
+  glassRim: 'rgba(170,160,255,0.32)',
 };
-export const radius = { pill: 28, card: 20, bubble: 22 };
-// System fonts (SF Pro, Roboto); sizes and weights as in the reference screens.
+
+/** One family, weights chosen by name; never set fontWeight on its own (see font()). */
+export type Weight = '400' | '500' | '600' | '700';
+const FACES: Record<Weight, number> = { '400': Figtree_400Regular, '500': Figtree_500Medium, '600': Figtree_600SemiBold, '700': Figtree_700Bold };
+const NATIVE: Record<Weight, string> = { '400': 'Figtree_400Regular', '500': 'Figtree_500Medium', '600': 'Figtree_600SemiBold', '700': 'Figtree_700Bold' };
+// The web build declares each weight under one family, so Korean (system fallback) gets the same weight.
+const WEB_FAMILY = 'Figtree, system-ui, -apple-system, "Segoe UI", Roboto, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif';
+
+/** The face for a weight: on native a family per weight, on the web one family with fontWeight. */
+export const font = (w: Weight = '400') =>
+  Platform.OS === 'web' ? { fontFamily: WEB_FAMILY, fontWeight: w } : { fontFamily: NATIVE[w] };
+
+async function loadWeb() {
+  const css = (Object.keys(FACES) as Weight[])
+    .map((w) => `@font-face{font-family:Figtree;font-weight:${w};font-style:normal;font-display:swap;src:url(${Asset.fromModule(FACES[w]).uri}) format('truetype')}`)
+    .join('\n');
+  const el = document.createElement('style');
+  el.textContent = css;
+  document.head.appendChild(el);
+  await Promise.all((Object.keys(FACES) as Weight[]).map((w) => document.fonts.load(`${w} 16px Figtree`)));
+}
+
+/** True once the face is ready. The web build gives up after 1.5 s and shows the fallback stack. */
+export function useAppFonts(): boolean {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    let t: ReturnType<typeof setTimeout> | undefined;
+    if (Platform.OS === 'web') t = setTimeout(() => setReady(true), 1500);
+    const p = Platform.OS === 'web'
+      ? loadWeb()
+      : Font.loadAsync(Object.fromEntries((Object.keys(FACES) as Weight[]).map((w) => [NATIVE[w], FACES[w]])));
+    p.catch(() => null).finally(() => { clearTimeout(t); setReady(true); });
+    return () => clearTimeout(t);
+  }, []);
+  return ready;
+}
+
+// Type scale. Sizes in dp; line heights fixed so mixed Latin and Hangul lines keep one rhythm.
 export const type = {
-  greeting: { fontSize: 34, fontWeight: '300' as const, lineHeight: 42, letterSpacing: -0.3 },
-  title: { fontSize: 20, fontWeight: '500' as const },
-  body: { fontSize: 17, lineHeight: 26 },
-  h1: { fontSize: 22, fontWeight: '600' as const, lineHeight: 30 },
-  h2: { fontSize: 19, fontWeight: '600' as const, lineHeight: 27 },
-  small: { fontSize: 14, lineHeight: 20 },
-  caption: { fontSize: 13, lineHeight: 18 },
+  display: { ...font('400'), fontSize: 30, lineHeight: 36, letterSpacing: -0.6 }, // the empty state's greeting
+  headline: { ...font('600'), fontSize: 22, lineHeight: 28, letterSpacing: -0.3 }, // a sheet's subject, Markdown h1
+  title: { ...font('500'), fontSize: 18, lineHeight: 24, letterSpacing: -0.2 }, // top bar, drawer, sheet titles
+  h2: { ...font('600'), fontSize: 19, lineHeight: 26, letterSpacing: -0.2 }, // Markdown h2
+  h3: { ...font('600'), fontSize: 17, lineHeight: 25 }, // Markdown h3
+  body: { ...font('400'), fontSize: 17, lineHeight: 26 }, // replies, bubbles, the composer
+  row: { ...font('400'), fontSize: 16, lineHeight: 22 }, // list rows, drawer entries, suggestions, menu items
+  label: { ...font('500'), fontSize: 16, lineHeight: 20 }, // buttons
+  section: { ...font('500'), fontSize: 14, lineHeight: 20, letterSpacing: 0.1 }, // section headings (muted)
+  small: { ...font('400'), fontSize: 14, lineHeight: 20 }, // notices, helper text, row subtitles
+  caption: { ...font('400'), fontSize: 13, lineHeight: 18, letterSpacing: 0.1 }, // status line, tool lines, times
+  micro: { ...font('600'), fontSize: 11, lineHeight: 14, letterSpacing: 0.2 }, // badges
+  // kept for callers of the v2 names
+  greeting: { ...font('400'), fontSize: 30, lineHeight: 36, letterSpacing: -0.6 },
+  h1: { ...font('600'), fontSize: 22, lineHeight: 28, letterSpacing: -0.3 },
 };
-export const mono = 'monospace';
-export const TARGET = 48; // minimum tap target, dp
+export const mono = Platform.select({ ios: 'Menlo', android: 'monospace', default: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace' });
+
+/** 4 dp grid. gutter: text and cards from the screen edge; bar: the top bar's buttons from the edge. */
+export const space = { xxs: 2, xs: 4, sm: 8, md: 12, lg: 16, xl: 20, xxl: 24, x3: 32, x4: 40, x5: 48, gutter: 20, bar: 16 };
+export const radius = { xs: 6, sm: 10, md: 14, card: 20, sheet: 28, bubble: 22, pill: 999 };
+export const icon = { xs: 14, sm: 18, md: 20, lg: 22, xl: 24, stroke: 1.75 };
+export const motion = { press: 120, fast: 150, base: 200, sheet: 250, slow: 350 };
+// Shadows: RN's props (iOS and web); elevation for Android.
+export const elevation = {
+  float: { shadowColor: '#000', shadowOpacity: 0.45, shadowRadius: 16, shadowOffset: { width: 0, height: 6 }, elevation: 6 }, // composer, jump button
+  menu: { shadowColor: '#000', shadowOpacity: 0.6, shadowRadius: 24, shadowOffset: { width: 0, height: 10 }, elevation: 12 }, // popovers
+  sheet: { shadowColor: '#000', shadowOpacity: 0.5, shadowRadius: 32, shadowOffset: { width: 0, height: -8 }, elevation: 16 }, // bottom sheets
+};
+export const TARGET = 48; // minimum tap target, dp (44 for the top bar's round buttons)
+export const BAR = 56; // the top bar's height

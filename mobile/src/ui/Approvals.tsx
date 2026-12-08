@@ -4,7 +4,7 @@ import { Proposal, cardHash, firstLine, sheetParts, span } from '../card';
 import { clean } from '../markdown';
 import { session, View as V } from '../session';
 import * as Haptics from 'expo-haptics';
-import { c, mono, radius, TARGET, type } from '../theme';
+import { c, font, mono, radius, TARGET, type } from '../theme';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Icon } from './icons';
 import { Button, Group, Heading, Muted, Note, Row, s } from './kit';
@@ -48,7 +48,7 @@ function CardSheet({ p, onClose, onNext }: { p: Proposal; onClose: () => void; o
     <Modal visible animationType="slide" onRequestClose={onClose} transparent={false}>
       <SafeAreaView style={{ flex: 1, backgroundColor: c.bg }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingTop: 8 }}>
-          <Text accessibilityRole="header" style={{ color: c.text, fontSize: 20, fontWeight: '500', flex: 1 }}>{`#${p.id}${done ? ' · handled' : left}`}</Text>
+          <Text accessibilityRole="header" style={[type.title, { color: c.strong, flex: 1 }]}>{`#${p.id}${done ? ' · handled' : left}`}</Text>
           <Pressable ref={closeRef} accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} style={{ width: TARGET, height: TARGET, borderRadius: TARGET / 2, backgroundColor: c.panel, justifyContent: 'center', alignItems: 'center' }}>
             <Icon name="close" size={22} />
           </Pressable>
@@ -74,7 +74,7 @@ function CardSheet({ p, onClose, onNext }: { p: Proposal; onClose: () => void; o
             <>
               <View style={{ backgroundColor: c.panel, borderRadius: radius.card, padding: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
                 <Icon name={approved ? 'check' : 'close'} size={22} color={approved ? c.accent : c.muted} />
-                <Text accessibilityRole="alert" style={{ color: c.text, fontSize: 16, fontWeight: '600', flex: 1 }}>{'✓ ' + note}</Text>
+                <Text accessibilityRole="alert" style={[type.row, font('600'), { color: c.text, flex: 1 }]}>{'✓ ' + note}</Text>
               </View>
               {next && <Button primary title={`Next: #${next.id}`} onPress={() => onNext(next)} />}
               <Button title="Back to approvals" onPress={onClose} />
@@ -128,7 +128,7 @@ export function Approvals({ v }: { v: V }) {
         <ScrollView refreshControl={refresh} contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', alignItems: 'center', gap: 6, padding: 24 }}>
           <Note>{gone}</Note>
           <Icon name="approvals" size={48} color={c.muted} />
-          <Text style={[s.text, { fontWeight: '600', marginTop: 8 }]}>nothing waits for you</Text>
+          <Text style={[s.text, font('600'), { marginTop: 8 }]}>nothing waits for you</Text>
           <Muted style={{ textAlign: 'center' }}>Cards appear here when the agent asks before sending, posting or paying.</Muted>
         </ScrollView>
       ) : (
