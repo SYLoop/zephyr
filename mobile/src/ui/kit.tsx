@@ -221,7 +221,7 @@ export function Chip({ label, icon, tone = 'neutral', onPress, selected, a11yLab
  * A labelled text field: visible label above, 52 tall, accent rim while focused, warn rim and text on error; a helper under that.
  * The error and helper describe the field (aria-describedby on the web, the hint on native) and mark it invalid.
  */
-export function TextField({ label, error, helper, style, ...rest }: TextInputProps & { label?: string; error?: string; helper?: string; style?: TextStyle }) {
+export function TextField({ label, error, helper, style, ...rest }: TextInputProps & { label?: string; error?: string; helper?: string; style?: TextStyle; ref?: React.Ref<TextInput> }) {
   const [focused, setFocused] = useState(false);
   const id = useId().replace(/[^a-zA-Z0-9]/g, '');
   const said = [error && id + 'e', helper && id + 'h'].filter(Boolean).join(' ') || undefined;
