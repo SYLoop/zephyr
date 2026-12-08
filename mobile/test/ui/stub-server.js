@@ -240,8 +240,9 @@ function createStub({ dist, port = 0 }) {
     if (method === 'zephyr.settings') return reply(ws, id, { sections: [
       { name: 'Model', settings: [{ key: 'model', label: 'Model', kind: { type: 'model' }, value: 'test-model', source: 'you', access: 'read-only' }] },
       { name: 'Approvals', settings: [
-        { key: 'approvals.preset', label: 'Preset', kind: { type: 'choice', options: ['strict', 'balanced', 'relaxed'] }, value: 'balanced', source: 'default', help: 'How much waits for you.' },
-        { key: 'approvals.money', label: 'Payments', value: null, source: 'preset', help: 'Payments the agent makes.' },
+        // As router.rs's settings_json: the presets are approvals.rs's, and a class nobody set carries the value in effect.
+        { key: 'approvals.preset', label: 'Preset', kind: { type: 'choice', options: ['manual', 'semi', 'full'] }, value: 'semi', source: 'default', help: 'How much waits for you.' },
+        { key: 'approvals.money', label: 'Payments', kind: { type: 'optional', inner: { type: 'mode' } }, value: 'ask', source: 'preset', help: 'Payments the agent makes.' },
       ] },
     ] });
     if (method === 'zephyr.activity') {
@@ -249,7 +250,7 @@ function createStub({ dist, port = 0 }) {
       const at = (ago) => { const t = Math.floor(Date.now() / 1000) - ago; const d = new Date(t * 1000); return { at: t, hm: `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` }; };
       const a = at(120), b = at(3600);
       return reply(ws, id, { entries: [
-        { at: a.at, kind: 'tool', line: `${a.hm} tool main: bash ls ran` },
+        { at: a.at, kind: 'tool', line: `${a.hm} tool main: bash {"command":"ls -la"}` }, // the audit's `TOOL ARGS`
         { at: b.at, kind: 'setting', line: `${b.hm} setting model: model set to test-model` },
       ], next: null });
     }

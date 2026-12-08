@@ -18,7 +18,7 @@ must also hold at 360 and 390 (the flow test checks both for horizontal overflow
 | --- | --- | --- |
 | Side inset of top-bar buttons | 17.7 | 16 (`space.bar`) |
 | Top-bar round button | 40 circle, fill `#1f1f1f`, 1 px rim lit at the top (`#585858` → `#2a2a2a`) | 44 (target), same fill and rim |
-| Top-bar paired pill (edit, more) | 93 × 40 | 100 × 44 (two 50 × 42 halves) |
+| Top-bar paired pill (edit, more) | 93 × 40 | 88 × 44 (two 44 × 44 halves) |
 | Title | ~16.5 regular, white, then the model in `#8e8e90` | 18/24 medium `c.strong`, model 400 `c.muted` |
 | Text gutter (reply, lists, headings) | 22 left, ~24 right | 20 both (`space.gutter`) |
 | Hero (greeting) | cap 21 → ~29.5 regular, `#e0e0e0`, one line, centre at 41% of the screen | `type.display` 30/36, 400, −0.6, `c.text` |
@@ -33,7 +33,7 @@ must also hold at 360 and 390 (the flow test checks both for horizontal overflow
 | List bullet | 8 hollow ring, 1.2 stroke, at +3 from the text edge; text indent 36 | 7 ring, 1.5 stroke, at +3; indent 28 |
 | Heading in a reply | ~19 semibold | `type.h2` 19/26 600 `c.strong` |
 | Links | text colour, dotted underline | `c.accent`, dotted underline (zephyr's accent) |
-| Action row | 18 glyphs, white, pitch 39.5, first glyph on the text edge, 28 below the last line | 20 glyphs `c.strong`, 44 buttons (pitch 44), first glyph's ink on the text edge (row margin −15), 8 below the block |
+| Action row | 18 glyphs, white, pitch 39.5, first glyph on the text edge, 28 below the last line | 22 glyphs `c.strong`, 44 buttons (pitch 44), first glyph's ink on the text edge (row margin −14), 4 below the block |
 | Disclaimer | 13, `#8f8f8f`, under the reply | `type.caption` 12/16 `c.muted`, under the composer |
 | Drawer title | ~19 medium at x 18.7 | `type.title` at x 20 |
 | Drawer New chat pill | 39 tall, inset 7 each side, fill `#141414` | 48, inset 8, `c.sunken` |
@@ -122,7 +122,9 @@ never splits at its hyphen (`unbroken`: `white-space: nowrap` on the web, a no-b
 - `elevation`: `float` (y 6, blur 16, 45%: composer outside the glow, Jump to latest), `menu` (y 12,
   blur 28, 50%: popovers, soft and wide), `sheet` (y −8, blur 32, 50%), `bloom` (violet `#7a6cff`, blur 28, 45%, no
   offset: the composer on the glow; iOS and web). Floating pills also carry the 1 dp rim.
-- `motion`: press 120, fast 150 (menus), base 200 (drawer), sheet 250, slow 350; ease-out. Pressed
+- `motion`: press 120, fast 150 (menus), base 200 (drawer), sheet 250, slow 350; ease-out. With reduced
+  motion (`ui/motion.ts` `useReducedMotion`: the OS setting, `prefers-reduced-motion` on the web) the
+  menu's scale, the sheets' and the drawer's slides become a 150 fade and loops hold still. Pressed
   states change the fill one surface step (panel → raised → pressed) or, for bare icons, add a
   white 8% disc (`c.hover`); opacity 0.6 only on borderless text links and suggestion rows.
 
@@ -138,13 +140,13 @@ draws it inset (offset −2) for a control inside a clipping parent, as `Row` an
 | --- | --- | --- |
 | `Button` | `title, onPress, variant: primary \| secondary \| onPanel \| ghost \| danger` (or `primary`/`danger` booleans), `size: md \| sm`, `icon`, `label`, `hint`, `disabled`, `hidden`, `style` | pill; md 48 tall, 22 side padding; sm 44 tall, 16 padding, 15 text. primary: the accent gradient + `c.onAccent` 600 (5.6:1 on its violet end; pressed 85%); secondary `c.panel` (pressed raised); onPanel, for a button inside a `Group`, `c.raised` (pressed `c.pressed`); ghost transparent (pressed `c.hover`); danger `c.dangerSoft` + `c.danger` (pressed 24%). Icon 20 (sm 18) 8 before the text |
 | `IconButton` | `name, label, onPress, variant: filled \| plain \| glass \| accent, size = 44, iconSize, color, disabled, selected, current, ref, hint, style` | circle. filled: `c.panel` + rim (top bar, the approval sheet's Close); pressed `c.raised`. plain: bare glyph (action row, drawer gear), pressed `c.hover`. glass: `c.hover`. accent: accent→violet gradient, `c.onAccent` glyph; disabled accent: white 6% + `c.faint` glyph. selected: `c.accentSoft` disc, `c.accent` glyph. `current` for a screen switch outside a tablist (the drawer's gear: `aria-current="page"`); `ref` to move focus to it. Glyph unless `iconSize`: filled `icon.bar` 26, plain/glass/accent `icon.row` 22 (under 44: 20) |
-| `Pill` | `children, style` | 44 tall rounded group, `c.panel` + rim: holds the top bar's New chat and More options halves (50 × 42 each) |
+| `Pill` | `children, style` | 44 tall rounded group, `c.panel`, its rim drawn over the halves: holds the top bar's New chat and More options halves (44 × 44 each) |
 | `Group` | `children, style, dim` | `c.panel` (`dim`: `c.dim`, text untouched), radius 20, clips; tells each row if it is first/last so it rounds those corners itself; dividers 2 × hairline `c.line` from the text column (`TEXT_INSET` 54 under a row with an `icon`, else 16) to the right edge |
 | `Row` | `title, subtitle, icon, iconColor, titleColor, subtitleColor, trailing, chevron, onPress, label, hint, disabled, selected, children` | min 56 (64 with subtitle), padding 12/16, gap 14 (text at `TEXT_INSET` 54); leading icon 22 in a 24 box; title `row`, subtitle `small` muted; chevron 18 muted; pressed/selected `c.raised`; inset focus ring |
 | `Heading` | `children, style` | `section` muted, 28 above, 8 below, 16 in (aligns with row text inside a group); a level-2 heading (screen titles are level 1) |
 | `Chip` | `label, icon, tone: neutral \| accent \| warn \| danger, onPress, selected, a11yLabel, style` | static: 24 tall, 10 padding, `caption` 500; interactive: 32 tall inside a 44 target. Tones: panel/muted, accentSoft/accent, warnSoft/warn, dangerSoft/danger |
 | `TextField` | `label, error, helper`, every `TextInput` prop | visible caption label 6 above; field 52 tall, `c.panel`, radius 14, `row` text, 16 padding; focused: `c.focus` rim and `c.raised` fill; error: `c.warn` rim and the error under it (`small` `c.warn`, polite); `helper` `small` muted under that (both show when both are set), 6 apart; both describe the field (`aria-describedby` on the web, the hint on native, unless the caller sets one) and an error marks it `aria-invalid` |
-| `Sheet` | `open, onClose, title, closeLabel, sub, children` | on `Layer` (never a react-native-web `Modal`); `c.scrim`, a tap above closes (`closeLabel`); `c.panel`, top radius 28, `elevation.sheet`; handle 36 × 4 white 20%, 10 from the top; title `title` `c.strong` 24 in; optional `sub` caption; max 75% height; slides up 250 ms; Escape and back close it |
+| `Sheet` | `open, onClose, title, closeLabel, sub, children` | on `Layer` (never a react-native-web `Modal`); `c.scrim`, a tap above closes (`closeLabel`); `c.panel`, top radius 28, `elevation.sheet`; handle 36 × 4 white 20%, 10 from the top; title `title` `c.strong` 24 in; optional `sub` caption; max 75% height; slides up 250 ms (reduced motion: fades in 150); Escape and back close it |
 | `SheetRow` | `title, onPress, selected, role: button \| radio, label` | 52 tall, 24 in, `row` text (500 when selected), 22 check `c.accent` at the right; inset focus ring |
 | `Note` | `children` | `small` `c.warn`, polite live region; nothing when empty |
 | `Muted` | `children, style` | `small` `c.muted` |
@@ -166,9 +168,11 @@ test:ui`). Measure screenshots in CSS px (= dp): divide image px by 2.
 - Title block, 16 after the button (the bar's 8 gap + 8 padding; 4 under 360), flexes, clips:
   - chat: a button showing `zephyr` in `title` `c.strong`, then ` MODEL` in 400 `c.muted`, then
     `chevronDown` 16 `c.muted` 2 after; its name is the visible words then `, choose model`
-    (`zephyr test-model, choose model`, WCAG 2.5.3). When the whole title does not fit (measured,
-    so it holds at 150% text), `zephyr` gives way and the model alone shows in `title` `c.strong`;
-    the model ellipsises only after that. Never narrower than 44, and 44 tall to the touch (laid out as
+    (`zephyr test-model, choose model`, WCAG 2.5.3). `zephyr` stays from 360 layout units (400
+    with the approvals count); narrower, when the whole title does not fit (measured, so it holds at
+    150% text), `zephyr` gives way and the model alone shows in `title` `c.strong`. A title that
+    still does not fit is clipped under a 24 fade to `c.bg` (no ellipsis, whose leftover space would
+    push the chevron away), so the chevron always sits 2 after the last visible glyph. Never narrower than 44, and 44 tall to the touch (laid out as
     its 24 line, the target reaching 10 above and below). A model id shows without its
     `provider/` and its date (`Chat.tsx` `shortModel`: `anthropic/claude-sonnet-4-5-20250929` →
     `claude-sonnet-4-5`), here and in the status.
@@ -183,15 +187,15 @@ test:ui`). Measure screenshots in CSS px (= dp): divide image px by 2.
   - A hidden live region says a change of state once (`working`, `idle`, `not connected`,
     `, paused`, `N waiting for approval`) and is emptied after 4 s, so the status is never read twice.
   - other screens: the screen's name in `title` `c.strong`, role header, one line, centred on the
-    buttons; a pulsing 8 dot `c.accent` beside it while the agent works (role `img`, named
+    buttons; a pulsing 8 dot `c.accent` (steady with reduced motion) beside it while the agent works (role `img`, named
     `zephyr is working`).
   - The screen's title takes focus on each new screen and on the first mount (after enrolment); on Chat
     that is a visually hidden level-1 heading `Chat` (the bar shows the model picker instead).
 - Right: when approvals wait and the approvals screen is not shown, a compact count: a 28 tall
-  `c.warnSoft` pill with the count in `label` 600 `c.warn`, in a 44 square target laid out as the pill
+  `c.warnSoft` pill with a 12 `shield` (left out under 360) 2 before the count in `label` 600 `c.warn`, in a 44 square target laid out as the pill
   alone (it reaches into the gaps beside it, so `zephyr test-model` keeps its room at 412), label
   `Approvals, N waiting`. On chat a `Pill` (New chat `edit` 26 | More options `more`
-  26), each half 48 wide (44 under 360) with its outer corners rounded and an inset focus ring.
+  26), each half a whole 44 × 44 target with its outer corners rounded and an inset focus ring.
 - Narrow (the bar's measured width, divided by the font scale on native): under 300, or under 360
   with the count shown, New chat leaves the bar for the top of More options (a filled 44 `more`
   button stays); under 260 the count rides on the menu button as a `Badge` (label `Open menu, N
@@ -229,8 +233,8 @@ against the glow.
 - **User message**: right-aligned bubble, max 85%, `c.panel`, radius 22 with the top-right 6,
   padding 11/18, `body` `c.text`; 8 above, 16 below. When it came from another channel (not
   `web`/`you`), `from <channel>` above it in `caption` muted, 6 above, flush with the bubble's
-  right edge. Under the last one: `Edit last message` and `Copy message`, plain 40 buttons, 22
-  glyphs `c.muted`, the last glyph on the bubble's right edge.
+  right edge. Under the last one: `Edit last message` and `Copy message`, plain 44 buttons (44
+  pitch), 22 glyphs `c.muted`, the last glyph on the bubble's right edge (row margin −14), 0 above.
 - Speaker cues for screen readers (never seen): `You:`, `Agent:`, `zephyr notice:` before each
   message (web: a hidden element just before the text; native: the text's label).
 - **Agent reply** (`Markdown.tsx`), full width, blocks 14 apart:
@@ -242,7 +246,7 @@ against the glow.
     styled to the end, never its raw marker;
   - inline code: `mono` 15, white 8% fill, radius 4; short spans never break;
   - code block: `c.panel`, radius 14, padding 14/16 (48 on the right for the button), `mono`
-    14/21, scrolls sideways; `Copy code` 40 bare circle at 4/4 from the top-right (pressed
+    14/21, scrolls sideways; `Copy code` 44 bare circle at 2/2 from the top-right (pressed
     `c.pressed`), check for 1.5 s after copying;
   - links: `c.accent`, dotted underline; a label that is not its URL is followed by
     ` (host)` in `c.muted`;
@@ -252,9 +256,10 @@ against the glow.
     scrolls sideways), so every row's cells line up.
 - **Stopped**: a reply cut short by Stop (`stopReason: aborted`, live or in the history) has
   `Stopped` in `caption` muted 8 under it, above its action row.
-- **Action row** under each finished reply: 6 above, 12 below, plain 40 `IconButton`s (40 pitch)
-  with 22 (`icon.row`) `c.strong` glyphs, the first glyph's ink on the text edge (row margin −12:
-  9 to the 22 box, 3 more to the ink): `Copy reply` (`check` for 1.5 s after, and a hidden live
+- **Action row** under each finished reply: 4 above, 10 below, plain 44 `IconButton`s (44 pitch:
+  each a full 44 target, none overlapping)
+  with 22 (`icon.row`) `c.strong` glyphs, the first glyph's ink on the text edge (row margin −14:
+  11 to the 22 box, 3 more to the ink): `Copy reply` (`check` for 1.5 s after, and a hidden live
   `Copied`), `Share reply`, and on the last reply when idle `Retry`.
 - **Tool line**: `activity` 14 `c.muted`, 8 gap, `caption` `c.muted`, 14 below:
   `2 tools · bash ×2`, then ` · 1.2s` when the run ends (` · failed · 1.2s` when a tool failed;
@@ -274,11 +279,13 @@ against the glow.
 - After a reply to `/undo`, `/retry` or `/compact` the app calls `zephyr.subscribe` again and
   redraws the transcript from the history (the undone exchange leaves the screen), then the notice.
 - **Typing**: three 6 dots `c.muted`, 6 apart, 26 tall, fading 0.3 ↔ 1 staggered 180 ms; 24 below.
-- **Jump to latest**: filled 40 `IconButton` `chevronDown` 20, centred, 16 above the composer,
+  With reduced motion (the OS setting, `useReducedMotion`; `prefers-reduced-motion` on the web) they hold still at 0.6.
+- **Jump to latest**: filled 44 `IconButton` `chevronDown` 20, centred, 16 above the composer,
   `elevation.float`; shown when scrolled up from the end. When a new reply arrived while scrolled
-  up it is a 40 tall pill instead, `New reply` (`label` 15) and an 18 chevron, label `New reply,
+  up it is a 44 tall pill instead, `New reply` (`label` 15) and an 18 chevron, label `New reply,
   jump to latest`. Centred, it stays clear of the action row on the left. After the jump focus goes
-  to the composer (web), not lost with the button.
+  to the composer (web), not lost with the button. The jump never animates on the web, nor with
+  reduced motion on native.
 - Following: the list follows the end while the owner is there, and always after their own send.
   It scrolls with the ScrollView's own `scrollToEnd` (FlatList's estimates row heights and ran
   short after a tall reply) and turns off the web's scroll anchoring, which scrolled up when a row
@@ -328,7 +335,7 @@ edge; placeholder starts 23 in; focused rim visible; stop and send side by side 
 
 ### 4.6 Drawer (`Shell.tsx`)
 
-Full screen, `c.bg`, slides in from the left in 200 ms; back, Escape and `Close menu` close it. No
+Full screen, `c.bg`, slides in from the left in 200 ms (reduced motion: fades in 150); back, Escape and `Close menu` close it. No
 conversation list. Modal (see "Overlays" in 4.8): web role `dialog`, label `Menu`, the app behind
 inert, focus starts on New chat, Tab cycles inside, and focus returns to `Open menu` on close (or
 moves to the new screen's title). Native: `accessibilityViewIsModal`, and the screen behind is
@@ -382,7 +389,7 @@ Checklist: handle centred 10 from the top; `Model` 18 medium white at x 24; rows
   `Pause zephyr` / `Resume zephyr`, a divider (a hairline `c.rimTop`, full width, 6 above and below), then
   `Undo last exchange` (asks first). Pressed `c.pressed`; keyboard focus an inset `ring()`.
   Arrow keys move between items (wrapping), Home and End jump; focus starts on the first item.
-- Opens with a 150 ms fade and scale from 0.96 at the top-right.
+- Opens with a 150 ms fade and scale from 0.96 at the top-right (reduced motion: the fade alone).
 
 Overlays (`Layer`, `useModal` in `Menu.tsx`): on the web every overlay (sheets, this menu, the
 drawer) is a modal dialog: role `dialog`, `aria-modal`, named by its `label` or its first heading;
@@ -402,8 +409,9 @@ before Undo; no row taller than 48; the focus ring sits inside the popover's cur
   (`summary`, else the card's first line less `[zephyr] approve #N: `) in `row`, subtitle
   `#ID · expires in T` `small` (warn when soon, and then `expires soon, in T`), chevron. Label
   `Approval ID, KIND: SUBJECT, expires in 23 hours` (KIND from `kindWord`: the class, or for
-  `outbound` the action's kind, e.g. `command`). `Scheduled` heading, rows with `clock`, subtitle
-  `#ID · goes by itself at TIME` (`when`). Pull to refresh tinted accent. The time left counts
+  `outbound` the action's kind, e.g. `command`); cards expiring within the hour first, soonest
+  first, the rest in the daemon's order (`urgentFirst`, through `waiting`). `Scheduled` heading,
+  rows with `clock`, subtitle `#ID · goes ahead at TIME unless you cancel` (`when`). Pull to refresh tinted accent. The time left counts
   down: `loadProposals` stamps each card `receivedAt`, `secsLeft` takes the time since from
   `expires_in_secs`, and the screen re-renders every 15 s, every second while a card has under
   2 minutes; at 0 (`lapsed`) the card leaves `Waiting` (and the top bar's count, `waiting`) for a
@@ -411,18 +419,22 @@ before Undo; no row taller than 48; the focus ring sits inside the popover's cur
   expired`, label `Expired approval ID, KIND: SUBJECT`; the daemon drops it from its list soon after.
 - **Empty**: centred: `approvals` 40 `c.faint` in a 72 `c.panel` circle, 16 gap, `Nothing waits
   for you` in `title` `c.text`, 6 gap, `small` muted explanation, max 280 wide, centred.
-- **Sheet** (full screen, slides up; web: the Modal's dialog is named `Approval ID`, and `useModal`
-  makes the page behind it inert): header 56+, a hairline `c.line` under it once the content scrolls
+- **Sheet**: a bottom sheet over `c.scrim` (the list dimmed behind; a tap on it closes), `c.panel`,
+  `radius.sheet` top corners, `elevation.sheet`, at most 640 wide, centred; as tall as its content up
+  to the screen less the top inset and 24; the model sheet's grab handle. It slides up over
+  `motion.sheet` with the scrim fading in; under reduced motion (`useReducedMotion`) it is simply
+  there. Web: the Modal's dialog is named `Approval ID`, and `useModal` makes the page behind it
+  inert. Header 56+, a hairline `c.line` under it once the content scrolls
   (wraps to two lines rather than cut): `#ID` in `title` `c.strong` + ` · expires in T` in 400
   `c.muted` (`c.warn` when it expires within 5 min), the one place the time left shows, read live
-  from the list (`secsLeft`); scheduled: ` · goes by itself at TIME`; ` · approved|denied|cancelled`
+  from the list (`secsLeft`); scheduled: ` · goes ahead at TIME`; ` · approved|denied|cancelled`
   once decided here, ` · handled` once gone from the list, ` · changed` when its hash moved,
   ` · expired` (warn) at 0. Filled 44 `IconButton` `Close` at the right, 20 in. Focus opens on the
   subject heading, moves to the one way on (Next, else Back to approvals) after a decision, and on
   close back to the list's row, else another row, else the screen's title.
   Content 20 in, 12 apart: a kind line (icon 18 + `Message`/`Command`/… `caption` 500 muted),
   then the subject in `headline` `c.strong`, role header; the daemon's card (`signed`: the card
-  less its countdown) in a `c.panel` radius 20 box, padding 16, 12 gap: first `From zephyr`
+  less its countdown) in a `c.raised` radius 20 box, padding 16, 12 gap: first `From zephyr`
   (`approvals` 14 and `caption` 500, both muted), then every line of the card in order, none
   dropped or moved (`cardLines`): a `label: value` line as the label (`caption` 500 muted, the
   daemon's word as is) over its value (`row`; `mono` 14/21 for `command` and `tool`; a payment's
@@ -433,17 +445,14 @@ before Undo; no row taller than 48; the focus ring sits inside the popover's cur
   command or setting is one `mono` text. Stale or done: the box takes `s.dim` (fill `c.dim`) and
   its text `c.muted`, never opacity; settled (decided here or gone), the foot's stale commands are
   dropped. Directly under the card, 16 in, in line with its text, while it can be answered:
-  `small` muted footnotes (a scheduled card's `Goes by itself at TIME. Approve sends|runs it now;
-  Cancel it stops it.`; the screen lock, `Cancelling needs none` for a scheduled card; when
-  `once`: `Approve once: ` + by kind `sends it, … to the same recipient` (message, post), `pays
-  it, … the next payment to the same payee` (payment), `issues it, … the next card for the same
-  site` (card request), else `runs it, … to the same place`: `/ok N once` approves without
-  remembering the targets, actions.rs).
-  Footer: right under the hints while the content and it fit the sheet; pinned only once they
-  don't (measured with `onLayout`: content + footer against the area under the header), the
-  content then scrolling above it, never under it (no rule; a 20 fade from `c.bg` over the
-  content above it). A sheet under 560 tall (over `fontScale`: 360×780 at 150% zoom) never pins:
-  the footer scrolls after the card and hints, so the card is read before Approve shows. 20 in,
+  `small` muted footnotes (a scheduled card's `Goes ahead at TIME unless you cancel. Approve
+  sends|runs it now; Cancel it stops it.`; the screen lock, `Cancelling needs none` for a
+  scheduled card, only until the first approval signed on this phone: `storage` key `approved`).
+  Footer: pinned at the sheet's bottom, so right under the hints while it all fits; once it
+  doesn't, the content scrolls above it, never under it (no rule; a 20 fade from `c.panel` over
+  the content above it). It scrolls after the card and hints instead, so the card is read before
+  Approve shows, when the screen is under 560 tall over `fontScale` and not landscape (360×780 at
+  150% zoom), or when pinning would leave the card under 120 of room. 20 in,
   12 top, 16 bottom, gap 10; when
   the sheet measures (`onLayout`, over `fontScale`) under 700 tall: 8 top, 12 bottom, gap 8,
   buttons 48): the warn note of a failed or cancelled decision (centred, just above the buttons;
@@ -452,12 +461,16 @@ before Undo; no row taller than 48; the focus ring sits inside the popover's cur
   the daemon's refusal or a link error through `sentence`), or of a changed card; offline, `Waiting for the
   connection` and every button disabled (any note of a failed decision clears when the link is
   back); `Approve` primary full width, `check` icon, 52 tall; then
-  `Approve once` (secondary, when the card allows it) and `Deny` (danger, `close` icon), side by
+  `Approve once` (`onPanel`, when the card allows it) and `Deny` (danger, `close` icon), side by
   side flex 1, stacked full width when the sheet measures under 340 of text room (320 wide,
-  large text or page zoom). A scheduled card has `Cancel it` (danger, `close`) in Deny's place:
+  large text or page zoom); under them, with `Approve once`, one centred `caption` muted line
+  `Approve once: asks again next time.`, the button's hint the whole sentence by kind (`Sends it,
+  but zephyr still asks before the next one to the same recipient` (message, post), `… the next
+  payment to the same payee` (payment), `… the next card for the same site` (card request), else
+  `… to the same place`: `/ok N once` approves without remembering the targets, actions.rs). A scheduled card has `Cancel it` (danger, `close`) in Deny's place:
   actions.rs takes `/ok` on pending and scheduled, `/cancel` only on scheduled.
-- **Done**: the footer's result card `c.panel` radius 20 padding 16, role alert: a 40 circle
-  (`c.accentSoft` + `check` accent when approved, `c.raised` + `close` `c.text` otherwise), 12
+- **Done**: the footer's result card `c.raised` radius 20 padding 16, role alert: a 40 circle
+  (`c.accentSoft` + `check` accent when approved, `c.pressed` + `close` `c.text` otherwise), 12
   gap, the headline `Approved` / `Denied` / `Cancelled` in `title` 600 `c.strong` over what
   happens next in `small` muted (`zephyr sends it|pays|places the call|runs it now; the result
   comes back in chat.`, for a card request `The card is issued now.`, `The agent was told no.`,
@@ -477,13 +490,15 @@ accent fill on the screen; Deny reads red on a dark red wash; buttons 52/48 tall
 ### 4.10 Activity (`Activity.tsx`)
 
 20 side padding. `Upcoming` heading (the first heading 12 above), a `Group`: scheduled cards
-(`shield`, the card's subject, `#ID WORD · goes by itself` under it with `kindWord` from `card.ts`,
-the due time trailing, `Soon` with none) and jobs (`clock`, name, time trailing `caption` muted
+(`shield`, the card's subject, `#ID WORD · goes ahead at TIME unless you cancel` under it with
+`kindWord` from `card.ts`, `goes ahead soon …` with no due time; no trailing time, the words carry it) and jobs (`clock`, name, time trailing `caption` muted
 tabular). Empty: `Nothing is scheduled` `small` muted 16 in. `Recent` heading (never `Activity`,
 which the top bar already says), a `Group` of entries: the kind's icon 20 (`tool`/`process`
 `terminal`, muted for tools; `gate`/`proposal` `shield`; `setting` `settings`; `job` `clock`; `out`
 `share`; `refused` `warn`; `task` and anything else `activity`), the entry's text `row` in
-`c.text` (its first letter upper case for display: `Bash ls ran`), what it was in words under it muted (`Tool · main chat`, `Approval · main chat ·
+`c.text` (its first letter upper case for display: `Model set to test-model`; a `tool` entry, the
+audit's `TOOL ARGS`, keeps its case and shows the tool's name in mono, 14, with the command after it
+in the same mono run when ARGS is JSON with a `command`, so `ls` never reads `Is`: `bash ls -la`), what it was in words under it muted (`Tool · main chat`, `Approval · main chat ·
 approved`: the kind's word, the subject with `main` read as `main chat`, the daemon's status;
 `Setting changed` alone, as its text names the setting), the time trailing. The daemon's line is
 split at its first `: `; nothing of it is dropped. Times everywhere are `when(ts)` from
@@ -503,18 +518,20 @@ headings' line. `Connection`: a `Group` of `zephyr` (the host under it, `Connect
 hardware`, `Ready` / `No screen lock` / `Unavailable` trailing), `Notifications` (with a
 `Button` size sm `onPanel` trailing when push is built, reading `Turn on` / `Turn off`, labelled
 `Turn notifications on` / `off`; else `This build has no notifications` and nothing trailing).
-16 below: a `Group` of `Sign out` and `Forget this phone` (`c.danger` title; asks first, and the
-dialog says to remove it on the daemon with `/web rm NAME`). Only while notifications are on, a
-`small` muted footnote 8 below, 16 in: `Signing out turns notifications off until you sign in
-again.` Then the daemon's sections, each a `Heading` and a `Group` of read-only rows: the label,
-its help under it and where the value came from under that in `caption` (`Default`, `From the
-approval preset`, `Set by you`, `Set by the agent (#N)`, `Until 14:00`), and at the right ONE value
-(`small` muted, at most 45% wide, two lines at most, `Not set` when unset; a `choice` or `mode` in
-sentence case, `Balanced`, a `bool` `On`/`Off`, anything else as the daemon wrote it), never two
+Then the daemon's sections, each a `Heading` and a `Group` of read-only rows: the label,
+its help under it and where the value came from under that in `caption` (`Default`, `From the Semi
+preset` (the `approvals.preset` row's value; `From the approval preset` without one), `Set by you`,
+`Set by the agent (#N)`, `Until 14:00`), and at the right ONE value (`small` muted, at most 45% wide,
+two lines at most; an approval class nobody set carries the value in effect, `Ask`; `Not set` when
+unset, `Follows the preset` for a preset-sourced row without a value; a `choice` or `mode` in
+sentence case, `Semi`, a `bool` `On`/`Off`, anything else as the daemon wrote it), never two
 stacked right values. A row named like its section (`Model` under `Model`) shows its value as the
 title and its help and source under it, so nothing reads `Model` twice. Under the last group a `small`
 muted foot: `Change the others by asking zephyr in chat.` (`Change these …` when the daemon lists no
-model). The model row (`model`) is a button with a `chevronRight`, named `Model, VALUE`: it opens the
+model). Last, 32 below: a `Group` of `Sign out` and `Forget this phone` (`c.danger` title; asks
+first, and the dialog says to remove it on the daemon with `/web rm NAME`). Only while notifications
+are on, a `small` muted footnote 8 below, 16 in: `Signing out turns notifications off until you sign
+in again.` The model row (`model`) is a button with a `chevronRight`, named `Model, VALUE`: it opens the
 model sheet (the same one as the top bar's), and the settings are read again when the model changes.
 Under 300 wide (as in Activity) values go under the row's text, left-aligned. No other chevrons:
 nothing else here opens another screen yet; a row that does gets one.
@@ -651,7 +668,7 @@ a done decision shows `Approved`/`Denied`/`Cancelled` over what happens next and
 card gone while open `Handled elsewhere`; an expired one `Expired. …` with its buttons disabled; offline `Waiting for the
 connection`; a scheduled card `Goes by itself at TIME. …` and `Cancel it` for `Deny`.
 Activity: headings `Upcoming`, `Recent`; `Nothing is scheduled`; `Older`.
-Settings: `Connection` and `This phone` sections, then the daemon's sections; push explained when off (`This
+Settings: `Connection` and `This phone` sections, then the daemon's sections, then Sign out / Forget; push explained when off (`This
 build has no notifications`), else a button showing `Turn on` / `Turn off`, labelled `Turn notifications on` /
 `Turn notifications off`; `Sign out`, `Forget this phone` (asks first); the model row a button `Model, VALUE`
 that opens the model sheet.

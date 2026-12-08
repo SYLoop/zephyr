@@ -53,6 +53,12 @@ export const secsLeft = (p: Proposal, now = Date.now()): number =>
 /** Past its time: the daemon no longer takes an answer (a card with no countdown never lapses). */
 export const lapsed = (p: Proposal, now = Date.now()): boolean => p.expires_in_secs != null && secsLeft(p, now) <= 0;
 
+/** The list's order: cards expiring within the hour first, soonest first; the rest keep theirs. */
+export function urgentFirst(list: Proposal[], now = Date.now()): Proposal[] {
+  const urgent = (p: Proposal) => p.expires_in_secs != null && secsLeft(p, now) <= 3600;
+  return [...list.filter(urgent).sort((a, b) => secsLeft(a, now) - secsLeft(b, now)), ...list.filter((p) => !urgent(p))];
+}
+
 /** What a card is about, in one word for its icon and its accessible name. */
 export type Kind = 'message' | 'post' | 'payment' | 'command' | 'call' | 'browser' | 'connector' | 'other';
 export function kindOf(p: Proposal): Kind {

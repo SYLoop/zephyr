@@ -124,6 +124,11 @@ fs.mkdirSync(SHOTS, { recursive: true });
     assert.ok((await page.evaluate(() => navigator.clipboard.readText())).includes('안녕하세요'), 'clipboard holds the reply');
     assert.equal(await page.getByText('안녕하세요', { exact: false }).last().evaluate((el) => getComputedStyle(el).wordBreak), 'keep-all', 'Korean wraps between words');
     await shot('05b-reply-actions');
+    // Reply, message and code actions are full 44 targets, side by side (DESIGN-UI.md "Action row").
+    for (const n of ['Copy reply', 'Share reply', 'Edit last message', 'Copy message', 'Copy code']) {
+      const b = await btn(n).last().boundingBox();
+      assert.ok(b.width >= 44 && b.height >= 44, `${n} is a 44 target (${b.width}x${b.height})`);
+    }
     // model sheet; its button is 44 tall to the touch, though drawn as one 24 line
     const pickModel = page.getByRole('button', { name: /choose model/i });
     assert.ok((await pickModel.boundingBox()).height >= 44, 'the model button is a 44 tall target');
@@ -140,6 +145,18 @@ fs.mkdirSync(SHOTS, { recursive: true });
     await sent('/model other-model');
     await page.locator('[aria-label^="status: idle"][aria-label*="other-model"]').first().waitFor({ state: 'attached' });
     await page.getByText('other-model', { exact: true }).first().waitFor({ state: 'hidden' }).catch(() => null);
+    // The pill's halves are whole 44x44 targets.
+    for (const n of ['New chat', 'More options']) {
+      const b = await btn(n).boundingBox();
+      assert.ok(b.width >= 44 && b.height >= 44, `${n} is a 44x44 target (${b.width}x${b.height})`);
+    }
+    // Reduced motion: the menu only fades (no scale), as the drawer and sheets do (no slide).
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await btn('More options').click();
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('[role=menu]')).transform === 'none', null, { timeout: 2000 });
+    await page.keyboard.press('Escape');
+    await page.locator('[role=menu]').waitFor({ state: 'detached' });
+    await page.emulateMedia({ reducedMotion: null });
     // more menu
     await btn('More options').click();
     for (const t of ['Undo last exchange', 'Compact conversation', 'Pause zephyr']) await page.getByText(t, { exact: true }).first().waitFor();
@@ -251,6 +268,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
     await btn('Approvals, 1 waiting').waitFor();
     // At 412 the compact count leaves `zephyr` its room.
     await btn('zephyr other-model, choose model').waitFor();
+    assert.equal(await btn('Approvals, 1 waiting').locator('svg').count(), 1, 'the count has its shield');
     await shot('07-approvals-badge');
     await btn('Approvals, 1 waiting').click();
     await btn('Approvals, 1 waiting').waitFor({ state: 'hidden' });
@@ -278,11 +296,15 @@ fs.mkdirSync(SHOTS, { recursive: true });
     const footLine = await sheet.getByText('/ok 7 · /ok 7 once · /no 7', { exact: true }).boundingBox();
     const hint = await sheet.getByText(/^Approving asks for your fingerprint/).boundingBox();
     assert.ok(hint.y - (footLine.y + footLine.height) < 60, `the hint is directly under the card (gap ${hint.y - (footLine.y + footLine.height)})`);
-    // While it all fits, the buttons follow the hints instead of waiting at the bottom of the screen.
-    const lastHint = await sheet.getByText(/^Approve once: /).boundingBox();
+    // A bottom sheet as tall as its content: the buttons right under the hints, Approve once's caption at the
+    // screen's bottom, the list dimmed above the sheet.
     const approveBox = await btn('Approve').boundingBox();
-    const toButtons = approveBox.y - (lastHint.y + lastHint.height);
+    const toButtons = approveBox.y - (hint.y + hint.height);
     assert.ok(toButtons >= 0 && toButtons < 48, `the buttons sit right under the hints (gap ${toButtons})`);
+    const caption = await sheet.getByText('Approve once: asks again next time.', { exact: true }).boundingBox();
+    assert.ok(860 - (caption.y + caption.height) < 40, `the sheet ends at the screen's bottom (${860 - (caption.y + caption.height)} under it)`);
+    const closeBox = await btn('Close').boundingBox();
+    assert.ok(closeBox.y > 120, `the sheet is no taller than its content (its header at ${closeBox.y})`);
     await shot('08-approval-sheet');
     await get('/__test/propose', { id: 6, summary: 'also waiting', card: 'run #6: exec\nwhat: true' });
     const before = (await get('/__test/state')).keys[0].count;
@@ -302,6 +324,8 @@ fs.mkdirSync(SHOTS, { recursive: true });
     // another card still waits: Next opens it (then deny it, so nothing waits below)
     await btn('Next approval: also waiting').click();
     await page.getByText('#6 ·', { exact: false }).first().waitFor();
+    // The screen lock is explained until the first approval on this phone, not on every card.
+    assert.equal(await page.getByText(/^Approving asks/).count(), 0, 'the fingerprint hint is gone after the first approval');
     await btn('Deny').click();
     await page.getByText('The agent was told no.', { exact: true }).waitFor();
     // The last card: Back to approvals is the one way out, and has focus.
@@ -343,9 +367,15 @@ fs.mkdirSync(SHOTS, { recursive: true });
     step('cancelled prompt: nothing approved');
 
     // ---- a card about to expire says so in its row ----
+    await get('/__test/propose', { id: 34, summary: 'not urgent', card: 'run #34: exec\nwhat: true' });
     await get('/__test/propose', { id: 30, summary: 'soon gone', card: 'run #30: exec\nwhat: true', expires_in_secs: 120 });
     const expiring = page.getByRole('button', { name: /^Approval 30, / });
     await expiring.waitFor();
+    // A card expiring within the hour is listed first, before one proposed earlier.
+    const rows = await page.getByRole('button', { name: /^Approval \d+, / }).evaluateAll((els) => els.map((e) => e.getAttribute('aria-label').split(',')[0]));
+    assert.deepEqual(rows, ['Approval 30', 'Approval 34'], 'expiring-soon cards go first');
+    await get('/__test/unpropose', { id: 34 });
+    await page.getByRole('button', { name: /^Approval 34, / }).waitFor({ state: 'hidden' });
     assert.ok((await expiring.innerText()).includes('expires soon'), 'the row of a card expiring in 120 s says expires soon');
     await shot('10b-approvals-expiring');
     // The time left counts down by itself, every second under 2 minutes.
@@ -409,7 +439,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
     await page.getByText('Scheduled', { exact: true }).first().waitFor();
     // Its sheet says what the buttons do to a delayed card, and offers Cancel it in Deny's place.
     await page.getByRole('button', { name: /^Scheduled approval 20, / }).click();
-    await page.getByText(/^Goes by itself at .+\. Approve runs it now; Cancel it stops it\.$/).waitFor();
+    await page.getByText(/^Goes ahead at .+ unless you cancel\. Approve runs it now; Cancel it stops it\.$/).waitFor();
     assert.equal(await btn('Deny').count(), 0, 'a scheduled card offers Cancel it, not Deny');
     await btn('Cancel it').waitFor();
     await page.waitForTimeout(500); // the sheet's slide
@@ -429,15 +459,22 @@ fs.mkdirSync(SHOTS, { recursive: true });
 
     // ---- activity + settings render ----
     await go('Activity');
-    await page.getByText('Bash ls ran', { exact: true }).waitFor(); // the daemon's phrase, sentence-cased for display
+    // The audit's tool and command, in mono, so `ls` never reads `Is`.
+    assert.match(await page.getByText('bash ls -la', { exact: true }).evaluate((el) => getComputedStyle(el).fontFamily), /mono/, 'a command is mono');
     await page.getByText('Tool · main chat', { exact: true }).waitFor(); // the daemon's line, split into what (in words) and text
     await page.getByText('Setting changed', { exact: true }).waitFor();
+    await page.getByText(/^#20 .+ · goes ahead at .+ unless you cancel$/).waitFor(); // a scheduled card under Upcoming
     await page.getByText('daily review').waitFor();
     await shot('11-activity');
     await go('Settings');
     await page.getByText('This build has no notifications', { exact: true }).waitFor();
     await page.getByText('Set by you', { exact: true }).waitFor(); // the daemon's source in plain words
-    await page.getByText('Balanced', { exact: true }).waitFor(); // a choice in sentence case
+    await page.getByText('Semi', { exact: true }).waitFor(); // a choice in sentence case
+    // An approval class nobody set shows the value in effect and the preset it follows.
+    await page.getByText('Ask', { exact: true }).waitFor();
+    await page.getByText('From the Semi preset', { exact: true }).waitFor();
+    // Sign out and Forget this phone come last, under the daemon's sections.
+    assert.ok((await btn('Sign out').boundingBox()).y > (await page.getByText('Payments', { exact: true }).boundingBox()).y, 'sign out is after the daemon settings');
     await page.getByText('Change the others by asking zephyr in chat.', { exact: true }).waitFor();
     // The Model row opens the model sheet, which changes it.
     await page.getByRole('button', { name: /^Model, / }).click();

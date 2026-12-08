@@ -9,6 +9,7 @@ import { c, elevation, icon, radius, type } from '../theme';
 import { hangul, Markdown, unbroken, wraps } from './Markdown';
 import { Glow, Icon, IconName, Mark } from './icons';
 import { Chip, glassFocus, IconButton, ring } from './kit';
+import { useReducedMotion } from './motion';
 
 /** A model id as shown: without its `provider/` prefix or its date (`anthropic/claude-x-20250514` → `claude-x`). */
 export const shortModel = (m: string): string => String(m).replace(/^.*\//, '').replace(/-\d{8}(?=-|$)/, '');
@@ -29,9 +30,9 @@ const SUGGESTIONS: { text: string; icon: IconName }[] = [
   { text: 'Remind me tomorrow at 9 am', icon: 'bell' },
 ];
 
-// Reply and message actions: bare 40 dp buttons, 22 dp glyphs (DESIGN-UI.md "Action row").
+// Reply and message actions: bare 44 dp targets, 22 dp glyphs, side by side (DESIGN-UI.md "Action row").
 const iconButton = (label: string, name: IconName, onPress: () => void, color: string = c.strong) => (
-  <IconButton key={label} name={name} label={label} onPress={onPress} size={40} iconSize={icon.row} color={color} />
+  <IconButton key={label} name={name} label={label} onPress={onPress} size={44} iconSize={icon.row} color={color} />
 );
 // Read by screen readers, never seen: who said a message. On the web a hidden element just before the text
 // (outside it, so the text is still found whole); native reads the text's label.
@@ -55,7 +56,7 @@ function useCopy(text: string) {
 function UserActions({ text, onEdit }: { text: string; onEdit: (t: string) => void }) {
   const { copied, copy } = useCopy(text);
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 2, marginRight: -12 }}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 0, marginRight: -14 }}>
       {iconButton('Edit last message', 'edit', () => onEdit(text), c.muted)}
       {iconButton('Copy message', copied ? 'check' : 'copy', () => void copy(), c.muted)}
     </View>
@@ -69,8 +70,8 @@ function Actions({ text, last, busy }: { text: string; last: boolean; busy: bool
     try { await Share.share({ message: text }); } catch { /* dismissed */ }
   };
   return (
-    // −12: 9 to the 22 glyph's box, 3 more to its ink, and the ink is what lines up with the text.
-    <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 6, marginBottom: 12, marginLeft: -12 }}>
+    // −14: 11 to the 22 glyph's box, 3 more to its ink, and the ink is what lines up with the text.
+    <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 4, marginBottom: 10, marginLeft: -14 }}>
       {iconButton('Copy reply', copied ? 'check' : 'copy', () => void copy())}
       {iconButton('Share reply', 'share', () => void share())}
       {last && !busy && iconButton('Retry', 'retry', () => void session.send('/retry'))}
@@ -82,13 +83,16 @@ function Actions({ text, last, busy }: { text: string; last: boolean; busy: bool
   );
 }
 
-function Typing() {
+// `reduced` comes from Chat, which stays mounted: the setting is known before the dots first show.
+function Typing({ reduced }: { reduced: boolean }) {
   const v = useRef([0, 1, 2].map(() => new Animated.Value(0.3))).current;
   useEffect(() => {
+    // Reduced motion: three still dots, a little brighter so they still read as "working".
+    if (reduced) { v.forEach((x) => x.setValue(0.6)); return; }
     const loop = Animated.loop(Animated.stagger(180, v.map((x) => Animated.sequence([Animated.timing(x, { toValue: 1, duration: 300, useNativeDriver: false }), Animated.timing(x, { toValue: 0.3, duration: 300, useNativeDriver: false })]))));
     loop.start();
     return () => loop.stop();
-  }, [v]);
+  }, [v, reduced]);
   return (
     <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ flexDirection: 'row', gap: 6, height: 26, alignItems: 'center', marginBottom: 24 }}>
       {v.map((x, i) => <Animated.View key={i} style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: c.muted, opacity: x }} />)}
@@ -227,6 +231,7 @@ export function Chat({ v }: { v: V }) {
   const [away, setAway] = useState(false);
   const [stopping, setStopping] = useState(false);
   const busy = !!v.snapshot?.run?.busy;
+  const reduced = useReducedMotion();
   useEffect(() => { if (!busy) setStopping(false); }, [busy]);
   const wasBusy = useRef(busy);
   const hasAgent = v.items.some((i) => i.kind === 'agent');
@@ -259,7 +264,7 @@ export function Chat({ v }: { v: V }) {
     setAway(false);
     // Instant on the web, and again a frame later, as follow() does: a smooth scroll across a
     // virtualised list that is still measuring rows can stop short of the end there.
-    const animated = Platform.OS !== 'web';
+    const animated = Platform.OS !== 'web' && !reduced;
     toEnd(animated);
     if (!animated) requestAnimationFrame(() => toEnd(false));
     // The button goes once at the end: keep focus in the composer, not lost to the page (web; native would raise the keyboard).
@@ -356,7 +361,7 @@ export function Chat({ v }: { v: V }) {
           onScrollBeginDrag={intent}
           onMomentumScrollBegin={intent}
           // The dots stop while offline: the snapshot saying "busy" is stale then.
-          ListFooterComponent={busy && v.linked && v.items[v.items.length - 1]?.kind !== 'agent' ? <Typing /> : null}
+          ListFooterComponent={busy && v.linked && v.items[v.items.length - 1]?.kind !== 'agent' ? <Typing reduced={reduced} /> : null}
         />
       )}
       {!empty && <Fade edge="bottom" />}
@@ -364,12 +369,12 @@ export function Chat({ v }: { v: V }) {
         <View style={{ height: 0, zIndex: 1, alignItems: 'center' }}>
           {fresh ? (
             <Pressable accessibilityRole="button" accessibilityLabel="New reply, jump to latest" onPress={jump}
-              style={(st) => [{ position: 'absolute', bottom: 16, height: 40, flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 16, paddingRight: 12, borderRadius: radius.pill, borderWidth: 1, borderColor: c.rim, borderTopColor: c.rimTop, backgroundColor: st.pressed ? c.raised : c.panel, ...elevation.float }, ring(st)]}>
+              style={(st) => [{ position: 'absolute', bottom: 16, height: 44, flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 16, paddingRight: 12, borderRadius: radius.pill, borderWidth: 1, borderColor: c.rim, borderTopColor: c.rimTop, backgroundColor: st.pressed ? c.raised : c.panel, ...elevation.float }, ring(st)]}>
               <Text style={[type.label, { fontSize: 15, color: c.text }]}>New reply</Text>
               <Icon name="chevronDown" size={18} color={c.text} />
             </Pressable>
           ) : (
-            <IconButton variant="filled" name="chevronDown" label="Jump to latest" size={40} iconSize={20} onPress={jump} style={{ position: 'absolute', bottom: 16, ...elevation.float }} />
+            <IconButton variant="filled" name="chevronDown" label="Jump to latest" size={44} iconSize={20} onPress={jump} style={{ position: 'absolute', bottom: 16, ...elevation.float }} />
           )}
         </View>
       )}

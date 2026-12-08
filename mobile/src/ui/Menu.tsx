@@ -5,6 +5,7 @@ import { session } from '../session';
 import { BAR, c, elevation, motion, type } from '../theme';
 import { ring } from './focus';
 import { Icon, IconName } from './icons';
+import { useReducedMotion } from './motion';
 
 /** Escape closes it in the browser build, as back does on Android (Modal's onRequestClose). */
 export function useEscape(on: boolean, close: () => void) {
@@ -151,6 +152,7 @@ export function Menu({ open, paused, onClose, fresh }: { open: boolean; paused: 
   const top = Platform.OS === 'android' ? 0 : inset;
   const show = useRef(new Animated.Value(0)).current;
   const list = useRef<View>(null);
+  const still = useReducedMotion();
   useEffect(() => {
     if (!open) return;
     show.setValue(0);
@@ -185,8 +187,8 @@ export function Menu({ open, paused, onClose, fresh }: { open: boolean; paused: 
         style={{
           position: 'absolute', top: top + BAR + 4, right: 16, minWidth: 240, paddingVertical: 6, borderRadius: 20,
           backgroundColor: c.raised, borderWidth: 1, borderColor: c.rim, borderTopColor: c.rimTop, ...elevation.menu,
-          // grows out of the More options button: fade and scale from the top-right corner
-          opacity: show, transformOrigin: 'top right', transform: [{ scale: show.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1] }) }],
+          // grows out of the More options button: fade and scale from the top-right corner (reduced motion: the fade alone)
+          opacity: show, transformOrigin: 'top right', transform: still ? [] : [{ scale: show.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1] }) }],
         }}
       >
         {rows.map(([icon, label, cmd]) => (

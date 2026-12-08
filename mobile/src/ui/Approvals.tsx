@@ -1,26 +1,31 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, findNodeHandle, Modal, Platform, RefreshControl, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
-import { CardLine, Kind, Proposal, cardHash, cardLines, kindOf, kindWord, lapsed, secsLeft, span, subject } from '../card';
+import { AccessibilityInfo, Animated, findNodeHandle, Modal, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { CardLine, Kind, Proposal, cardHash, cardLines, kindOf, kindWord, lapsed, secsLeft, span, subject, urgentFirst } from '../card';
 import { session, View as V } from '../session';
 import { when } from '../time';
 import * as Haptics from 'expo-haptics';
-import { BAR, c, font, mono, radius, space, type } from '../theme';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { BAR, c, elevation, font, mono, motion, radius, space, type } from '../theme';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import * as store from '../storage';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { announce } from './announce';
 import { Icon, IconName } from './icons';
 import { Button, Group, Heading, IconButton, Muted, Note, Row, s as kit } from './kit';
 import { useModal } from './Menu';
+import { useReducedMotion } from './motion';
 import { hangul, unbroken, wraps } from './Markdown';
 import { sentence } from '../api';
 
 // An expired card no longer waits: the daemon takes no answer to it and drops it from its list soon after.
-export const waiting = (list: Proposal[], now = Date.now()) => list.filter((p) => p.status !== 'scheduled' && !lapsed(p, now));
+// In the list's order: expiring within the hour first.
+export const waiting = (list: Proposal[], now = Date.now()) => urgentFirst(list.filter((p) => p.status !== 'scheduled' && !lapsed(p, now)), now);
+// Set by the first approval signed on this phone: the screen-lock hint is shown until then.
+const APPROVED = 'approved';
 
 const soon = (p: Proposal, now: number) => secsLeft(p, now) < 300;
 const ICON: Record<Kind, IconName> = { message: 'chat', post: 'share', payment: 'payment', command: 'terminal', call: 'phone', browser: 'link', connector: 'link', other: 'shield' };
 const due = (p: Proposal) => (p.due_at ? 'at ' + when(p.due_at * 1000) : 'soon');
-const goes = (p: Proposal) => 'goes by itself ' + due(p);
+const goes = (p: Proposal) => 'goes ahead ' + due(p);
 // `short`: the sheet's header, where the warn colour alone says soon.
 function expires(p: Proposal, now: number, long = false, short = false) {
   const left = secsLeft(p, now);
@@ -80,7 +85,9 @@ function Line({ l, dim }: { l: CardLine; dim: boolean }) {
 // The one way out of a settled sheet (web: focus goes to it).
 const EXIT = '[aria-label^="Next approval: "], [aria-label="Back to approvals"]';
 
-function CardSheet({ p, v, now, onClose, onNext }: { p: Proposal; v: V; now: number; onClose: () => void; onNext: (n: Proposal) => void }) {
+function CardSheet({ p, v, now, known, onApproved, onClose, onNext }: {
+  p: Proposal; v: V; now: number; known: boolean | null; onApproved: () => void; onClose: () => void; onNext: (n: Proposal) => void;
+}) {
   // The hash and text are taken once on open: an open sheet is never rebuilt, it dims instead.
   const shown = useRef({ hash: cardHash(p), lines: cardLines(p) }).current;
   const [note, setNote] = useState('');
@@ -89,19 +96,29 @@ function CardSheet({ p, v, now, onClose, onNext }: { p: Proposal; v: V; now: num
   const [busy, setBusy] = useState(false);
   const [under, setUnder] = useState(false);
   const { width, height, fontScale } = useWindowDimensions();
-  // Measured, so large text and page zoom count: Approve once and Deny side by side truncate under
-  // ~340 of room; under ~700 tall the buttons tighten so the card keeps its room to scroll.
+  const insets = useSafeAreaInsets();
+  // Measured (the screen behind the sheet), so large text and page zoom count: Approve once and Deny side by
+  // side truncate under ~340 of room; under ~700 tall the buttons tighten so the card keeps its room to scroll.
   const [box, setBox] = useState({ w: width, h: height });
-  const stack = box.w / fontScale < 340;
+  const stack = Math.min(box.w, SHEET_W) / fontScale < 340;
   const tight = box.h / fontScale < 700;
-  // The buttons follow the content while it all fits, and pin to the bottom only once it doesn't. On
-  // a short sheet (under 560: 360x780 at 150% zoom) pinned buttons would hide the card: they always scroll after it.
+  // The sheet is as tall as its content, up to the screen less a top gap; past that the card scrolls.
+  const top = insets.top + space.xxl;
   const [size, setSize] = useState({ area: 0, content: 0, foot: 0 });
-  const fit = (k: keyof typeof size) => (e: { nativeEvent: { layout: { height: number } } }) => {
-    const h = e.nativeEvent.layout.height;
-    setSize((o) => (Math.abs(o[k] - h) < 1 ? o : { ...o, [k]: h }));
-  };
-  const pinned = box.h / fontScale >= 560 && size.content + size.foot + space.xs > size.area;
+  const fit = (k: keyof typeof size) => (h: number) => setSize((o) => (Math.abs(o[k] - h) < 1 ? o : { ...o, [k]: h }));
+  // The buttons are pinned at the sheet's bottom, the card scrolling above them, unless that leaves the
+  // card under 120 of room or the screen is short and narrow (under 560 tall over `fontScale`, not
+  // landscape: 360x780 at 150% zoom): then they scroll after the card, so the card is read before Approve shows.
+  const room = box.h - top - HEAD - size.foot - insets.bottom;
+  const pinned = (box.h / fontScale >= 560 || box.w > box.h) && room >= 120;
+  const over = size.content > size.area + 1;
+  // Slides up (fades with the scrim alone under reduced motion).
+  const reduced = useReducedMotion();
+  const rise = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    if (reduced) return rise.setValue(1);
+    Animated.timing(rise, { toValue: 1, duration: motion.sheet, useNativeDriver: Platform.OS !== 'web' }).start();
+  }, [reduced, rise]);
   const offline = !v.linked;
   const cur = v.proposals.find((x) => x.id === p.id);
   const changed = !cur || cardHash(cur) !== shown.hash;
@@ -155,6 +172,7 @@ function CardSheet({ p, v, now, onClose, onNext }: { p: Proposal; v: V; now: num
     setBusy(false);
     if (r.ok) setStale(true);
     setDone(r.ok ? verb : null);
+    if (r.ok && (verb === 'ok' || verb === 'once')) onApproved();
     if (Platform.OS !== 'web') void Haptics.notificationAsync(r.ok ? Haptics.NotificationFeedbackType.Success : Haptics.NotificationFeedbackType.Error).catch(() => null);
     // `cancelled` is the app's own word for a dismissed lock screen; a signing failure's own text
     // (a WebCrypto or Keystore message) means nothing to the owner; the daemon's refusal is shown.
@@ -169,10 +187,15 @@ function CardSheet({ p, v, now, onClose, onNext }: { p: Proposal; v: V; now: num
   const gap = tight ? 8 : 10;
   // Settled, the card's `/ok N` foot is a command that no longer works: dropped.
   const lines = settled ? shown.lines.filter((l) => l.meta !== 'foot') : shown.lines;
+  // The screen lock is explained until the first approval signed on this phone; a scheduled card's own line stays.
+  const hints = [
+    sched && `Goes ahead ${due(live)} unless you cancel. Approve ${person ? 'sends' : 'runs'} it now; Cancel it stops it.`,
+    known === false && (sched ? 'Approving asks for your fingerprint, face or screen lock. Cancelling needs none.' : 'Approving asks for your fingerprint, face or screen lock. Denying needs none and tells the agent no.'),
+  ].filter((h): h is string => !!h);
   const foot = settled ? (
     <>
       <View accessibilityRole="alert" style={st.result}>
-        <View style={[st.badge, { backgroundColor: ok ? c.accentSoft : c.raised }]}>
+        <View style={[st.badge, { backgroundColor: ok ? c.accentSoft : c.pressed }]}>
           <Icon name={ok ? 'check' : done ? 'close' : expired ? 'clock' : 'approvals'} size={20} color={ok ? c.accent : c.text} />
         </View>
         <View style={{ flex: 1, gap: 2 }}>
@@ -193,7 +216,7 @@ function CardSheet({ p, v, now, onClose, onNext }: { p: Proposal; v: V; now: num
       <Note style={st.note}>{offline ? 'Waiting for the connection' : note}</Note>
       <Button primary icon="check" title="Approve" disabled={off} onPress={() => void act('ok')} label="Approve" hint="Asks for your fingerprint, face or screen lock" style={{ minHeight: tight ? 48 : 52 }} />
       <View style={{ flexDirection: stack ? 'column' : 'row', gap }}>
-        <Button title="Approve once" style={stack ? undefined : { flex: 1 }} hidden={!p.once} disabled={off} onPress={() => void act('once')} hint={onceHint} />
+        <Button variant="onPanel" title="Approve once" style={stack ? undefined : { flex: 1 }} hidden={!p.once} disabled={off} onPress={() => void act('once')} hint={onceHint} />
         {/* A delayed card is stopped by /cancel (actions.rs `cancel`, only for `scheduled`); /no would drop it the same way. */}
         {sched ? (
           <Button danger icon="close" title="Cancel it" style={stack ? undefined : { flex: 1 }} disabled={off} onPress={() => void act('cancel')} />
@@ -201,19 +224,21 @@ function CardSheet({ p, v, now, onClose, onNext }: { p: Proposal; v: V; now: num
           <Button danger icon="close" title="Deny" style={stack ? undefined : { flex: 1 }} disabled={off} onPress={() => void act('no')} />
         )}
       </View>
+      {/* One line under the buttons; the whole sentence is Approve once's hint. */}
+      {p.once && <Text style={[type.caption, { color: c.muted, textAlign: 'center' }]}>Approve once: asks again next time.</Text>}
     </>
   );
-  // One footer, in one of two places: under the content, or pinned with the content scrolling above it
-  // (never under it). Same size in both, so the choice between them is stable.
+  // One footer, in one of two places: pinned at the sheet's bottom (the content scrolling above it, never
+  // under it), or after the content on a short screen. Same size in both, so the choice between them is stable.
   const footer = (
-    <View onLayout={fit('foot')} style={[st.foot, { gap, paddingTop: tight ? space.sm : space.md, paddingBottom: tight ? space.md : space.lg }, pinned && { paddingHorizontal: space.gutter }]}>
+    <View onLayout={(e) => fit('foot')(e.nativeEvent.layout.height)} style={[st.foot, { gap, paddingTop: tight ? space.sm : space.md, paddingBottom: tight ? space.md : space.lg }, pinned && { paddingHorizontal: space.gutter }]}>
       {/* Content scrolling under the pinned footer fades out instead of being cut. */}
-      {pinned && (
+      {pinned && over && (
         <Svg aria-hidden pointerEvents="none" style={st.fade} width="100%" height={space.xl}>
           <Defs>
             <LinearGradient id="approvalsFade" x1="0" y1="0" x2="0" y2="1">
-              <Stop offset="0" stopColor={c.bg} stopOpacity={0} />
-              <Stop offset="1" stopColor={c.bg} stopOpacity={1} />
+              <Stop offset="0" stopColor={c.panel} stopOpacity={0} />
+              <Stop offset="1" stopColor={c.panel} stopOpacity={1} />
             </LinearGradient>
           </Defs>
           <Rect x="0" y="0" width="100%" height="100%" fill="url(#approvalsFade)" />
@@ -222,24 +247,30 @@ function CardSheet({ p, v, now, onClose, onNext }: { p: Proposal; v: V; now: num
       {foot}
     </View>
   );
+  const slide = { transform: [{ translateY: rise.interpolate({ inputRange: [0, 1], outputRange: [box.h, 0] }) }] };
   const body = (
-    <SafeAreaView ref={boxRef} accessibilityViewIsModal style={{ flex: 1, backgroundColor: c.bg }} onLayout={(e) => setBox({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}>
-      {/* A hairline under the header once the card scrolls beneath it. */}
-      <View style={[st.head, { borderBottomColor: under ? c.line : 'transparent' }]}>
-        <Text numberOfLines={2} style={[type.title, { color: c.strong, flex: 1 }]}>
-          {`#${p.id}`}
-          <Text style={[font('400'), { color: warn || expired ? c.warn : c.muted }]}>{' · ' + left}</Text>
-        </Text>
-        <IconButton variant="filled" name="close" label="Close" onPress={onClose} />
-      </View>
-      <View style={{ flex: 1 }} onLayout={fit('area')}>
+    <View ref={boxRef} accessibilityViewIsModal style={st.scrim} onLayout={(e) => setBox({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}>
+      {/* The list dimmed behind: a tap on it closes (keyboards close with Escape, so not a Tab stop). */}
+      <Pressable aria-hidden tabIndex={-1} accessible={false} onPress={onClose} style={{ flex: 1 }} />
+      <Animated.View style={[st.sheet, { maxHeight: box.h - top, paddingBottom: insets.bottom }, slide]}>
+        <View style={kit.handle} />
+        {/* A hairline under the header once the card scrolls beneath it. */}
+        <View style={[st.head, { borderBottomColor: under ? c.line : 'transparent' }]}>
+          <Text numberOfLines={2} style={[type.title, { color: c.strong, flex: 1 }]}>
+            {`#${p.id}`}
+            <Text style={[font('400'), { color: warn || expired ? c.warn : c.muted }]}>{' · ' + left}</Text>
+          </Text>
+          <IconButton variant="filled" name="close" label="Close" onPress={onClose} />
+        </View>
         <ScrollView
-          style={{ flex: 1 }}
+          style={{ flexGrow: 0, flexShrink: 1 }}
+          onLayout={(e) => fit('area')(e.nativeEvent.layout.height)}
+          onContentSizeChange={(_, h) => fit('content')(h)}
           scrollEventThrottle={16}
           onScroll={(e) => setUnder(e.nativeEvent.contentOffset.y > 0)}
-          contentContainerStyle={{ paddingHorizontal: space.gutter, paddingTop: space.xs, paddingBottom: pinned ? space.lg : 0 }}
+          contentContainerStyle={{ paddingHorizontal: space.gutter, paddingTop: space.xs, paddingBottom: pinned ? (over ? space.lg : space.xs) : 0 }}
         >
-          <View style={{ gap: space.md }} onLayout={fit('content')}>
+          <View style={{ gap: space.md }}>
             <View style={{ gap: space.xs }}>
               <View style={st.kind}>
                 <Icon name={ICON[kind]} size={18} color={c.muted} />
@@ -256,32 +287,35 @@ function CardSheet({ p, v, now, onClose, onNext }: { p: Proposal; v: V; now: num
               {lines.map((l, i) => <Line key={i} l={l} dim={dead || expired} />)}
             </View>
             {/* What the buttons do, right under the card they act on. */}
-            {!settled && !dead && (
+            {!settled && !dead && hints.length > 0 && (
               <View style={{ gap: space.sm, paddingHorizontal: space.lg }}>
-                {sched && <Muted>{`Goes by itself ${due(live)}. Approve ${person ? 'sends' : 'runs'} it now; Cancel it stops it.`}</Muted>}
-                <Muted>{sched ? 'Approving asks for your fingerprint, face or screen lock. Cancelling needs none.' : 'Approving asks for your fingerprint, face or screen lock. Denying needs none and tells the agent no.'}</Muted>
-                {p.once && <Muted>{`Approve once: ${onceHint.charAt(0).toLowerCase() + onceHint.slice(1)}.`}</Muted>}
+                {hints.map((h) => <Muted key={h}>{h}</Muted>)}
               </View>
             )}
           </View>
           {!pinned && footer}
         </ScrollView>
         {pinned && footer}
-      </View>
-    </SafeAreaView>
+      </Animated.View>
+    </View>
   );
-  return <Modal visible animationType="slide" onRequestClose={onClose} transparent={false}>{body}</Modal>;
+  return <Modal visible transparent animationType={reduced ? 'none' : 'fade'} onRequestClose={onClose}>{body}</Modal>;
 }
 
+// The sheet's widest (landscape, tablets), and the height above its scrolling content: the handle and the header.
+const SHEET_W = 640;
+const HEAD = 14 + BAR;
 const st = StyleSheet.create({
+  scrim: { flex: 1, backgroundColor: c.scrim, justifyContent: 'flex-end' },
+  sheet: { width: '100%', maxWidth: SHEET_W, alignSelf: 'center', backgroundColor: c.panel, borderTopLeftRadius: radius.sheet, borderTopRightRadius: radius.sheet, ...elevation.sheet },
   head: { minHeight: BAR, flexDirection: 'row', alignItems: 'center', gap: space.md, paddingHorizontal: space.gutter, borderBottomWidth: StyleSheet.hairlineWidth },
   kind: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  card: { backgroundColor: c.panel, borderRadius: radius.card, padding: space.lg, gap: space.md },
+  card: { backgroundColor: c.raised, borderRadius: radius.card, padding: space.lg, gap: space.md },
   from: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: -space.xs },
   fade: { position: 'absolute', left: 0, right: 0, top: -space.xl },
-  foot: { backgroundColor: c.bg },
+  foot: { backgroundColor: c.panel },
   note: { marginVertical: 0, textAlign: 'center' },
-  result: { backgroundColor: c.panel, borderRadius: radius.card, padding: space.lg, flexDirection: 'row', alignItems: 'center', gap: space.md },
+  result: { backgroundColor: c.raised, borderRadius: radius.card, padding: space.lg, flexDirection: 'row', alignItems: 'center', gap: space.md },
   badge: { width: 40, height: 40, borderRadius: 20, justifyContent: 'center', alignItems: 'center' },
   empty: { width: 72, height: 72, borderRadius: 36, backgroundColor: c.panel, justifyContent: 'center', alignItems: 'center', marginBottom: space.lg },
 });
@@ -303,6 +337,15 @@ export function Approvals({ v }: { v: V }) {
   const [open, setOpen] = useState<Proposal | null>(null);
   const [gone, setGone] = useState('');
   const [refreshing, setRefreshing] = useState(false);
+  const [known, setKnown] = useState<boolean | null>(null);
+  useEffect(() => {
+    store.load(APPROVED).then((x) => setKnown(x === '1'), () => setKnown(false));
+  }, []);
+  const approved = () => {
+    if (known) return;
+    setKnown(true);
+    void store.save(APPROVED, '1').catch(() => null);
+  };
   const now = useNow(v.proposals);
   useEffect(() => {
     // A notification tap names a card: open it once the list has it; if the fresh list lacks it, say so.
@@ -363,8 +406,8 @@ export function Approvals({ v }: { v: V }) {
               <Heading style={list.length ? undefined : { marginTop: space.md }}>Scheduled</Heading>
               <Group>
                 {later.map((p) => (
-                  <Row key={p.id} icon="clock" title={unbroken(subject(p))} subtitle={`#${p.id} · ${goes(p)}`}
-                    label={`Scheduled approval ${p.id}, ${kindWord(p)}: ${subject(p)}, ${goes(p)}`} chevron onPress={() => setOpen(p)} />
+                  <Row key={p.id} icon="clock" title={unbroken(subject(p))} subtitle={`#${p.id} · ${goes(p)} unless you cancel`}
+                    label={`Scheduled approval ${p.id}, ${kindWord(p)}: ${subject(p)}, ${goes(p)} unless you cancel`} chevron onPress={() => setOpen(p)} />
                 ))}
               </Group>
             </>
@@ -383,7 +426,7 @@ export function Approvals({ v }: { v: V }) {
           )}
         </ScrollView>
       )}
-      {open && <CardSheet key={open.id} p={open} v={v} now={now} onClose={() => { setOpen(null); refocus(open.id); }} onNext={setOpen} />}
+      {open && <CardSheet key={open.id} p={open} v={v} now={now} known={known} onApproved={approved} onClose={() => { setOpen(null); refocus(open.id); }} onNext={setOpen} />}
     </View>
   );
 }

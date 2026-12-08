@@ -8,6 +8,7 @@ import { c, elevation, font, hangul, icon as ICON, motion, radius, type, wraps }
 import { Icon, IconName } from './icons';
 import { ring } from './focus';
 import { Layer, useEscape } from './Menu';
+import { useReducedMotion } from './motion';
 
 export { ring };
 
@@ -111,9 +112,15 @@ export const glassFocus: ViewStyle = Platform.OS === 'web'
   ? ({ outlineStyle: 'solid', outlineWidth: 2, outlineColor: c.focus, outlineOffset: 0 } as ViewStyle)
   : { borderColor: c.focus, borderTopColor: c.focus, borderWidth: 2, margin: -1 };
 
-/** The rounded group that holds the top bar's paired buttons (New chat | More options). */
+/**
+ * The rounded group that holds the top bar's paired buttons (New chat | More options). Its rim is drawn
+ * over the halves, not around them, so each half keeps the whole 44 height as its target.
+ */
 export const Pill = ({ children, style }: { children: React.ReactNode; style?: ViewStyle }) => (
-  <View style={[s.rimmed, { flexDirection: 'row', height: 44, borderRadius: radius.pill, backgroundColor: c.panel, overflow: 'hidden' }, style]}>{children}</View>
+  <View style={[{ flexDirection: 'row', height: 44, borderRadius: radius.pill, backgroundColor: c.panel, overflow: 'hidden' }, style]}>
+    {children}
+    <View pointerEvents="none" style={[StyleSheet.absoluteFill, s.rimmed, { borderRadius: radius.pill }]} />
+  </View>
 );
 
 export const Muted = ({ children, style }: { children: React.ReactNode; style?: TextStyle }) => (
@@ -238,12 +245,13 @@ export function Sheet({ open, onClose, title, closeLabel, sub, children }: {
   const slide = useRef(new Animated.Value(0)).current;
   const { height } = useWindowDimensions();
   const bottom = useSafeAreaInsets().bottom;
+  const still = useReducedMotion();
   useEscape(open, onClose);
   useEffect(() => {
     if (!open) return;
     slide.setValue(0);
-    Animated.timing(slide, { toValue: 1, duration: motion.sheet, useNativeDriver: Platform.OS !== 'web' }).start();
-  }, [open, slide]);
+    Animated.timing(slide, { toValue: 1, duration: still ? motion.fast : motion.sheet, useNativeDriver: Platform.OS !== 'web' }).start();
+  }, [open, slide, still]);
   return (
     <Layer open={open} onClose={onClose}>
       <View style={{ flex: 1, backgroundColor: c.scrim, justifyContent: 'flex-end' }}>
@@ -252,7 +260,8 @@ export function Sheet({ open, onClose, title, closeLabel, sub, children }: {
         <Animated.View
           accessibilityViewIsModal
           onAccessibilityEscape={onClose}
-          style={[s.sheet, { maxHeight: height * 0.75, paddingBottom: 16 + bottom, transform: [{ translateY: slide.interpolate({ inputRange: [0, 1], outputRange: [height, 0] }) }] }]}
+          // Reduced motion: a short fade in place of the slide.
+          style={[s.sheet, { maxHeight: height * 0.75, paddingBottom: 16 + bottom }, still ? { opacity: slide } : { transform: [{ translateY: slide.interpolate({ inputRange: [0, 1], outputRange: [height, 0] }) }] }]}
         >
           <View style={s.handle} />
           <Text accessibilityRole="header" style={[type.title, { color: c.strong, paddingHorizontal: 24, paddingTop: 14, paddingBottom: sub ? 2 : 8 }]}>{title}</Text>

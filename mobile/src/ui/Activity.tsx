@@ -5,7 +5,7 @@ import { clean } from '../markdown';
 import { said, sentence } from '../api';
 import { session, View as V } from '../session';
 import { when } from '../time';
-import { c, space, type } from '../theme';
+import { c, mono, space, type } from '../theme';
 import { IconName } from './icons';
 import { Button, Group, Heading, Muted, Note, Row } from './kit';
 import { unbroken } from './Markdown';
@@ -41,6 +41,23 @@ export function parts(e: Entry, now = Date.now()): { text: string; what?: string
   return w ? { what: what(e.kind ?? w[1], w[2], e.subject), text: w[3], time } : { text: rest, time };
 }
 
+/** A tool record's text, `TOOL ARGS` (audit: the tool's name, then its arguments as JSON, maybe cut): the name and, for a command, the command alone. */
+export function toolText(text: string): { name: string; command?: string; rest: string } {
+  const [, name = text, rest = ''] = /^(\S+)(?: (.*))?$/s.exec(text) ?? [];
+  try {
+    const args = JSON.parse(rest);
+    if (typeof args?.command === 'string') return { name, command: args.command, rest: '' };
+  } catch {
+    // cut, or not JSON: shown as written
+  }
+  return { name, rest };
+}
+
+/** Names and commands in mono, so `ls` never reads `Is`; short ones never split across lines. */
+const Code = ({ children }: { children: string }) => (
+  <Text style={{ fontFamily: mono, fontSize: 14 }}>{children.length <= 24 ? children.replace(/ /g, '\u00a0') : children}</Text>
+);
+
 /** Upcoming (scheduled cards and cron jobs) above the daemon's own activity record. */
 export function Activity({ v }: { v: V }) {
   const [entries, setEntries] = useState<Entry[]>([]);
@@ -75,8 +92,9 @@ export function Activity({ v }: { v: V }) {
       ) : (
         <Group>
           {scheduled.map((p) => (
-            <Row key={p.id} icon="shield" title={clean(p.summary || firstLine(p.card))} subtitle={`#${p.id} ${kindWord(p)} · goes by itself`}
-              {...at(when(p.due_at && p.due_at * 1000))} />
+            // The time is in the words, so none trails.
+            <Row key={p.id} icon="shield" title={clean(p.summary || firstLine(p.card))}
+              subtitle={`#${p.id} ${kindWord(p)} · goes ahead ${p.due_at ? 'at ' + when(p.due_at * 1000) : 'soon'} unless you cancel`} />
           ))}
           {jobs.map((j, i) => (
             <Row key={'j' + i} icon="clock" title={clean(String(j.name))} {...(j.next_unix ? at(when(j.next_unix * 1000)) : {})} />
@@ -89,8 +107,13 @@ export function Activity({ v }: { v: V }) {
         <Group>
           {entries.map((item, i) => {
             const e = parts(item);
+            const t = item.kind === 'tool' ? toolText(e.text) : null;
+            // A command's newlines (a parsed JSON string) read as spaces, as the daemon's one-line text does.
+            const title = !t ? unbroken(sentence(clean(e.text)))
+              : t.command !== undefined ? <Code>{clean(`${t.name} ${t.command.replace(/\s+/g, ' ')}`)}</Code>
+              : <><Code>{clean(t.name)}</Code>{t.rest ? <>{' '}{unbroken(clean(t.rest))}</> : null}</>;
             return (
-              <Row key={i} icon={KINDS[item.kind ?? '']?.[1] ?? 'activity'} iconColor={item.kind === 'tool' ? c.muted : c.text} title={unbroken(sentence(clean(e.text)))}
+              <Row key={i} icon={KINDS[item.kind ?? '']?.[1] ?? 'activity'} iconColor={item.kind === 'tool' ? c.muted : c.text} title={title}
                 subtitle={e.what ? clean(e.what) : undefined} {...(e.time ? at(e.time) : {})} />
             );
           })}

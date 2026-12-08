@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Animated, BackHandler, findNodeHandle, Keyboard, Platform, Pressable, ScrollView, Text, useWindowDimensions, View, ViewStyle } from 'react-native';
 import { clean } from '../markdown';
 import { session, View as V } from '../session';
-import { BAR, c, font, icon, radius, space, type } from '../theme';
+import { BAR, c, font, icon, motion, radius, space, type } from '../theme';
 import { when } from '../time';
 import { Activity } from './Activity';
 import { Approvals, waiting } from './Approvals';
@@ -12,6 +12,7 @@ import { Badge, Icon, IconName, Mark } from './icons';
 import { IconButton, Pill, ring } from './kit';
 import { Menu, useModal } from './Menu';
 import { ModelSheet } from './ModelSheet';
+import { useReducedMotion } from './motion';
 import { Settings } from './Settings';
 
 type Screen = 'chat' | 'approvals' | 'activity' | 'settings';
@@ -27,14 +28,16 @@ const FADE = 28;
 /** Shown beside the title on screens other than Chat while the agent works. */
 function Pulse() {
   const o = useRef(new Animated.Value(1)).current;
+  const still = useReducedMotion();
   useEffect(() => {
+    if (still) return void o.setValue(1); // reduced motion: a steady dot
     const a = Animated.loop(Animated.sequence([
       Animated.timing(o, { toValue: 0.3, duration: 700, useNativeDriver: Platform.OS !== 'web' }),
       Animated.timing(o, { toValue: 1, duration: 700, useNativeDriver: Platform.OS !== 'web' }),
     ]));
     a.start();
     return () => a.stop();
-  }, [o]);
+  }, [o, still]);
   // An image with a name, so screen readers say it (a bare labelled div is skipped on the web).
   return <Animated.View accessible role="img" accessibilityLabel="zephyr is working" style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: c.accent, opacity: o, flexShrink: 0 }} />;
 }
@@ -63,6 +66,7 @@ export function Shell({ v }: { v: V }) {
   const [menu, setMenu] = useState(false);
   const [shown, setShown] = useState(false); // mounted: stays true through the close animation
   const slide = useRef(new Animated.Value(0)).current;
+  const still = useReducedMotion();
   const first = useRef<View>(null);
   const drawer = useRef<View>(null);
   const head = useRef<View>(null);
@@ -72,6 +76,7 @@ export function Shell({ v }: { v: V }) {
   const [barW, setBarW] = useState(0);
   const [titleW, setTitleW] = useState(0);
   const [fullW, setFullW] = useState(0);
+  const [modelW, setModelW] = useState(0);
   const { width, fontScale } = useWindowDimensions();
   const n = waiting(v.proposals).length;
   const linked = v.linked;
@@ -90,14 +95,14 @@ export function Shell({ v }: { v: V }) {
   }, [busy]);
   useEffect(() => {
     if (open) setShown(true);
-    Animated.timing(slide, { toValue: open ? 1 : 0, duration: 200, useNativeDriver: Platform.OS !== 'web' }).start(({ finished }) => {
+    Animated.timing(slide, { toValue: open ? 1 : 0, duration: still ? motion.fast : motion.base, useNativeDriver: Platform.OS !== 'web' }).start(({ finished }) => {
       if (finished && !open) setShown(false);
     });
     if (open && Platform.OS !== 'web') {
       const h = setTimeout(() => focusOn(first.current), 250);
       return () => clearTimeout(h);
     }
-  }, [open, slide]);
+  }, [open, slide, still]);
   useEffect(() => {
     if (!open) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => (setOpen(false), true));
@@ -163,8 +168,12 @@ export function Shell({ v }: { v: V }) {
   // Under 260 (a small phone at large text) the count rides on the menu button instead.
   const ultra = eff > 0 && eff < 260;
   const pad = tight ? 4 : 8;
-  const brand = !model || !fullW || !titleW || fullW <= titleW - pad - 18; // 18: the chevron and its gap
+  // `zephyr` stays down to 360, or 400 when the approvals count shares the bar (the model then clips); below that only when all of it fits.
+  const room = titleW - pad - 18; // 18: the chevron and its gap
+  const brand = !model || !fullW || !titleW || fullW <= room || eff >= (n ? 400 : 360);
   const shownTitle = brand ? ('zephyr ' + model).trim() : model;
+  // A clipped title ends in a fade rather than an ellipsis, so the chevron sits right at its edge.
+  const clipped = titleW > 0 && (brand ? fullW : modelW) > room;
   const cramped = titleW > 0 && titleW < 90;
 
   const sched = v.proposals.filter((p) => p.status === 'scheduled');
@@ -179,7 +188,7 @@ export function Shell({ v }: { v: V }) {
   const ip = /^[\d.:[\]]+$/.test(host) || host.includes('[');
   const label = ip ? host : host.split(/[.:]/)[0];
   const letter = /^\p{L}/u.test(host) ? host[0].toUpperCase() : '';
-  const half = { width: tight ? 44 : 48, height: 42, justifyContent: 'center', alignItems: 'center' } as const;
+  const half = { width: 44, height: 44, justifyContent: 'center', alignItems: 'center' } as const;
 
   return (
     <View style={{ flex: 1 }}>
@@ -217,6 +226,9 @@ export function Shell({ v }: { v: V }) {
                     zephyr{model ? <Text style={font('400')}>{' ' + model}</Text> : null}
                   </Text>
                 </View>
+                <View style={{ width: 9999, flexDirection: 'row' }}>
+                  <Text onLayout={(e) => setModelW(e.nativeEvent.layout.width)} style={[type.title, font('400')]}>{model}</Text>
+                </View>
               </View>
               <Pressable
                 accessibilityRole="button"
@@ -225,10 +237,25 @@ export function Shell({ v }: { v: V }) {
                 // 44 tall to the touch (hitSlop does nothing on the web), laid out as the 24 of its line.
                 style={(p) => [{ flexDirection: 'row', alignItems: 'center', gap: 2, alignSelf: 'flex-start', maxWidth: '100%', minWidth: 44, minHeight: 44, marginVertical: -10, borderRadius: 8 }, dim(p), ring(p)]}
               >
-                <Text numberOfLines={1} style={[type.title, { color: c.strong, flexShrink: 1, minWidth: 0 }]}>
-                  {brand ? 'zephyr' : model}
-                  {brand && model ? <Text style={[font('400'), { color: c.muted }]}>{' ' + model}</Text> : null}
-                </Text>
+                <View style={{ flexShrink: 1, minWidth: 0 }}>
+                  <Text numberOfLines={1} ellipsizeMode={clipped ? 'clip' : 'tail'} style={[type.title, { color: c.strong }, clipped && ({ textOverflow: 'clip' } as object)]}>
+                    {brand ? 'zephyr' : model}
+                    {brand && model ? <Text style={[font('400'), { color: c.muted }]}>{' ' + model}</Text> : null}
+                  </Text>
+                  {clipped && (
+                    <View pointerEvents="none" style={{ position: 'absolute', top: 0, bottom: 0, right: 0, width: 24 }}>
+                      <Svg width="100%" height="100%">
+                        <Defs>
+                          <LinearGradient id="titlefade" x1="0" y1="0" x2="1" y2="0">
+                            <Stop offset="0" stopColor={c.bg} stopOpacity="0" />
+                            <Stop offset="1" stopColor={c.bg} stopOpacity="1" />
+                          </LinearGradient>
+                        </Defs>
+                        <Rect x="0" y="0" width="100%" height="100%" fill="url(#titlefade)" />
+                      </Svg>
+                    </View>
+                  )}
+                </View>
                 <View style={{ flexShrink: 0 }}>
                   <Icon name="chevronDown" size={16} color={c.muted} />
                 </View>
@@ -258,17 +285,19 @@ export function Shell({ v }: { v: V }) {
             onPress={() => setScreen('approvals')}
             style={(p) => [{ height: 44, minWidth: 44, paddingHorizontal: 8, marginHorizontal: -8, justifyContent: 'center', alignItems: 'center', borderRadius: 22, flexShrink: 0 }, dim(p), ring(p)]}
           >
-            <View style={{ minWidth: 28, height: 28, borderRadius: 14, paddingHorizontal: 8, backgroundColor: c.warnSoft, justifyContent: 'center', alignItems: 'center' }}>
+            <View style={{ minWidth: 28, height: 28, borderRadius: 14, paddingLeft: tight ? 8 : 6, paddingRight: 8, gap: 2, flexDirection: 'row', backgroundColor: c.warnSoft, justifyContent: 'center', alignItems: 'center' }}>
+              {/* The shield says what the number counts; a tight bar keeps its room for the title. */}
+              {!tight && <Icon name="shield" size={12} color={c.warn} />}
               <Text style={[type.label, font('600'), { color: c.warn, fontVariant: ['tabular-nums'] }]}>{n > 99 ? '99+' : n}</Text>
             </View>
           </Pressable>
         )}
         {screen === 'chat' && !lean && (
           <Pill style={{ flexShrink: 0 }}>
-            <Pressable accessibilityRole="button" accessibilityLabel="New chat" onPress={() => void session.newChat()} style={(p) => [half, { paddingLeft: 4, borderTopLeftRadius: 22, borderBottomLeftRadius: 22 }, p.pressed && { backgroundColor: c.raised }, ring(p, true)]}>
+            <Pressable accessibilityRole="button" accessibilityLabel="New chat" onPress={() => void session.newChat()} style={(p) => [half, { paddingLeft: 2, borderTopLeftRadius: 22, borderBottomLeftRadius: 22 }, p.pressed && { backgroundColor: c.raised }, ring(p, true)]}>
               <Icon name="edit" size={icon.bar} />
             </Pressable>
-            <Pressable accessibilityRole="button" accessibilityLabel="More options" onPress={() => setMenu(true)} style={(p) => [half, { paddingRight: 4, borderTopRightRadius: 22, borderBottomRightRadius: 22 }, p.pressed && { backgroundColor: c.raised }, ring(p, true)]}>
+            <Pressable accessibilityRole="button" accessibilityLabel="More options" onPress={() => setMenu(true)} style={(p) => [half, { paddingRight: 2, borderTopRightRadius: 22, borderBottomRightRadius: 22 }, p.pressed && { backgroundColor: c.raised }, ring(p, true)]}>
               <Icon name="more" size={icon.bar} />
             </Pressable>
           </Pill>
@@ -292,7 +321,8 @@ export function Shell({ v }: { v: V }) {
           aria-label="Menu"
           accessibilityViewIsModal
           onAccessibilityEscape={() => setOpen(false)}
-          style={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, zIndex: 2, backgroundColor: c.drawer, transform: [{ translateX: slide.interpolate({ inputRange: [0, 1], outputRange: [-width, 0] }) }] }}
+          // Reduced motion: a short fade in place of the slide.
+          style={[{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, zIndex: 2, backgroundColor: c.drawer }, still ? { opacity: slide } : { transform: [{ translateX: slide.interpolate({ inputRange: [0, 1], outputRange: [-width, 0] }) }] }]}
         >
           <View style={{ height: BAR, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingLeft: 24, paddingRight: space.bar }}>
             <Text accessibilityRole="header" numberOfLines={1} style={[type.title, { color: c.strong }]}>zephyr</Text>

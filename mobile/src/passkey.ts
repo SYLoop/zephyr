@@ -18,6 +18,7 @@ export async function forget(): Promise<void> {
   const id = await loadIdentity();
   if (id) await keystore.deleteKey(alias(id.host));
   await store.remove(KEY);
+  await store.remove('approved'); // Approvals' first-approval hint shows again for the next owner
 }
 
 export type Randomness = (n: number) => Uint8Array;

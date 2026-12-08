@@ -17,11 +17,11 @@ const forget = () => {
   }
 };
 
-/** Where a setting's value came from, in plain words (the daemon says `default`, `preset`, `you`, `agent (#N)`, `until HH:MM`). */
-export function source(s: unknown): string {
+/** Where a setting's value came from, in plain words (the daemon says `default`, `preset`, `you`, `agent (#N)`, `until HH:MM`); `preset`: the approval preset's name, when known. */
+export function source(s: unknown, preset?: string): string {
   const t = String(s ?? '');
   if (t === 'default') return 'Default';
-  if (t === 'preset') return 'From the approval preset';
+  if (t === 'preset') return preset ? `From the ${sentence(preset)} preset` : 'From the approval preset';
   if (t === 'you') return 'Set by you';
   const agent = /^agent(?: \(#(\d+)\))?$/.exec(t);
   if (agent) return agent[1] ? `Set by the agent (#${agent[1]})` : 'Set by the agent';
@@ -36,7 +36,7 @@ const Value = ({ children, color = c.muted, stacked }: { children: string; color
 /** Where a daemon setting's value came from, a caption under its help: the row keeps one value at the right. */
 const From = ({ children }: { children: string }) => <Text style={[type.caption, { color: c.muted }]}>{children}</Text>;
 
-/** A setting's value as words: a choice or a flag in sentence case ("Balanced", "On"); anything else (a model, a text, a list) as the daemon wrote it. */
+/** A setting's value as words: a choice or a flag in sentence case ("Semi", "On"); anything else (a model, a text, a list) as the daemon wrote it. */
 export function shown(row: { value: unknown; kind?: { type?: string; inner?: any } }): string {
   const t = String(row.value);
   const k = row.kind?.type === 'optional' ? row.kind.inner : row.kind;
@@ -68,6 +68,7 @@ export function Settings({ v, onModel }: { v: V; onModel?: () => void }) {
   const at = (value: React.ReactElement<{ stacked?: boolean }>) => (stacked ? { children: React.cloneElement(value, { stacked }) } : { trailing: value });
   const built = pushBuilt();
   const lock = availability();
+  const preset = (settings?.sections || []).flatMap((sec: any) => sec.settings || []).find((r: any) => r.key === 'approvals.preset')?.value;
   return (
     <ScrollView onLayout={(e) => setWidth(e.nativeEvent.layout.width)} refreshControl={<RefreshControl refreshing={refreshing} tintColor={c.accent} onRefresh={() => { setRefreshing(true); void load().finally(() => setRefreshing(false)); }} />} contentContainerStyle={{ paddingHorizontal: space.gutter, paddingBottom: space.x3 }}>
       {/* No icons on these rows, as in the drawer's Upcoming: every text starts on the headings' line. */}
@@ -89,21 +90,16 @@ export function Settings({ v, onModel }: { v: V; onModel?: () => void }) {
         />
       </Group>
       <Note>{sentence(pushNote)}</Note>
-      <View style={{ marginTop: space.lg }}>
-        <Group>
-          <Row title="Sign out" label="Sign out" onPress={() => void session.signOut()} />
-          <Row titleColor={c.danger} title="Forget this phone" label="Forget this phone" onPress={forget} />
-        </Group>
-      </View>
-      {built && v.pushOn ? <Muted style={{ marginTop: space.sm, marginHorizontal: space.lg }}>Signing out turns notifications off until you sign in again.</Muted> : null}
       <Note>{sentence(note)}</Note>
       {(settings?.sections || []).map((sec: any) => (
         <View key={sec.name}>
           <Heading>{clean(String(sec.name))}</Heading>
           <Group>
             {(sec.settings || []).map((row: any) => {
-              const value = row.value === null || row.value === undefined || row.value === '' ? 'Not set' : shown(row);
-              const src = clean(source(row.source));
+              const unset = row.value === null || row.value === undefined || row.value === '';
+              // The daemon sends an approval class's value in effect; should one come without it, it still follows the preset.
+              const value = unset ? (row.source === 'preset' ? 'Follows the preset' : 'Not set') : shown(row);
+              const src = clean(source(row.source, preset));
               const from = src ? <From>{src}</From> : null;
               // The model opens the model sheet, which changes it.
               const pick = row.key === 'model' && onModel ? { onPress: onModel, chevron: true, label: `Model, ${value}`, hint: 'Opens the model list' } : {};
@@ -117,6 +113,14 @@ export function Settings({ v, onModel }: { v: V; onModel?: () => void }) {
         </View>
       ))}
       {settings?.sections?.length ? <Muted style={{ marginTop: space.sm, marginHorizontal: space.lg }}>{onModel && settings.sections.some((sec: any) => sec.settings?.some((r: any) => r.key === 'model')) ? 'Change the others by asking zephyr in chat.' : 'Change these by asking zephyr in chat.'}</Muted> : null}
+      {/* Last: leaving this phone is the rarest thing done here. */}
+      <View style={{ marginTop: space.x3 }}>
+        <Group>
+          <Row title="Sign out" label="Sign out" onPress={() => void session.signOut()} />
+          <Row titleColor={c.danger} title="Forget this phone" label="Forget this phone" onPress={forget} />
+        </Group>
+      </View>
+      {built && v.pushOn ? <Muted style={{ marginTop: space.sm, marginHorizontal: space.lg }}>Signing out turns notifications off until you sign in again.</Muted> : null}
     </ScrollView>
   );
 }

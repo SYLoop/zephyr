@@ -1,4 +1,4 @@
-import { cardLines, kindOf, kindWord, lapsed, secsLeft, span, subject } from '../src/card';
+import { cardLines, kindOf, kindWord, lapsed, secsLeft, span, subject, urgentFirst } from '../src/card';
 
 describe('approval card', () => {
   const signed = [
@@ -50,6 +50,14 @@ describe('approval card', () => {
     expect(kindWord({ id: 7, class: 'messages', kind: 'run' })).toBe('message');
     expect(kindWord({ id: 7, class: 'outbound', kind: 'pass' })).toBe('connector call');
     expect(kindOf({ id: 7, class: 'outbound', kind: 'pass' })).toBe('connector');
+  });
+
+  it('cards expiring within the hour go first, soonest first; the rest keep their order', () => {
+    const at = (id: number, expires_in_secs?: number) => ({ id, expires_in_secs, receivedAt: 0 });
+    const list = [at(1, 86000), at(2, 3000), at(3), at(4, 120), at(5, 7200), at(6, 3600)];
+    expect(urgentFirst(list, 0).map((p) => p.id)).toEqual([4, 2, 6, 1, 3, 5]);
+    // Counted on the clock: 3700 s later card 5 is within the hour too (2, 4 and 6 at 0 keep their order).
+    expect(urgentFirst(list, 3_700_000).map((p) => p.id)).toEqual([2, 4, 6, 5, 1, 3]);
   });
 
   it('span, short and long', () => {

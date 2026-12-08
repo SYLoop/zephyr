@@ -150,7 +150,7 @@ function CodeBlock({ text }: { text: string }) {
           accessibilityRole="button"
           accessibilityLabel="Copy code"
           onPress={copy}
-          style={(st) => [{ position: 'absolute', top: 4, right: 4, width: 40, height: 40, borderRadius: 20, backgroundColor: st.pressed ? c.pressed : 'transparent', alignItems: 'center', justifyContent: 'center' }, ring(st)]}
+          style={(st) => [{ position: 'absolute', top: 2, right: 2, width: 44, height: 44, borderRadius: 22, backgroundColor: st.pressed ? c.pressed : 'transparent', alignItems: 'center', justifyContent: 'center' }, ring(st)]}
         >
           <Icon name={copied ? 'check' : 'copy'} size={16} color={c.muted} />
         </Pressable>
