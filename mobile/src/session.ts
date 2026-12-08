@@ -301,7 +301,9 @@ export class Session {
   async loadProposals() {
     try {
       const r = await this.rpc('zephyr.proposals');
-      this.set({ proposals: r.proposals || [] });
+      // Stamped on arrival, so the time left can count down between reads.
+      const receivedAt = Date.now();
+      this.set({ proposals: (r.proposals || []).map((p: Proposal) => ({ ...p, receivedAt })) });
     } catch {
       // keep what we have
     }

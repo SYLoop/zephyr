@@ -1,4 +1,4 @@
-import { cardLines, kindWord, span, subject } from '../src/card';
+import { cardLines, kindOf, kindWord, secsLeft, span, subject } from '../src/card';
 
 describe('approval card', () => {
   const signed = [
@@ -15,6 +15,18 @@ describe('approval card', () => {
     expect(lines.map((l) => (l.label ? l.label + ': ' : '') + l.value).join('\n')).toBe(signed);
     expect(lines.map((l) => l.label)).toEqual([undefined, 'to', 'command', 'the agent says', "merchant (the agent's words)", undefined]);
     expect(lines.map((l) => l.code)).toEqual([false, false, true, false, false, false]);
+    expect(lines.map((l) => !!l.meta)).toEqual([true, false, false, false, false, true]);
+  });
+
+  it('a delayed card\'s foot is meta too; a label line never is', () => {
+    const lines = cardLines({ id: 4, card: '[zephyr] approve #4: post\nwhere: x\nsending at 9:05 unless /cancel 4' });
+    expect(lines.map((l) => !!l.meta)).toEqual([true, false, true]);
+  });
+
+  it('the time left counts down from when the list was read', () => {
+    expect(secsLeft({ id: 1, expires_in_secs: 120, receivedAt: 1_000_000 }, 1_030_000)).toBe(90);
+    expect(secsLeft({ id: 1, expires_in_secs: 10, receivedAt: 0 }, 60_000)).toBe(0);
+    expect(secsLeft({ id: 1, expires_in_secs: 50 })).toBe(50);
   });
 
   it('a proposed command is one code text, never split', () => {
@@ -26,6 +38,7 @@ describe('approval card', () => {
     expect(subject({ id: 7, summary: 'send it', signed })).toBe('send it');
     expect(kindWord({ id: 7, class: 'messages', kind: 'run' })).toBe('message');
     expect(kindWord({ id: 7, class: 'outbound', kind: 'pass' })).toBe('connector call');
+    expect(kindOf({ id: 7, class: 'outbound', kind: 'pass' })).toBe('connector');
   });
 
   it('span, short and long', () => {

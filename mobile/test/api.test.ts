@@ -28,3 +28,25 @@ describe('a request that never reaches the daemon', () => {
     });
   });
 });
+
+describe('a server that answers, but not as zephyr', () => {
+  const real = global.fetch;
+  afterEach(() => { global.fetch = real; });
+  const answer = (status: number, body: string) => jest.fn().mockResolvedValue({ ok: status < 300, status, text: async () => body });
+  it('names an HTML page as another server, not as unreachable', async () => {
+    global.fetch = answer(404, '<!doctype html><title>Not Found</title>');
+    await expect(new Client('nas.tail1.ts.net').http('POST', '/api/enrol/start', {})).rejects.toEqual({
+      message: "nas.tail1.ts.net answered but isn't zephyr. Check the address.",
+    });
+  });
+  it('reads a proxy error as zephyr not running behind it', async () => {
+    global.fetch = answer(502, 'Bad Gateway');
+    await expect(new Client('z.tail1.ts.net').http('GET', '/api/push/key')).rejects.toEqual({ message: 'z.tail1.ts.net answered 502. Is zephyr running there?' });
+  });
+  it("keeps zephyr's own replies: JSON, or an empty body", async () => {
+    global.fetch = answer(401, '{"error":"sign in first"}');
+    await expect(new Client('z.ts.net').http('GET', '/api/push/key')).resolves.toEqual({ ok: false, status: 401, body: { error: 'sign in first' } });
+    global.fetch = answer(204, '');
+    await expect(new Client('z.ts.net').http('DELETE', '/api/push', {})).resolves.toEqual({ ok: true, status: 204, body: {} });
+  });
+});

@@ -10,7 +10,8 @@ export type IconName =
   | 'send' | 'stop'
   | 'chat' | 'approvals' | 'activity' | 'settings' | 'clock'
   | 'copy' | 'share' | 'retry' | 'check' | 'undo' | 'compact' | 'pause' | 'play'
-  | 'summary' | 'calendar' | 'bell' | 'key' | 'phone' | 'logout' | 'trash' | 'link' | 'warn';
+  | 'summary' | 'calendar' | 'bell' | 'key' | 'phone' | 'logout' | 'trash' | 'link' | 'warn'
+  | 'terminal' | 'payment' | 'shield';
 
 // ICONS-BEGIN
 const dot = (x: number, y: number, r = 1.5) => `M${x - r} ${y}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0z`;
@@ -57,6 +58,9 @@ const SHAPES = {
   trash: { s: ['M4 7h16', 'M9 7V4h6v3', 'M6 7l1 13h10l1-13', 'M10 11v5', 'M14 11v5'] },
   link: { s: ['M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1', 'M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1'] },
   warn: { s: ['M12 4l9 16H3z', 'M12 10v4'], f: [dot(12, 17.2, 1)] },
+  terminal: { s: ['M6 4h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3z', 'M7.5 9l3 3-3 3', 'M12.5 15h4'] },
+  payment: { s: ['M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z', 'M3 10h18', 'M7 15h4'] },
+  shield: { s: ['M12 3l7.5 2.8v5.7c0 4.6-3.2 8-7.5 9.5-4.3-1.5-7.5-4.9-7.5-9.5V5.8z'] },
 };
 const MARK = ['M5 17h23a6 6 0 1 0-6-6', 'M5 26h33a6 6 0 1 1-6 6', 'M5 35h14a4.5 4.5 0 1 1-4.5 4.5'];
 // ICONS-END

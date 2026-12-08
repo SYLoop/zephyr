@@ -103,6 +103,14 @@ export function IconButton({ name, label, onPress, variant = 'plain', size = 44,
   );
 }
 
+/**
+ * The glass composer while its input has keyboard focus: a 2 dp focus rim (web: an outline that follows
+ * the radius, so nothing moves; native: the border itself, its 1 dp rim grown by one).
+ */
+export const glassFocus: ViewStyle = Platform.OS === 'web'
+  ? ({ outlineStyle: 'solid', outlineWidth: 2, outlineColor: c.focus, outlineOffset: 0 } as ViewStyle)
+  : { borderColor: c.focus, borderTopColor: c.focus, borderWidth: 2, margin: -1 };
+
 /** The rounded group that holds the top bar's paired buttons (New chat | More options). */
 export const Pill = ({ children, style }: { children: React.ReactNode; style?: ViewStyle }) => (
   <View style={[s.rimmed, { flexDirection: 'row', height: 44, borderRadius: radius.pill, backgroundColor: c.panel, overflow: 'hidden' }, style]}>{children}</View>
@@ -171,7 +179,7 @@ export const Group = ({ children, style, dim }: { children: React.ReactNode; sty
 export const ListGroup = Group;
 
 /** A section heading over a group: muted, medium, aligned with the rows' text inset. */
-export const Heading = ({ children, style }: { children: string; style?: TextStyle }) => <Text accessibilityRole="header" style={[s.h, style]}>{children}</Text>;
+export const Heading = ({ children, style }: { children: string; style?: TextStyle }) => <Text accessibilityRole="header" aria-level={2} style={[s.h, style]}>{children}</Text>;
 export const SectionHeading = Heading;
 
 export type Tone = 'neutral' | 'accent' | 'warn' | 'danger';
@@ -241,7 +249,8 @@ export function Sheet({ open, onClose, title, closeLabel, sub, children }: {
   return (
     <Layer open={open} onClose={onClose}>
       <View style={{ flex: 1, backgroundColor: c.scrim, justifyContent: 'flex-end' }}>
-        <Pressable accessibilityLabel={closeLabel} onPress={onClose} style={{ flex: 1 }} />
+        {/* For touch; keyboards close with Escape, so not a Tab stop. */}
+        <Pressable accessibilityLabel={closeLabel} tabIndex={-1} onPress={onClose} style={{ flex: 1 }} />
         <Animated.View
           accessibilityViewIsModal
           onAccessibilityEscape={onClose}

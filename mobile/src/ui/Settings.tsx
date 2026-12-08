@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Alert, Platform, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { Alert, Platform, RefreshControl, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { said, sentence } from '../api';
 import { availability } from '../keystore';
 import { clean } from '../markdown';
@@ -28,13 +28,24 @@ export function source(s: unknown): string {
   return sentence(t);
 }
 
-/** A value at the right of a row, muted and right-aligned in its own column (at most 45%, wrapping on narrow screens); a caption under it. */
-const Value = ({ children, color = c.muted, under }: { children: string; color?: string; under?: string }) => (
-  <View style={{ flexShrink: 1, maxWidth: '45%', alignItems: 'flex-end', gap: space.xxs }}>
-    <Text numberOfLines={3} style={[type.small, { color, textAlign: 'right' }]}>{children}</Text>
-    {under ? <Text style={[type.caption, { color: c.muted, textAlign: 'right' }]}>{under}</Text> : null}
-  </View>
-);
+/** A value at the right of a row, muted and right-aligned in its own column (at most 45%, wrapping on narrow screens); a caption under it. `stacked`: under the row's text instead, left-aligned (under 300 wide). */
+const Value = ({ children, color = c.muted, under, stacked }: { children: string; color?: string; under?: string; stacked?: boolean }) => {
+  const align = stacked ? 'left' : 'right';
+  return (
+    <View style={stacked ? { gap: space.xxs, marginTop: space.xxs } : { flexShrink: 1, maxWidth: '45%', alignItems: 'flex-end', gap: space.xxs }}>
+      <Text numberOfLines={3} style={[type.small, { color, textAlign: align }]}>{children}</Text>
+      {under ? <Text style={[type.caption, { color: c.muted, textAlign: align }]}>{under}</Text> : null}
+    </View>
+  );
+};
+
+/** A setting's value as words: a choice or a flag in sentence case ("Balanced", "On"); anything else (a model, a text, a list) as the daemon wrote it. */
+export function shown(row: { value: unknown; kind?: { type?: string; inner?: any } }): string {
+  const t = String(row.value);
+  const k = row.kind?.type === 'optional' ? row.kind.inner : row.kind;
+  if (k?.type === 'bool') return t === 'true' ? 'On' : t === 'false' ? 'Off' : sentence(t);
+  return clean(k?.type === 'choice' || k?.type === 'mode' ? sentence(t) : t);
+}
 
 const LOCK = { ready: 'Ready', none_enrolled: 'No screen lock', none: 'Unavailable' } as const;
 
@@ -51,16 +62,21 @@ export function Settings({ v }: { v: V }) {
   useEffect(() => {
     if (v.linked) void load();
   }, [v.linked, load]);
+  // Under 300 (a small phone at large text) a value goes under its row's text: a right column would leave it a word wide.
+  const { fontScale } = useWindowDimensions();
+  const [width, setWidth] = useState(0);
+  const stacked = width > 0 && width / Math.max(1, fontScale) < 300;
+  const at = (value: React.ReactElement<{ stacked?: boolean }>) => (stacked ? { children: React.cloneElement(value, { stacked }) } : { trailing: value });
   const built = pushBuilt();
   const lock = availability();
   return (
-    <ScrollView refreshControl={<RefreshControl refreshing={refreshing} tintColor={c.accent} onRefresh={() => { setRefreshing(true); void load().finally(() => setRefreshing(false)); }} />} contentContainerStyle={{ paddingHorizontal: space.gutter, paddingBottom: space.x3 }}>
+    <ScrollView onLayout={(e) => setWidth(e.nativeEvent.layout.width)} refreshControl={<RefreshControl refreshing={refreshing} tintColor={c.accent} onRefresh={() => { setRefreshing(true); void load().finally(() => setRefreshing(false)); }} />} contentContainerStyle={{ paddingHorizontal: space.gutter, paddingBottom: space.x3 }}>
+      {/* No icons on these rows, as in the drawer's Upcoming: every text starts on the headings' line. */}
       <Heading style={{ marginTop: space.md }}>This phone</Heading>
       <Group>
-        <Row icon="phone" title="zephyr" subtitle={v.host} trailing={<Value color={v.linked ? c.muted : c.warn}>{v.linked ? 'Connected' : 'Not connected'}</Value>} />
-        <Row icon="key" title="Passkey" subtitle="Kept in this phone's secure hardware" trailing={<Value color={lock === 'ready' ? c.muted : c.warn}>{LOCK[lock]}</Value>} />
+        <Row title="zephyr" subtitle={v.host} {...at(<Value color={v.linked ? c.muted : c.warn}>{v.linked ? 'Connected' : 'Not connected'}</Value>)} />
+        <Row title="Passkey" subtitle="Kept in this phone's secure hardware" {...at(<Value color={lock === 'ready' ? c.muted : c.warn}>{LOCK[lock]}</Value>)} />
         <Row
-          icon="bell"
           title="Notifications"
           subtitle={built ? (v.pushOn ? 'On' : 'Off') : 'This build has no notifications'}
           trailing={
@@ -73,28 +89,28 @@ export function Settings({ v }: { v: V }) {
       <Note>{sentence(pushNote)}</Note>
       <View style={{ marginTop: space.lg }}>
         <Group>
-          <Row icon="logout" title="Sign out" label="Sign out" onPress={() => void session.signOut()} />
-          <Row icon="trash" iconColor={c.danger} titleColor={c.danger} title="Forget this phone" label="Forget this phone" onPress={forget} />
+          <Row title="Sign out" label="Sign out" onPress={() => void session.signOut()} />
+          <Row titleColor={c.danger} title="Forget this phone" label="Forget this phone" onPress={forget} />
         </Group>
       </View>
-      <Muted style={{ marginTop: space.sm, marginHorizontal: space.lg }}>Signing out turns notifications off until you sign in again. Forgetting deletes this phone's key; to remove it from zephyr too, run /web rm NAME in zephyr chat.</Muted>
+      <Muted style={{ marginTop: space.sm, marginHorizontal: space.lg }}>Signing out turns notifications off until you sign in again.</Muted>
       <Note>{sentence(note)}</Note>
-      {(settings?.sections || []).map((sec: any) => {
-        const rows: any[] = sec.settings || [];
-        // A section holding one row named like itself ("Model" › "Model") needs no heading over it.
-        const fold = rows.length === 1 && String(rows[0].label) === String(sec.name);
-        return (
-          <View key={sec.name} style={fold ? { marginTop: space.xxl } : undefined}>
-            {!fold && <Heading>{clean(String(sec.name))}</Heading>}
-            <Group>
-              {rows.map((row: any) => (
-                <Row key={row.key} title={clean(String(row.label))} subtitle={row.help ? clean(String(row.help)) : undefined}
-                  trailing={<Value under={clean(source(row.source))}>{row.value === null || row.value === undefined || row.value === '' ? 'Not set' : clean(String(row.value))}</Value>} />
-              ))}
-            </Group>
-          </View>
-        );
-      })}
+      {(settings?.sections || []).map((sec: any) => (
+        <View key={sec.name}>
+          <Heading>{clean(String(sec.name))}</Heading>
+          <Group>
+            {(sec.settings || []).map((row: any) => {
+              const value = row.value === null || row.value === undefined || row.value === '' ? 'Not set' : shown(row);
+              // A row named like its section ("Model" under "Model") shows its value as the title instead.
+              return String(row.label) === String(sec.name)
+                ? <Row key={row.key} title={value} subtitle={[row.help, source(row.source)].filter(Boolean).map((t) => clean(String(t))).join(' · ')} />
+                : <Row key={row.key} title={clean(String(row.label))} subtitle={row.help ? clean(String(row.help)) : undefined}
+                    {...at(<Value under={clean(source(row.source))}>{value}</Value>)} />;
+            })}
+          </Group>
+        </View>
+      ))}
+      {settings?.sections?.length ? <Muted style={{ marginTop: space.sm, marginHorizontal: space.lg }}>Change these by asking zephyr in chat.</Muted> : null}
     </ScrollView>
   );
 }

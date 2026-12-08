@@ -33,6 +33,7 @@ export const c = {
   violet: '#8b7cf6',
   onAccent: '#06121c', // ink on accent fills (10:1)
   accentSoft: 'rgba(124,196,255,0.14)', // a selected row, a focused field's wash
+  selected: 'rgba(124,196,255,0.09)', // the drawer's current screen: a softer wash than New chat's filled pill
   focus: 'rgba(124,196,255,0.7)', // the keyboard focus ring
   // states
   warn: '#ffb86b',
@@ -46,6 +47,7 @@ export const c = {
   glassRim: 'rgba(150,140,255,0.45)',
   glassRimTop: 'rgba(190,182,255,0.6)', // its lit top edge
   glassInk: '#cdc8f6', // placeholder and secondary text on glass (5:1 on it)
+  glassOff: 'rgba(255,255,255,0.12)', // a disabled button's fill on glass (the send button before there is text)
   dim: '#141414', // a done or stale panel's fill: dim the panel, never its text
 };
 
@@ -115,7 +117,7 @@ export const motion = { press: 120, fast: 150, base: 200, sheet: 250, slow: 350 
 // Shadows: RN's props (iOS and web); elevation for Android.
 export const elevation = {
   float: { shadowColor: '#000', shadowOpacity: 0.45, shadowRadius: 16, shadowOffset: { width: 0, height: 6 }, elevation: 6 }, // composer, jump button
-  menu: { shadowColor: '#000', shadowOpacity: 0.6, shadowRadius: 24, shadowOffset: { width: 0, height: 10 }, elevation: 12 }, // popovers
+  menu: { shadowColor: '#000', shadowOpacity: 0.5, shadowRadius: 28, shadowOffset: { width: 0, height: 12 }, elevation: 8 }, // popovers: soft and wide, never a hard edge
   sheet: { shadowColor: '#000', shadowOpacity: 0.5, shadowRadius: 32, shadowOffset: { width: 0, height: -8 }, elevation: 16 }, // bottom sheets
   bloom: { shadowColor: '#7a6cff', shadowOpacity: 0.45, shadowRadius: 28, shadowOffset: { width: 0, height: 0 }, elevation: 0 }, // the composer on the glow (iOS, web)
 };

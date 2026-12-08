@@ -15,6 +15,8 @@ export type Proposal = {
   once?: boolean;
   strong?: boolean;
   kind?: string;
+  /** When the app read the list (`Date.now()`): the time left counts down from here. */
+  receivedAt?: number;
 };
 
 /** The card without its countdown, as the daemon sent it. The hash is of this exact text. */
@@ -25,28 +27,36 @@ export const firstLine = (card?: string): string => String(card || '').split('\n
 /**
  * The sheet's body: every line of the signed card, in order, none dropped. A line the daemon
  * starts with a label (`to: …`, `command: …`) splits into label and value for styling only;
- * the rest (its `[zephyr] approve #N: …` head, the `/ok N · /no N` foot) stays one text.
+ * the rest stays one text, its `[zephyr] approve #N: …` head and `/ok N · /no N` foot tagged `meta`.
  */
-export type CardLine = { label?: string; value: string; code: boolean };
+export type CardLine = { label?: string; value: string; code: boolean; meta?: true };
 const LABEL = /^([a-z][a-z ()'’]{0,39}): (.+)$/i;
 const CODE = new Set(['command', 'tool', 'what']);
 export function cardLines(p: Proposal): CardLine[] {
   // A proposed command or setting is the stored command itself: code, never split.
   const whole = p.kind === 'command' || p.kind === 'setting';
-  return clean(signedText(p)).split('\n').map((line) => {
+  const lines = clean(signedText(p)).split('\n');
+  return lines.map((line, i) => {
     const m = whole ? null : LABEL.exec(line);
-    return m ? { label: m[1], value: m[2], code: CODE.has(m[1].toLowerCase()) } : { value: line, code: whole };
+    if (m) return { label: m[1], value: m[2], code: CODE.has(m[1].toLowerCase()) };
+    const meta = !whole && ((i === 0 && /^\[zephyr\] /.test(line)) || (i === lines.length - 1 && /\/(ok|no|cancel) \d+/.test(line)));
+    return meta ? { value: line, code: false, meta: true } : { value: line, code: whole };
   });
 }
 
+/** Seconds left now: the daemon's `expires_in_secs`, less the time since the list was read. */
+export const secsLeft = (p: Proposal, now = Date.now()): number =>
+  Math.max(0, (p.expires_in_secs ?? 0) - Math.max(0, now - (p.receivedAt ?? now)) / 1000);
+
 /** What a card is about, in one word for its icon and its accessible name. */
-export type Kind = 'message' | 'post' | 'payment' | 'command' | 'call' | 'browser' | 'other';
+export type Kind = 'message' | 'post' | 'payment' | 'command' | 'call' | 'browser' | 'connector' | 'other';
 export function kindOf(p: Proposal): Kind {
   if (p.class === 'messages') return 'message';
   if (p.class === 'posts') return 'post';
   if (p.class === 'money' || p.kind === 'card') return 'payment';
   if (p.kind === 'call') return 'call';
   if (p.kind === 'wait') return 'browser';
+  if (p.kind === 'pass') return 'connector';
   if (p.kind === 'run' || p.kind === 'command' || p.class === 'run') return 'command';
   return 'other';
 }

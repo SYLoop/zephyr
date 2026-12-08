@@ -35,7 +35,8 @@ function Pulse() {
     a.start();
     return () => a.stop();
   }, [o]);
-  return <Animated.View accessible accessibilityLabel="zephyr is working" style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: c.accent, opacity: o, flexShrink: 0 }} />;
+  // An image with a name, so screen readers say it (a bare labelled div is skipped on the web).
+  return <Animated.View accessible role="img" accessibilityLabel="zephyr is working" style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: c.accent, opacity: o, flexShrink: 0 }} />;
 }
 
 /** Moves screen-reader (native) or keyboard (web) focus to a title or button. */
@@ -65,7 +66,7 @@ export function Shell({ v }: { v: V }) {
   const first = useRef<View>(null);
   const drawer = useRef<View>(null);
   const head = useRef<View>(null);
-  const moved = useRef<boolean | null>(null); // null until the first screen is shown
+  const moved = useRef(false); // a screen to announce: set on each change, the first mount included (after enrolment)
   const [, tick] = useState(0);
   // Measured, in layout units, so 150% text (web zoom) or a large font scale (native) narrows the bar too.
   const [barW, setBarW] = useState(0);
@@ -112,7 +113,7 @@ export function Shell({ v }: { v: V }) {
   useModal(drawer, shown, first);
   // A new screen: focus its title, once the drawer (and its focus return) is gone.
   useEffect(() => {
-    moved.current = moved.current !== null;
+    moved.current = true;
   }, [screen]);
   useEffect(() => {
     if (!moved.current || shown) return;
@@ -128,16 +129,23 @@ export function Shell({ v }: { v: V }) {
     void session.newChat();
     go('chat');
   };
-  const model = clean(String(v.snapshot?.model || ''));
-  const full = linked ? clean(statusText(v.snapshot)) : 'not connected';
+  // A dated id (`claude-sonnet-4-5-20250929`) shows without its date: the bar has no room for it.
+  const undate = (m: string) => m.replace(/-\d{8}$/, '');
+  const model = undate(clean(String(v.snapshot?.model || '')));
+  const snap = v.snapshot;
+  const full = linked ? undate(clean(statusText(snap))) : 'not connected';
+  // Under 400 (layout units, so 150% text counts) the current tool stays out of the visible line.
+  const narrow = barW > 0 && barW < 400;
+  const seen = linked ? undate(clean(statusText(narrow && snap?.run ? { ...snap, run: { ...snap.run, current_tool: undefined } } : snap))) : full;
   // The model is in the title; the visible line is the run state alone.
-  const status = model && full.endsWith(' · ' + model) ? full.slice(0, -(model.length + 3)) : full;
+  const status = model && seen.endsWith(' · ' + model) ? seen.slice(0, -(model.length + 3)) : seen;
   const paused = !!v.snapshot?.paused;
+  const spoken = 'status: ' + full + (paused ? ', paused' : '');
   // Idle and connected says nothing worth a line (the paused bar sits over the composer).
   const quiet = linked && !busy;
 
   // Changes of state for the screen reader, said once and then cleared, so the line is never read twice.
-  const said = (busy ? 'working' : 'idle') + (n ? `, ${n} waiting for approval` : '');
+  const said = (!linked ? 'not connected' : busy ? 'working' : 'idle') + (paused ? ', paused' : '') + (n ? `, ${n} waiting for approval` : '');
   const [news, setNews] = useState('');
   const last = useRef(said);
   useEffect(() => {
@@ -165,9 +173,12 @@ export function Shell({ v }: { v: V }) {
     ...sched.map((p) => ({ key: 'p' + p.id, name: clean(p.summary || `#${p.id}`), at: p.due_at })),
     ...(v.snapshot?.jobs || []).map((j: any, i: number) => ({ key: 'j' + i, name: clean(String(j.name)), at: j.next_unix })),
   ].sort((a, b) => (a.at ?? 0) - (b.at ?? 0)).slice(0, 5);
-  const at = (unix?: number) => (unix ? when(unix * 1000) : 'soon');
+  const at = (unix?: number) => when(unix && unix * 1000);
   const entries: [Screen, IconName, string][] = [['chat', 'chat', 'Chat'], ['approvals', 'approvals', n ? `Approvals (${n})` : 'Approvals'], ['activity', 'activity', 'Activity']];
   const host = clean(v.host);
+  // The footer's title: a name's first label (`zephyr` of `zephyr.tail1234.ts.net`), an address whole.
+  const ip = /^[\d.:[\]]+$/.test(host) || host.includes('[');
+  const label = ip ? host : host.split(/[.:]/)[0];
   const letter = /^\p{L}/u.test(host) ? host[0].toUpperCase() : '';
   const half = { width: tight ? 44 : 48, height: 42, justifyContent: 'center', alignItems: 'center' } as const;
 
@@ -212,7 +223,7 @@ export function Shell({ v }: { v: V }) {
                 accessibilityLabel={shownTitle + ', choose model'}
                 hitSlop={{ top: 10, bottom: 10 }}
                 onPress={() => setSheet(true)}
-                style={(p) => [{ flexDirection: 'row', alignItems: 'center', gap: 4, alignSelf: 'flex-start', maxWidth: '100%', minWidth: 44, borderRadius: 8 }, dim(p), ring(p)]}
+                style={(p) => [{ flexDirection: 'row', alignItems: 'center', gap: 2, alignSelf: 'flex-start', maxWidth: '100%', minWidth: 44, borderRadius: 8 }, dim(p), ring(p)]}
               >
                 <Text numberOfLines={1} style={[type.title, { color: c.strong, flexShrink: 1, minWidth: 0 }]}>
                   {brand ? 'zephyr' : model}
@@ -223,10 +234,13 @@ export function Shell({ v }: { v: V }) {
                 </View>
               </Pressable>
               {/* The run state, when there is one to tell; idle stays in the tree (`status: …`) but is not drawn. */}
-              <View pointerEvents="none" style={[{ minHeight: 18, flexDirection: 'row', alignItems: 'center', gap: 6 }, (quiet || cramped) && { position: 'absolute', left: pad, right: 0, bottom: 0, opacity: 0 }]}>
+              {/* Drawn for the eye only; readers get the whole sentence below and the changes in the live region. */}
+              <View pointerEvents="none" aria-hidden importantForAccessibility="no-hide-descendants" accessibilityElementsHidden style={[{ minHeight: 18, flexDirection: 'row', alignItems: 'center', gap: 6 }, (quiet || cramped) && { position: 'absolute', left: pad, right: 0, bottom: 0, opacity: 0 }]}>
                 <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: busy ? c.accent : linked ? c.faint : c.warn, flexShrink: 0 }} />
-                <Text accessibilityLabel={'status: ' + full + (paused ? ', paused' : '')} numberOfLines={1} style={[type.caption, { color: c.muted, flexShrink: 1 }]}>{status}</Text>
+                <Text numberOfLines={1} style={[type.caption, { color: c.muted, flexShrink: 1 }]}>{status}</Text>
               </View>
+              {/* The sentence as text (read in order) and as its name (native, and the UI test's `status: …`). */}
+              <Text accessibilityLabel={spoken} style={unseen}>{spoken}</Text>
               <Text accessibilityLiveRegion="polite" style={unseen}>{news}</Text>
             </>
           ) : (
@@ -285,7 +299,7 @@ export function Shell({ v }: { v: V }) {
             <Text accessibilityRole="header" numberOfLines={1} style={[type.title, { color: c.strong }]}>zephyr</Text>
             <IconButton variant="filled" name="close" label="Close menu" onPress={() => setOpen(false)} />
           </View>
-          {/* The one filled pill; the selected screen is marked by colour alone. */}
+          {/* The one filled pill; the selected screen gets a softer wash of the same shape. */}
           <Pressable
             ref={first}
             accessibilityRole="button"
@@ -307,7 +321,7 @@ export function Shell({ v }: { v: V }) {
                   accessibilityState={{ selected: on }}
                   aria-selected={on}
                   onPress={() => go(id)}
-                  style={(st) => [entry, st.pressed && { backgroundColor: c.panel }, ring(st)]}
+                  style={(st) => [entry, on && { backgroundColor: c.selected }, st.pressed && { backgroundColor: c.panel }, ring(st)]}
                 >
                   <Icon name={ic} size={icon.row} color={on ? c.accent : c.text} />
                   <Text numberOfLines={1} style={[type.row, on && font('500'), { color: on ? c.strong : c.text, flex: 1 }]}>{NAMES[id]}</Text>
@@ -317,7 +331,7 @@ export function Shell({ v }: { v: V }) {
             })}
           </View>
           <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 8 }}>
-            <Text accessibilityRole="header" style={[type.section, { color: c.muted, marginTop: 24, marginBottom: 4, paddingHorizontal: 24 }]}>Upcoming</Text>
+            <Text accessibilityRole="header" aria-level={2} style={[type.section, { color: c.muted, marginTop: 24, marginBottom: 4, paddingHorizontal: 24 }]}>Upcoming</Text>
             {upcoming.length === 0 && <Text style={[type.small, { color: c.muted, paddingHorizontal: 24, paddingVertical: 12 }]}>Nothing scheduled</Text>}
             {upcoming.map((u) => (
               <Pressable
@@ -339,11 +353,15 @@ export function Shell({ v }: { v: V }) {
                 {letter ? <Text style={[type.label, { color: c.strong }]}>{letter}</Text> : <Mark size={20} />}
               </View>
             </View>
+            {/* A name: its first label, then the whole host under it. An address: itself, then the state. */}
             <View style={{ flex: 1, minWidth: 0 }}>
-              <Text numberOfLines={1} style={[type.row, { color: c.text }]}>{host}</Text>
+              <Text numberOfLines={1} style={[type.row, { color: c.text }]}>{label}</Text>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: linked ? c.accent : c.warn }} />
-                <Text style={[type.caption, { color: c.muted }]}>{linked ? 'Connected' : 'Not connected'}</Text>
+                <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: linked ? c.accent : c.warn, flexShrink: 0 }} />
+                {/* The dot says connected to the eye; readers get the word. */}
+                {!ip && linked && <Text style={unseen}>Connected, </Text>}
+                {!ip && linked && <Text numberOfLines={1} style={[type.caption, { color: c.muted, flexShrink: 1 }]}>{host}</Text>}
+                {(ip || !linked) && <Text numberOfLines={1} style={[type.caption, { color: c.muted, flexShrink: 1 }]}>{linked ? 'Connected' : 'Not connected'}</Text>}
               </View>
             </View>
             <IconButton role="tab" name="settings" label="Settings" selected={screen === 'settings'} onPress={() => go('settings')} />

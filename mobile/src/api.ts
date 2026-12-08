@@ -26,6 +26,10 @@ export function checkHost(input: string): string | null {
 /** The words for a request that never reached the daemon (fetch's own "Failed to fetch" / "Network request failed"). */
 export const unreachable = (host: string) => `Can't reach ${host}. Check the address and that Tailscale is on.`;
 
+/** The words for a server that answered, but not as zephyr does (an HTML page, an empty refusal); a 5xx is a proxy (tailscale serve) with no zephyr behind it. */
+export const answered = (host: string, status: number) =>
+  status >= 500 ? `${host} answered ${status}. Is zephyr running there?` : `${host} answered but isn't zephyr. Check the address.`;
+
 export class Client {
   readonly base: string;
   readonly origin: string;
@@ -62,11 +66,15 @@ export class Client {
     } catch {
       throw { message: unreachable(this.host) };
     }
+    // zephyr answers JSON or nothing at all; any other body is another server.
+    const raw = await res.text().catch(() => '');
     let data: any = {};
-    try {
-      data = await res.json();
-    } catch {
-      // no body
+    if (raw.trim()) {
+      try {
+        data = JSON.parse(raw);
+      } catch {
+        throw { message: answered(this.host, res.status) };
+      }
     }
     return { ok: res.ok, status: res.status, body: data };
   }

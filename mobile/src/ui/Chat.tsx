@@ -7,11 +7,12 @@ import { Item, session, View as V } from '../session';
 import { c, elevation, icon, radius, type } from '../theme';
 import { Markdown } from './Markdown';
 import { Glow, Icon, IconName, Mark } from './icons';
-import { Chip, IconButton, ring } from './kit';
+import { Chip, glassFocus, IconButton, ring } from './kit';
 
 export function statusText(snap: any, now = Date.now()): string {
   const run = (snap && snap.run) || {};
-  if (!run.busy) return snap && snap.model ? 'idle · ' + snap.model : 'idle';
+  // A dated model id (`claude-x-20250514`) shows without its date.
+  if (!run.busy) return snap && snap.model ? 'idle · ' + String(snap.model).replace(/-\d{8}$/, '') : 'idle';
   const secs = run.since_unix_ms ? Math.max(0, Math.floor((now - run.since_unix_ms) / 1000)) : 0;
   const parts = ['working', Math.floor(secs / 60) + ':' + String(secs % 60).padStart(2, '0')];
   if (run.current_tool) parts.push(run.current_tool);
@@ -152,10 +153,15 @@ function Bubble({ item, last, busy, onEdit }: { item: Row; last?: boolean; busy?
   }
   if (item.kind === 'notice') return <Notices parts={[item]} />;
   if (item.kind === 'tools') {
+    // toolText's ` · failed` (before the time, or last): that word in the warning colour.
+    const [head, tail] = clean(item.text).split(/ · failed(?= · [\d.]+s$|$)/);
     return (
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 14 }}>
         <Icon name="activity" size={14} color={c.muted} />
-        <Text style={[type.caption, { color: c.muted, flexShrink: 1 }]}>{clean(item.text)}</Text>
+        <Text style={[type.caption, { color: c.muted, flexShrink: 1 }]}>
+          {head}
+          {tail !== undefined && <>{' · '}<Text style={{ color: c.warn }}>failed</Text>{tail}</>}
+        </Text>
       </View>
     );
   }
@@ -265,7 +271,8 @@ export function Chat({ v }: { v: V }) {
         </View>
       )}
       {empty ? (
-        <View style={{ flex: 1, ...W }}>
+        // A short screen (or large text) scrolls the greeting and suggestions instead of overlapping them.
+        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1, ...W }} keyboardShouldPersistTaps="handled">
           {shown.length > 0 && (
             <ScrollView style={{ flexGrow: 0, maxHeight: '40%' }} contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 8 }}>
               {shown.map((item) => <Bubble key={item.key} item={item} />)}
@@ -289,7 +296,7 @@ export function Chat({ v }: { v: V }) {
               </Pressable>
             ))}
           </View>
-        </View>
+        </ScrollView>
       ) : (
         <FlatList
           ref={list}
@@ -339,7 +346,11 @@ export function Chat({ v }: { v: V }) {
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: c.warnSoft, borderRadius: radius.card, paddingVertical: 6, paddingLeft: 16, paddingRight: 6, marginHorizontal: 20, marginBottom: 4, ...W, width: undefined }}>
           <Icon name="pause" size={18} color={c.warn} />
           <Text style={[type.small, { color: c.warn, flex: 1 }]}>zephyr is paused; messages wait until you resume.</Text>
-          <Pressable accessibilityRole="button" accessibilityLabel="Resume zephyr" onPress={() => void session.send('/resume')} style={(st) => [{ minHeight: 44, paddingHorizontal: 14, borderRadius: radius.pill, justifyContent: 'center', backgroundColor: st.pressed ? 'rgba(255,184,107,0.24)' : 'transparent' }, ring(st)]}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Resume zephyr" onPress={() => {
+            void session.send('/resume');
+            // The bar goes once resumed: keep focus in the composer, not lost to the page (web; native would raise the keyboard).
+            if (Platform.OS === 'web') input.current?.focus();
+          }} style={(st) => [{ minHeight: 44, paddingHorizontal: 14, borderRadius: radius.pill, justifyContent: 'center', backgroundColor: st.pressed ? 'rgba(255,184,107,0.24)' : 'transparent' }, ring(st)]}>
             <Text style={[type.label, { fontSize: 15, color: c.warn }]}>Resume</Text>
           </Pressable>
         </View>
@@ -349,7 +360,8 @@ export function Chat({ v }: { v: V }) {
         { flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 32, minHeight: 64, paddingVertical: 10, paddingLeft: 22, paddingRight: 10, borderWidth: 1, ...W },
         // Over the glow: glass a step brighter than the glow behind it, with a lit top edge and a soft violet bloom.
         empty ? { backgroundColor: c.glass, borderColor: c.glassRim, borderTopColor: c.glassRimTop, ...elevation.bloom } : { backgroundColor: c.panel, borderColor: c.rim, borderTopColor: c.rimTop, ...elevation.float },
-        focused && { borderColor: 'rgba(124,196,255,0.45)', borderTopColor: 'rgba(124,196,255,0.45)' },
+        // The glass's own rim is already bright: focus there is kit's 2 dp focus rim.
+        focused && (empty ? glassFocus : { borderColor: 'rgba(124,196,255,0.45)', borderTopColor: 'rgba(124,196,255,0.45)' }),
       ]}>
         <TextInput
           ref={input}
@@ -376,7 +388,7 @@ export function Chat({ v }: { v: V }) {
           </Pressable>
         )}
         {(!busy || !!draft.trim()) && (
-          <IconButton variant="accent" name="send" label="Send message" disabled={!canSend} onPress={() => void send()} iconSize={22} />
+          <IconButton variant="accent" name="send" label="Send message" disabled={!canSend} onPress={() => void send()} iconSize={22} style={empty && !canSend ? { backgroundColor: c.glassOff } : undefined} />
         )}
         </View>
       </View>

@@ -1,32 +1,69 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Modal, Platform, RefreshControl, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
-import { CardLine, Kind, Proposal, cardHash, cardLines, kindOf, kindWord, span, subject } from '../card';
+import { AccessibilityInfo, findNodeHandle, Modal, Platform, RefreshControl, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { CardLine, Kind, Proposal, cardHash, cardLines, kindOf, kindWord, secsLeft, span, subject } from '../card';
 import { session, View as V } from '../session';
 import { when } from '../time';
 import * as Haptics from 'expo-haptics';
 import { BAR, c, font, mono, radius, space, type } from '../theme';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
+import { announce } from './announce';
 import { Icon, IconName } from './icons';
 import { Button, Group, Heading, IconButton, Muted, Note, Row, s as kit } from './kit';
 
 export const waiting = (list: Proposal[]) => list.filter((p) => p.status !== 'scheduled');
 
-export const clock = (unix: number) => new Date(unix * 1000).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
-const soon = (p: Proposal) => (p.expires_in_secs ?? 0) < 300;
-// shortcut: payment and command borrow the nearest glyphs (key, summary) until icons.tsx has its own.
-const ICON: Record<Kind, IconName> = { message: 'chat', post: 'share', payment: 'key', command: 'summary', call: 'phone', browser: 'link', other: 'approvals' };
-const goes = (p: Proposal) => 'goes by itself ' + (p.due_at ? when(p.due_at * 1000) : 'soon');
+const soon = (p: Proposal, now: number) => secsLeft(p, now) < 300;
+const ICON: Record<Kind, IconName> = { message: 'chat', post: 'share', payment: 'payment', command: 'terminal', call: 'phone', browser: 'link', connector: 'link', other: 'shield' };
+const due = (p: Proposal) => (p.due_at ? 'at ' + when(p.due_at * 1000) : 'soon');
+const goes = (p: Proposal) => 'goes by itself ' + due(p);
 // `short`: the sheet's header, where the warn colour alone says soon.
-const expires = (p: Proposal, long = false, short = false) => (soon(p) && !short ? 'expires soon, in ' : 'expires in ') + span(p.expires_in_secs ?? 0, long);
+function expires(p: Proposal, now: number, long = false, short = false) {
+  const left = secsLeft(p, now);
+  if (left <= 0) return 'expired';
+  return (left < 300 && !short ? 'expires soon, in ' : 'expires in ') + span(left, long);
+}
 const cap = (w: string) => w.charAt(0).toUpperCase() + w.slice(1);
 const RESULT = { ok: 'Approved', once: 'Approved', no: 'Denied', cancel: 'Cancelled' } as const;
 type Verb = keyof typeof RESULT;
+// The daemon's reply when it only repeats the headline: not shown under it.
+const BARE = /^(\[zephyr\] )?(approved|denied|dropped|cancelled) #\d+\.?$/i;
+
+/** The clock the time left is counted on: every 15 s, every second while a card is under 2 minutes. */
+function useNow(list: Proposal[]) {
+  const [now, setNow] = useState(Date.now);
+  const fast = list.some((p) => p.status !== 'scheduled' && secsLeft(p, now) > 0 && secsLeft(p, now) <= 120);
+  useEffect(() => {
+    if (!list.length) return;
+    const t = setInterval(() => setNow(Date.now()), fast ? 1000 : 15000);
+    return () => clearInterval(t);
+  }, [fast, list.length]);
+  return now;
+}
+
+/** Screen-reader (native) or keyboard (web) focus on a heading, without making it a Tab stop. */
+function focusOn(target: unknown) {
+  if (!target) return;
+  if (Platform.OS !== 'web') {
+    const node = findNodeHandle(target as View);
+    if (node) AccessibilityInfo.setAccessibilityFocus(node);
+    return;
+  }
+  const el = target as HTMLElement;
+  if (!el.hasAttribute?.('tabindex')) {
+    el.setAttribute('tabindex', '-1');
+    el.style.outline = 'none';
+  }
+  el.focus?.({ preventScroll: true });
+}
 
 /** One line of the daemon's card: label over value, or the line as it came. */
 function Line({ l, dim }: { l: CardLine; dim: boolean }) {
   const ink = dim ? c.muted : c.text;
-  const value = l.code ? { fontFamily: mono, fontSize: 14, lineHeight: 21 } : type.row;
+  // A payment's amount stands out in place; the rest by kind: code in mono, row text.
+  const value = l.code ? { fontFamily: mono, fontSize: 14, lineHeight: 21 } : l.label?.toLowerCase() === 'amount' ? [type.title, font('600')] : type.row;
+  // The head and the chat's `/ok N` foot are the daemon's too: kept, quieter.
+  if (l.meta) return <Text selectable style={[type.caption, { color: c.muted }]}>{l.value}</Text>;
   if (!l.label) return <Text selectable style={[l.code ? value : type.small, { color: ink }]}>{l.value}</Text>;
   return (
     <View style={{ gap: 2 }}>
@@ -36,30 +73,50 @@ function Line({ l, dim }: { l: CardLine; dim: boolean }) {
   );
 }
 
-function CardSheet({ p, onClose, onNext }: { p: Proposal; onClose: () => void; onNext: (n: Proposal) => void }) {
+function CardSheet({ p, v, now, onClose, onNext }: { p: Proposal; v: V; now: number; onClose: () => void; onNext: (n: Proposal) => void }) {
   // The hash and text are taken once on open: an open sheet is never rebuilt, it dims instead.
   const shown = useRef({ hash: cardHash(p), lines: cardLines(p) }).current;
   const [note, setNote] = useState('');
   const [stale, setStale] = useState(false);
   const [done, setDone] = useState<Verb | null>(null);
   const [busy, setBusy] = useState(false);
-  const { width, fontScale } = useWindowDimensions();
-  // Approve once and Deny side by side truncate under ~340 dp of room (320 wide, or large text).
-  const stack = width / fontScale < 340;
-  const v = session.getView();
-  const now = v.proposals.find((x) => x.id === p.id);
-  const changed = !now || cardHash(now) !== shown.hash;
+  const { width, height, fontScale } = useWindowDimensions();
+  // Measured, so large text and page zoom count: Approve once and Deny side by side truncate under
+  // ~340 of room; under ~700 tall (or stacked) the buttons scroll with the card instead of hiding it.
+  const [box, setBox] = useState({ w: width, h: height });
+  const stack = box.w / fontScale < 340;
+  const inline = stack || box.h / fontScale < 700;
+  const offline = !v.linked;
+  const cur = v.proposals.find((x) => x.id === p.id);
+  const changed = !cur || cardHash(cur) !== shown.hash;
   const dead = stale || changed;
-  const live = now ?? p;
+  const live = cur ?? p;
+  const sched = p.status === 'scheduled';
   // One source for the time left: the list's, live; once it is gone or decided it is handled.
-  const left = done || !now ? 'handled' : changed ? 'changed' : p.status === 'scheduled' ? goes(live) : expires(live, false, true);
+  const left = done || !cur ? 'handled' : changed ? 'changed' : sched ? goes(live) : expires(live, now, false, true);
   const closeRef = useRef<View>(null);
   const headRef = useRef<View>(null);
+  const subjRef = useRef<Text>(null);
   useEffect(() => {
     // Web: react-native-web's Modal (aria-modal, role dialog once shown) has no name of its own; give it the card's.
     (headRef.current as unknown as HTMLElement | null)?.closest?.('[aria-modal]')?.setAttribute('aria-label', `Approval ${p.id}`);
+    // A card opens on what it is about, not on Close.
+    const t = setTimeout(() => focusOn(subjRef.current), 300);
+    return () => clearTimeout(t);
   }, [p.id]);
+  // A failure from the drop is stale once the link is back.
+  useEffect(() => {
+    if (v.linked) setNote((n) => (/^not connected/i.test(n) ? '' : n));
+  }, [v.linked]);
   const kind = kindOf(p);
+  // `once` approves without remembering the targets as known (actions.rs): for a message or a post, its recipient.
+  const person = kind === 'message' || kind === 'post';
+  const after: Record<Verb, string> = {
+    ok: `zephyr ${person ? 'sends' : 'runs'} it now; the result comes back in chat.`,
+    once: `zephyr ${person ? 'sends' : 'runs'} it now; the result comes back in chat.`,
+    no: 'The agent was told no.',
+    cancel: "It won't go, and the agent was told.",
+  };
   const act = async (verb: Verb) => {
     setBusy(true);
     setNote('');
@@ -70,17 +127,51 @@ function CardSheet({ p, onClose, onNext }: { p: Proposal; onClose: () => void; o
     if (Platform.OS !== 'web') void Haptics.notificationAsync(r.ok ? Haptics.NotificationFeedbackType.Success : Haptics.NotificationFeedbackType.Error).catch(() => null);
     // `cancelled` is the app's own word for a dismissed lock screen, not the daemon's.
     setNote(!r.ok && r.text === 'cancelled' ? 'Approval cancelled at the lock screen. Nothing was signed.' : r.text);
+    if (r.ok) announce(`${RESULT[verb]}. ${after[verb]}`);
     (closeRef.current as unknown as HTMLElement | null)?.focus?.();
   };
-  const off = busy || dead;
-  const next = done ? waiting(session.getView().proposals).find((x) => x.id !== p.id) : undefined;
-  // `once` approves without remembering the targets as known (actions.rs): for a message or a post, its recipient.
-  const person = kind === 'message' || kind === 'post';
+  const off = busy || dead || offline;
+  const next = done ? waiting(v.proposals).find((x) => x.id !== p.id) : undefined;
   const onceHint = person ? 'Sends it, but zephyr still asks before the next one to the same recipient' : 'Runs it, but zephyr still asks before the next one to the same place';
-  const warn = !done && !dead && p.status !== 'scheduled' && soon(live);
+  const warn = !done && !dead && !sched && soon(live, now);
+  const ok = done === 'ok' || done === 'once';
+  const foot = done ? (
+    <>
+      <View accessibilityRole="alert" style={st.result}>
+        <View style={[st.badge, { backgroundColor: ok ? c.accentSoft : c.raised }]}>
+          <Icon name={ok ? 'check' : 'close'} size={20} color={ok ? c.accent : c.text} />
+        </View>
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text style={[type.title, font('600'), { color: c.strong }]}>{RESULT[done]}</Text>
+          <Text style={[type.small, { color: c.muted }]}>{after[done]}</Text>
+          {note && !BARE.test(note) ? <Text selectable style={[type.small, { color: c.muted }]}>{note}</Text> : null}
+        </View>
+      </View>
+      {next && <Button primary title={`Next: ${subject(next)}`} label={`Next approval: ${subject(next)}`} onPress={() => onNext(next)} style={{ minHeight: 52 }} />}
+      <Button title="Back to approvals" onPress={onClose} />
+    </>
+  ) : (
+    <>
+      {changed && !stale && <Note style={st.note}>{cur ? 'This card changed. Close it and open it again to read the new one.' : 'This card was handled elsewhere or expired.'}</Note>}
+      <Note style={st.note}>{offline ? 'Waiting for the connection' : note}</Note>
+      {sched && !dead && (
+        <Muted style={{ textAlign: 'center' }}>{`Goes by itself ${due(live)}. Approve ${person ? 'sends' : 'runs'} it now; Cancel it stops it.`}</Muted>
+      )}
+      <Button primary icon="check" title="Approve" disabled={off} onPress={() => void act('ok')} label="Approve" hint="Asks for your fingerprint, face or screen lock" style={{ minHeight: 52 }} />
+      <View style={{ flexDirection: stack ? 'column' : 'row', gap: 10 }}>
+        <Button title="Approve once" style={stack ? undefined : { flex: 1 }} hidden={!p.once} disabled={off} onPress={() => void act('once')} hint={onceHint} />
+        {/* A delayed card is stopped by /cancel (actions.rs `cancel`, only for `scheduled`); /no would drop it the same way. */}
+        {sched ? (
+          <Button danger icon="close" title="Cancel it" style={stack ? undefined : { flex: 1 }} disabled={off} onPress={() => void act('cancel')} />
+        ) : (
+          <Button danger icon="close" title="Deny" style={stack ? undefined : { flex: 1 }} disabled={off} onPress={() => void act('no')} />
+        )}
+      </View>
+    </>
+  );
   return (
     <Modal visible animationType="slide" onRequestClose={onClose} transparent={false}>
-      <SafeAreaView accessibilityViewIsModal style={{ flex: 1, backgroundColor: c.bg }}>
+      <SafeAreaView accessibilityViewIsModal style={{ flex: 1, backgroundColor: c.bg }} onLayout={(e) => setBox({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}>
         <View ref={headRef} style={st.head}>
           <Text numberOfLines={2} style={[type.title, { color: c.strong, flex: 1 }]}>
             {`#${p.id}`}
@@ -89,13 +180,13 @@ function CardSheet({ p, onClose, onNext }: { p: Proposal; onClose: () => void; o
           {/* Focus moves here after a decision. */}
           <IconButton ref={closeRef} variant="filled" name="close" label="Close" onPress={onClose} />
         </View>
-        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ gap: space.md, paddingHorizontal: space.gutter, paddingTop: space.xs, paddingBottom: space.xl }}>
+        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1, gap: space.md, paddingHorizontal: space.gutter, paddingTop: space.xs, paddingBottom: inline ? space.lg : space.xl }}>
           <View style={{ gap: space.xs }}>
             <View style={st.kind}>
               <Icon name={ICON[kind]} size={18} color={c.muted} />
               <Text style={[type.caption, font('500'), { color: c.muted }]}>{cap(kindWord(p))}</Text>
             </View>
-            <Text accessibilityRole="header" style={[type.headline, { color: c.strong }]}>{subject(p)}</Text>
+            <Text ref={subjRef} accessibilityRole="header" style={[type.headline, { color: c.strong }]}>{subject(p)}</Text>
           </View>
           {/* The daemon's card, every line in order: what /ok signs. Dimmed by its fill, never its text. */}
           <View style={[st.card, dead && kit.dim]}>
@@ -105,52 +196,32 @@ function CardSheet({ p, onClose, onNext }: { p: Proposal; onClose: () => void; o
             </View>
             {shown.lines.map((l, i) => <Line key={i} l={l} dim={dead} />)}
           </View>
-          {!done && (
-            <View style={{ gap: space.sm, paddingHorizontal: space.xs }}>
-              <Muted>Approving asks for your fingerprint, face or screen lock. Denying needs none and tells the agent no.</Muted>
-              {p.once && <Muted>{`Approve once: ${onceHint.charAt(0).toLowerCase() + onceHint.slice(1)}.`}</Muted>}
-            </View>
-          )}
+          {/* Pushed down onto the buttons, in line with the card's text. */}
+          <View style={{ marginTop: 'auto', gap: space.md }}>
+            {!done && (
+              <View style={{ gap: space.sm, paddingHorizontal: space.lg }}>
+                <Muted>{sched ? 'Approving asks for your fingerprint, face or screen lock. Cancelling needs none.' : 'Approving asks for your fingerprint, face or screen lock. Denying needs none and tells the agent no.'}</Muted>
+                {p.once && <Muted>{`Approve once: ${onceHint.charAt(0).toLowerCase() + onceHint.slice(1)}.`}</Muted>}
+              </View>
+            )}
+            {inline && <View style={{ gap: 10, paddingTop: space.sm }}>{foot}</View>}
+          </View>
         </ScrollView>
-        <View style={st.foot}>
-          {/* Content scrolling under the pinned footer fades out instead of being cut. */}
-          <Svg aria-hidden pointerEvents="none" style={st.fade} width="100%" height={space.xl}>
-            <Defs>
-              <LinearGradient id="approvalsFade" x1="0" y1="0" x2="0" y2="1">
-                <Stop offset="0" stopColor={c.bg} stopOpacity={0} />
-                <Stop offset="1" stopColor={c.bg} stopOpacity={1} />
-              </LinearGradient>
-            </Defs>
-            <Rect x="0" y="0" width="100%" height="100%" fill="url(#approvalsFade)" />
-          </Svg>
-          {done ? (
-            <>
-              <View accessibilityRole="alert" style={st.result}>
-                <View style={[st.badge, { backgroundColor: done === 'ok' || done === 'once' ? c.accentSoft : c.raised }]}>
-                  <Icon name={done === 'ok' || done === 'once' ? 'check' : 'close'} size={20} color={done === 'ok' || done === 'once' ? c.accent : c.text} />
-                </View>
-                <View style={{ flex: 1, gap: 2 }}>
-                  <Text style={[type.title, font('600'), { color: c.strong }]}>{RESULT[done]}</Text>
-                  {note ? <Text selectable style={[type.small, { color: c.muted }]}>{note}</Text> : null}
-                </View>
-              </View>
-              {next && <Button primary title={`Next: #${next.id}`} onPress={() => onNext(next)} style={{ minHeight: 52 }} />}
-              <Button title="Back to approvals" onPress={onClose} />
-            </>
-          ) : (
-            <>
-              {changed && !stale && <Note style={st.note}>{now ? 'This card changed. Close it and open it again to read the new one.' : 'This card was handled elsewhere or expired.'}</Note>}
-              <Note style={st.note}>{note}</Note>
-              <Button primary icon="check" title="Approve" disabled={off} onPress={() => void act('ok')} label="Approve" hint="Asks for your fingerprint, face or screen lock" style={{ minHeight: 52 }} />
-              <View style={{ flexDirection: stack ? 'column' : 'row', gap: 10 }}>
-                <Button title="Approve once" style={stack ? undefined : { flex: 1 }} hidden={!p.once} disabled={off} onPress={() => void act('once')} hint={onceHint} />
-                <Button danger icon="close" title="Deny" style={stack ? undefined : { flex: 1 }} disabled={off} onPress={() => void act('no')} />
-              </View>
-              {/* Its own row: three side by side truncate below ~430 wide. */}
-              <Button title="Cancel it" hidden={p.status !== 'scheduled'} disabled={off} onPress={() => void act('cancel')} />
-            </>
-          )}
-        </View>
+        {!inline && (
+          <View style={st.foot}>
+            {/* Content scrolling under the pinned footer fades out instead of being cut. */}
+            <Svg aria-hidden pointerEvents="none" style={st.fade} width="100%" height={space.xl}>
+              <Defs>
+                <LinearGradient id="approvalsFade" x1="0" y1="0" x2="0" y2="1">
+                  <Stop offset="0" stopColor={c.bg} stopOpacity={0} />
+                  <Stop offset="1" stopColor={c.bg} stopOpacity={1} />
+                </LinearGradient>
+              </Defs>
+              <Rect x="0" y="0" width="100%" height="100%" fill="url(#approvalsFade)" />
+            </Svg>
+            {foot}
+          </View>
+        )}
       </SafeAreaView>
     </Modal>
   );
@@ -169,12 +240,15 @@ const st = StyleSheet.create({
   empty: { width: 72, height: 72, borderRadius: 36, backgroundColor: c.panel, justifyContent: 'center', alignItems: 'center', marginBottom: space.lg },
 });
 
-// After the sheet closes, focus goes back to the row that opened it (web; native's Modal returns it itself).
+// After the sheet closes, focus goes back to the row that opened it, else another row, else the
+// screen's title (web; native's Modal returns it itself).
 const refocus = (id: number) => {
   if (Platform.OS !== 'web') return;
   setTimeout(() => {
     const q = (sel: string) => document.querySelector<HTMLElement>(sel);
-    (q(`[aria-label^="Approval ${id},"]`) ?? q(`[aria-label^="Scheduled approval ${id},"]`) ?? q('[aria-label^="Approval "]'))?.focus();
+    const row = q(`[aria-label^="Approval ${id},"]`) ?? q(`[aria-label^="Scheduled approval ${id},"]`) ?? q('[aria-label^="Approval "]') ?? q('[aria-label^="Scheduled approval "]');
+    if (row) row.focus();
+    else focusOn(q('h1, [role="heading"][aria-level="1"]'));
   }, 50);
 };
 
@@ -182,6 +256,7 @@ export function Approvals({ v }: { v: V }) {
   const [open, setOpen] = useState<Proposal | null>(null);
   const [gone, setGone] = useState('');
   const [refreshing, setRefreshing] = useState(false);
+  const now = useNow(v.proposals);
   useEffect(() => {
     // A notification tap names a card: open it once the list has it; if the fresh list lacks it, say so.
     const id = v.held;
@@ -223,11 +298,11 @@ export function Approvals({ v }: { v: V }) {
                   <Row
                     key={p.id}
                     icon={ICON[kindOf(p)]}
-                    iconColor={soon(p) ? c.warn : c.text}
+                    iconColor={soon(p, now) ? c.warn : c.text}
                     title={subject(p)}
-                    subtitle={`#${p.id} · ${expires(p)}`}
-                    subtitleColor={soon(p) ? c.warn : undefined}
-                    label={`Approval ${p.id}, ${kindWord(p)}: ${subject(p)}, ${expires(p, true)}`}
+                    subtitle={`#${p.id} · ${expires(p, now)}`}
+                    subtitleColor={soon(p, now) ? c.warn : undefined}
+                    label={`Approval ${p.id}, ${kindWord(p)}: ${subject(p)}, ${expires(p, now, true)}`}
                     chevron
                     onPress={() => setOpen(p)}
                   />
@@ -248,7 +323,7 @@ export function Approvals({ v }: { v: V }) {
           )}
         </ScrollView>
       )}
-      {open && <CardSheet key={open.id} p={open} onClose={() => { setOpen(null); refocus(open.id); }} onNext={setOpen} />}
+      {open && <CardSheet key={open.id} p={open} v={v} now={now} onClose={() => { setOpen(null); refocus(open.id); }} onNext={setOpen} />}
     </View>
   );
 }

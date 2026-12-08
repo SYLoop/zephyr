@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Linking, Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import { Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { blocks, Block, Span } from '../markdown';
 import { c, font, mono, radius, type } from '../theme';
@@ -60,16 +60,17 @@ function Bullet({ level, n, w = IND }: { level: number; n?: number; w?: number }
 function Table({ head, rows }: { head: Span[][]; rows: Span[][][] }) {
   const [w, setW] = useState(0); // the reply column's width, measured: a sideways scroll has no width to fill by itself
   const cell = (spans: Span[], j: number, bold: boolean) => (
-    <View key={j} style={{ flex: 1, minWidth: 120, paddingVertical: 8, paddingHorizontal: 12, borderLeftWidth: j ? 1 : 0, borderLeftColor: c.line }}>
+    <View key={j} style={{ flex: 1, minWidth: 120, paddingVertical: 8, paddingLeft: j ? 12 : 0, paddingRight: 12 }}>
       <Spans spans={spans} style={{ ...type.small, ...(bold ? { ...font('600'), color: c.strong } : null) }} />
     </View>
   );
   return (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} onLayout={(e) => setW(e.nativeEvent.layout.width)}>
-      <View style={{ width: Math.max(w, head.length * 120), borderColor: c.line, borderWidth: 1, borderRadius: radius.md, overflow: 'hidden' }}>
-        <View style={{ flexDirection: 'row', backgroundColor: c.panel }}>{head.map((h, j) => cell(h, j, true))}</View>
+      {/* A light grid: no box and no vertical rules, the header underlined, hairlines between rows; text on the reply's edge. */}
+      <View style={{ width: Math.max(w, head.length * 120) }}>
+        <View style={{ flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: c.line }}>{head.map((h, j) => cell(h, j, true))}</View>
         {rows.map((r, i) => (
-          <View key={i} style={{ flexDirection: 'row', borderTopWidth: 1, borderTopColor: c.line }}>{r.map((x, j) => cell(x, j, false))}</View>
+          <View key={i} style={{ flexDirection: 'row', borderTopWidth: i ? StyleSheet.hairlineWidth : 0, borderTopColor: c.line }}>{r.map((x, j) => cell(x, j, false))}</View>
         ))}
       </View>
     </ScrollView>

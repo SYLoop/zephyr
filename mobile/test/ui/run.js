@@ -238,6 +238,8 @@ fs.mkdirSync(SHOTS, { recursive: true });
     const sheet = page.getByRole('dialog', { name: 'Approval 7' });
     await sheet.getByRole('heading', { name: 'echo to file' }).waitFor();
     await page.waitForTimeout(500);
+    // A card opens on its subject, not on Close.
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'echo to file', 'the sheet opens with focus on the subject');
     // Every line of the signed card, in order, label and value apart; no countdown in the card.
     const text = await sheet.innerText();
     let at = -1;
@@ -252,16 +254,19 @@ fs.mkdirSync(SHOTS, { recursive: true });
     await get('/__test/propose', { id: 6, summary: 'also waiting', card: 'run #6: exec\nwhat: true' });
     const before = (await get('/__test/state')).keys[0].count;
     await btn('Approve').click();
-    await page.getByText('approved #7').waitFor();
+    await page.getByText('Approved', { exact: true }).waitFor();
+    // What happens next, not the daemon's bare `approved #7` again.
+    await page.getByText('zephyr runs it now; the result comes back in chat.', { exact: true }).waitFor();
+    assert.equal(await page.getByText('approved #7').count(), 0, 'the bare reply is not repeated under Approved');
     let s = await get('/__test/state');
     assert.deepEqual(s.decided, [{ id: 7, verb: 'ok', signed: true }]);
     assert.ok(s.keys[0].count > before, 'sign counter grew');
     await shot('09-approved');
     // another card still waits: Next opens it (then deny it, so nothing waits below)
-    await btn('Next: #6').click();
+    await btn('Next approval: also waiting').click();
     await page.getByText('#6 ·', { exact: false }).first().waitFor();
     await btn('Deny').click();
-    await page.getByText('denied #6').waitFor();
+    await page.getByText('The agent was told no.', { exact: true }).waitFor();
     await btn('Close').click();
     await page.getByText('nothing waits for you').waitFor();
     step('approve: web_challenge -> signed assertion verified by the stub -> card resolved, counter grew');
@@ -270,7 +275,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
     await get('/__test/propose', { id: 8, summary: 'second', card: 'run #8: exec\nwhat: rm -rf nothing' });
     await page.getByRole('button', { name: /^Approval 8, command: second, / }).click();
     await btn('Deny').click();
-    await page.getByText('denied #8').waitFor();
+    await page.getByText('The agent was told no.', { exact: true }).waitFor();
     s = await get('/__test/state');
     assert.deepEqual(s.decided[2], { id: 8, verb: 'no', signed: false });
     await btn('Close').click();
@@ -295,20 +300,41 @@ fs.mkdirSync(SHOTS, { recursive: true });
     await expiring.waitFor();
     assert.ok((await expiring.innerText()).includes('expires soon'), 'the row of a card expiring in 120 s says expires soon');
     await shot('10b-approvals-expiring');
+    // The time left counts down by itself, every second under 2 minutes.
+    await expiring.getByText('expires soon, in 1m', { exact: false }).waitFor({ timeout: 5000 });
     await expiring.click();
+    // Offline, nothing can be decided: the buttons wait for the connection.
+    await get('/__test/drop');
+    await page.getByText('Waiting for the connection', { exact: true }).waitFor();
+    assert.equal(await btn('Approve').isDisabled(), true, 'Approve is disabled offline');
+    await page.waitForTimeout(500); // the sheet's slide
+    await shot('10c-approval-offline');
+    await get('/__test/allow');
+    await page.getByText('Waiting for the connection', { exact: true }).waitFor({ state: 'hidden', timeout: 15000 });
+    assert.equal(await btn('Approve').isDisabled(), false, 'Approve is back once linked');
     await btn('Close').click();
     await page.waitForFunction(() => (document.activeElement?.getAttribute('aria-label') || '').startsWith('Approval 30, '));
     await expiring.click();
     await btn('Deny').click();
-    await page.getByText('denied #30').waitFor();
+    await page.getByText('The agent was told no.', { exact: true }).waitFor();
     await btn('Close').click();
     await page.getByText('nothing waits for you').waitFor();
+    // Closing the last card leaves focus on the screen's title.
+    await page.waitForFunction(() => document.activeElement?.getAttribute('role') === 'heading' && document.activeElement.textContent === 'Approvals');
     step('approvals: a card expiring in 120 s shows expires soon in its row');
 
     // ---- a scheduled card sits under its own heading ----
-    await get('/__test/propose', { id: 20, summary: 'later', card: 'run #20: exec\nwhat: date', status: 'scheduled' });
+    await get('/__test/propose', { id: 20, summary: 'later', card: 'run #20: exec\nwhat: date', status: 'scheduled', due_at: Math.floor(Date.now() / 1000) + 3600 });
     await go('Approvals');
     await page.getByText('Scheduled', { exact: true }).first().waitFor();
+    // Its sheet says what the buttons do to a delayed card, and offers Cancel it in Deny's place.
+    await page.getByRole('button', { name: /^Scheduled approval 20, / }).click();
+    await page.getByText(/^Goes by itself at .+\. Approve runs it now; Cancel it stops it\.$/).waitFor();
+    assert.equal(await btn('Deny').count(), 0, 'a scheduled card offers Cancel it, not Deny');
+    await btn('Cancel it').waitFor();
+    await page.waitForTimeout(500); // the sheet's slide
+    await shot('10d-approval-scheduled');
+    await btn('Close').click();
     await go('Chat');
     step('approvals: Next: #N opens the other waiting card; scheduled card under Scheduled');
 
@@ -324,12 +350,15 @@ fs.mkdirSync(SHOTS, { recursive: true });
     // ---- activity + settings render ----
     await go('Activity');
     await page.getByText('bash ls ran').waitFor();
-    await page.getByText('tool main', { exact: true }).waitFor(); // the daemon's line, split into what and text
+    await page.getByText('Tool · main chat', { exact: true }).waitFor(); // the daemon's line, split into what (in words) and text
+    await page.getByText('Setting changed', { exact: true }).waitFor();
     await page.getByText('daily review').waitFor();
     await shot('11-activity');
     await go('Settings');
     await page.getByText('This build has no notifications', { exact: true }).waitFor();
     await page.getByText('Set by you', { exact: true }).waitFor(); // the daemon's source in plain words
+    await page.getByText('Balanced', { exact: true }).waitFor(); // a choice in sentence case
+    await page.getByText('Change these by asking zephyr in chat.', { exact: true }).waitFor();
     await shot('12-settings');
     // Forget this phone asks first; dismissing it keeps the phone signed in.
     let asked = 0;
@@ -361,6 +390,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
     await get('/__test/expire');
     await page.getByRole('button', { name: 'Sign in', exact: true }).waitFor({ timeout: 20000 });
     await shot('14-signin');
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Sign in', 'sign-in starts focused on Sign in');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await btn('Open menu').waitFor();
     s = await get('/__test/state');
@@ -368,6 +398,18 @@ fs.mkdirSync(SHOTS, { recursive: true });
     await go('Chat');
     await page.getByText('not connected; trying again').waitFor({ state: 'hidden', timeout: 15000 });
     step('sign-in: lapsed cookie -> login ceremony signed with the same key');
+
+    // ---- a short window: the button follows the fields instead of covering them ----
+    {
+      const c3 = await browser.newContext({ viewport: { width: 320, height: 640 }, deviceScaleFactor: 2 });
+      const p3 = await c3.newPage();
+      await p3.goto(`http://${stub.host}/`);
+      const name = await p3.getByLabel('Name for this phone').boundingBox();
+      const add = await p3.getByRole('button', { name: 'Add this phone', exact: true }).boundingBox();
+      assert.ok(name && add && add.y > name.y + name.height, `320x640: Add this phone sits after the fields (${name && name.y}, ${add && add.y})`);
+      await c3.close();
+      step('setup at 320x640: the button scrolls after the fields');
+    }
 
     // ---- narrow and tall viewports: enrol again, long history, no horizontal overflow ----
     for (const [label, width, height] of [['narrow', 360, 740], ['tall', 390, 844]]) {

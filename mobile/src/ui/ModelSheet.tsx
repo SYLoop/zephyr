@@ -1,10 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Text, View } from 'react-native';
 import { clean } from '../markdown';
 import { said } from '../api';
 import { session } from '../session';
 import { c, type } from '../theme';
 import { Sheet, SheetRow } from './kit';
+import { useArrows } from './Menu';
 
 type Account = { name: string | null; model: string | null; models: string[] };
 
@@ -13,6 +14,8 @@ export function ModelSheet({ open, current, busy, onClose }: { open: boolean; cu
   const [accounts, setAccounts] = useState<Account[] | null>(null);
   const [err, setErr] = useState('');
   const [chosen, setChosen] = useState<string | null>(null);
+  const group = useRef<View>(null);
+  useArrows(open, group, 'radio');
   useEffect(() => {
     if (!open) return;
     let live = true;
@@ -42,14 +45,19 @@ export function ModelSheet({ open, current, busy, onClose }: { open: boolean; cu
     <Sheet open={open} onClose={onClose} title="Model" closeLabel="Close model sheet" sub={busy ? 'Applies after the current reply.' : undefined}>
       {!accounts && !err && <ActivityIndicator accessibilityLabel="loading models" color={c.muted} style={{ height: 52 }} />}
       {!!err && <Text style={[type.small, { color: c.muted, paddingHorizontal: 24, paddingVertical: 12 }]}>{err}</Text>}
-      {accounts?.map((a, i) => (
-        <View key={i}>
-          {accounts.length > 1 && !!a.name && <Text style={[type.section, { color: c.muted, paddingHorizontal: 24, paddingTop: 16, paddingBottom: 4 }]}>{clean(a.name)}</Text>}
-          {a.models.map((m) => (
-            <SheetRow key={m} role="radio" title={clean(m)} selected={chosen ? m === chosen : m === current} onPress={() => pick(m)} />
+      {/* One radio group over every account's models; arrows move between them (useArrows). */}
+      {accounts && (
+        <View ref={group} accessibilityRole="radiogroup" aria-label="Model">
+          {accounts.map((a, i) => (
+            <View key={i}>
+              {accounts.length > 1 && !!a.name && <Text style={[type.section, { color: c.muted, paddingHorizontal: 24, paddingTop: 16, paddingBottom: 4 }]}>{clean(a.name)}</Text>}
+              {a.models.map((m) => (
+                <SheetRow key={m} role="radio" title={clean(m)} selected={chosen ? m === chosen : m === current} onPress={() => pick(m)} />
+              ))}
+            </View>
           ))}
         </View>
-      ))}
+      )}
     </Sheet>
   );
 }

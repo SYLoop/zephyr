@@ -97,7 +97,10 @@ export function notice(raw: string, command = ''): Notice {
     return { text: 'Last exchange undone. Files it changed stay changed (see /rollback).', short: true };
   }
   if (cmd && t.startsWith(cmd + ' ')) t = t.slice(cmd.length + 1);
-  return { text: t, short: !t.includes('\n') && t.length <= 80 };
+  const short = !t.includes('\n') && t.length <= 80;
+  // A short reply reads as a caption: its first letter capitalised (not zephyr's own name), its words kept.
+  if (short && !/^zephyr\b/.test(t)) t = t.charAt(0).toUpperCase() + t.slice(1);
+  return { text: t, short };
 }
 
 const HEADING = /^\s{0,3}(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/;

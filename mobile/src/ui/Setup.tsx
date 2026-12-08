@@ -1,6 +1,6 @@
 import * as Linking from 'expo-linking';
 import React, { useEffect, useState } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, Text, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { checkHost, cleanHost, sentence } from '../api';
 import { availability } from '../keystore';
 import { session, View as V } from '../session';
@@ -53,7 +53,7 @@ const Step = ({ n, children }: { n: number; children: React.ReactNode }) => (
 type Field = 'host' | 'code';
 /** Which field a daemon or network error is about: an unreachable host to the address, a refused code to the code. */
 const fieldOf = (note: string): Field | null =>
-  /^can't reach|fetch|network|resolve|timed? ?out/i.test(note) ? 'host' : /code/i.test(note) ? 'code' : null;
+  /^can't reach|fetch|network|resolve|timed? ?out|isn't zephyr|zephyr running/i.test(note) ? 'host' : /code/i.test(note) ? 'code' : null;
 
 export function Setup({ v }: { v: V }) {
   const [host, setHost] = useState(v.host);
@@ -74,6 +74,8 @@ export function Setup({ v }: { v: V }) {
     return () => sub.remove();
   }, []);
   const lock = availability();
+  // A short window (320x640) cannot pin the button and still show the fields: it follows them instead.
+  const pinned = useWindowDimensions().height >= 700;
   const note = v.note === past ? '' : sentence(v.note);
   const at = note ? fieldOf(note) : null;
   const err = { host: mine.host || (at === 'host' ? note : undefined), code: mine.code || (at === 'code' ? note : undefined) };
@@ -93,6 +95,13 @@ export function Setup({ v }: { v: V }) {
     setPast('');
     void session.enrol(host, code, name);
   };
+  const footer = (
+    <View style={{ paddingTop: space.md, paddingBottom: pinned ? space.lg : 0, gap: space.md }}>
+      {lock !== 'ready' && <Note style={{ marginVertical: 0 }}>{lock === 'none_enrolled' ? 'Set a passcode or screen lock in this phone\'s settings first; the passkey needs one.' : 'This phone cannot verify you with a fingerprint, face or screen lock.'}</Note>}
+      <Note style={{ marginVertical: 0 }}>{general}</Note>
+      <Button primary title={v.busy ? 'Adding…' : 'Add this phone'} label="Add this phone" disabled={v.busy || lock === 'none'} onPress={go} />
+    </View>
+  );
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <ScrollView contentContainerStyle={[column, { paddingTop: space.x3, paddingBottom: space.xxl }]} keyboardShouldPersistTaps="handled">
@@ -116,19 +125,20 @@ export function Setup({ v }: { v: V }) {
             placeholder="e.g. phone" autoCapitalize="none" autoCorrect={false} returnKeyType="go" onSubmitEditing={go} />
         </View>
         <Muted style={{ marginTop: space.lg, marginLeft: 4 }}>Your phone must be on your tailnet in the Tailscale app.</Muted>
+        {!pinned && footer}
       </ScrollView>
       {/* Pinned: the button is on screen whatever the form's length, and rides above the keyboard. */}
-      <View style={[column, { paddingTop: space.md, paddingBottom: space.lg, gap: space.md }]}>
-        {lock !== 'ready' && <Note style={{ marginVertical: 0 }}>{lock === 'none_enrolled' ? 'Set a passcode or screen lock in this phone\'s settings first; the passkey needs one.' : 'This phone cannot verify you with a fingerprint, face or screen lock.'}</Note>}
-        <Note style={{ marginVertical: 0 }}>{general}</Note>
-        <Button primary title={v.busy ? 'Adding…' : 'Add this phone'} label="Add this phone" disabled={v.busy || lock === 'none'} onPress={go} />
-      </View>
+      {pinned && <View style={column}>{footer}</View>}
     </KeyboardAvoidingView>
   );
 }
 
 export function SignIn({ v }: { v: V }) {
   useEffect(() => announce(v.note), [v.note]);
+  // The one thing to do here: the keyboard starts on it (web; Button takes no ref).
+  useEffect(() => {
+    if (Platform.OS === 'web') document.querySelector<HTMLElement>('[aria-label="Sign in"]')?.focus();
+  }, []);
   return (
     // The block sits in the middle of the screen, a little above centre.
     <ScrollView contentContainerStyle={[column, { flexGrow: 1, justifyContent: 'center', paddingTop: space.x3, paddingBottom: space.x5 * 2 }]}>

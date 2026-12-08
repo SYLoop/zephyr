@@ -120,11 +120,13 @@ describe('notices', () => {
     expect(notice('[zephyr] new conversation now; memory and rules are kept', '/new')).toEqual({ text: 'New conversation', short: true, kind: 'new' });
     expect(notice('[zephyr] undone; sending your last message again as #12', '/retry').text).toBe('Sending your last message again');
   });
-  it('anything else stays word for word, long replies in full', () => {
+  it('anything else keeps its words (a short one capitalised), long replies in full', () => {
     const help = '[zephyr] commands:\n/new starts over\n/undo takes back';
     expect(notice(help, '/help')).toEqual({ text: 'commands:\n/new starts over\n/undo takes back', short: false });
-    expect(notice('[zephyr] paused; /resume first')).toEqual({ text: 'paused; /resume first', short: true });
-    expect(notice('[zephyr] /usage failed: x', '/usage')).toEqual({ text: 'failed: x', short: true });
+    expect(notice('[zephyr] paused; /resume first')).toEqual({ text: 'Paused; /resume first', short: true });
+    expect(notice('[zephyr] /usage failed: x', '/usage')).toEqual({ text: 'Failed: x', short: true });
+    expect(notice('[zephyr] unknown command /foo; try /help', '/foo')).toEqual({ text: 'Unknown command /foo; try /help', short: true });
+    expect(notice('[zephyr] zephyr is paused').text).toBe('zephyr is paused');
     expect(notice('[zephyr] undone: the agent no longer sees your last 3 messages or their replies; files it changed stay changed (see /rollback)', '/undo 3').short).toBe(false);
   });
 });

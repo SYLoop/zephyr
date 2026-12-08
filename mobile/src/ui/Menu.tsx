@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { Alert, Animated, Modal, Platform, Pressable, Text, View } from 'react-native';
+import { Alert, Animated, Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { session } from '../session';
 import { BAR, c, elevation, motion, type } from '../theme';
@@ -81,6 +81,32 @@ export function useModal(box: React.RefObject<View | null>, on: boolean, initial
 }
 
 /**
+ * The menu and radio group keys (web): Up/Down (and Left/Right for radios) move between the `role`
+ * items inside `box`, wrapping; Home and End jump. Moves focus only: a radio is checked by Enter or Space.
+ */
+export function useArrows(on: boolean, box: React.RefObject<View | null>, role: 'menuitem' | 'radio') {
+  useEffect(() => {
+    if (!on || Platform.OS !== 'web') return;
+    const keys = (e: KeyboardEvent) => {
+      const el = box.current as unknown as HTMLElement | null;
+      const radio = role === 'radio';
+      const fwd = e.key === 'ArrowDown' || (radio && e.key === 'ArrowRight');
+      const back = e.key === 'ArrowUp' || (radio && e.key === 'ArrowLeft');
+      if (!el || !(fwd || back || e.key === 'Home' || e.key === 'End')) return;
+      const items = Array.from(el.querySelectorAll<HTMLElement>(`[role="${role}"]`));
+      const i = items.indexOf(document.activeElement as HTMLElement);
+      const n = items.length;
+      if (!n || (radio && i < 0)) return; // a radio group only steers focus already inside it
+      const to = e.key === 'Home' ? 0 : e.key === 'End' ? n - 1 : fwd ? (i + 1) % n : (i - 1 + n) % n;
+      e.preventDefault();
+      items[to]?.focus();
+    };
+    document.addEventListener('keydown', keys);
+    return () => document.removeEventListener('keydown', keys);
+  }, [on, box, role]);
+}
+
+/**
  * A Modal on native; on the web a fixed layer instead, made modal by useModal. react-native-web's
  * Modal traps focus, and two of them overlapping (the model sheet fading out as this menu opens) left
  * a trap behind that kept every key away from the composer. Escape (useEscape) closes the web layer.
@@ -119,22 +145,7 @@ export function Menu({ open, paused, onClose, fresh }: { open: boolean; paused: 
     show.setValue(0);
     Animated.timing(show, { toValue: 1, duration: motion.fast, useNativeDriver: Platform.OS !== 'web' }).start();
   }, [open, show]);
-  // The menu pattern's keys: arrows move between items (wrapping), Home and End jump.
-  useEffect(() => {
-    if (!open || Platform.OS !== 'web') return;
-    const keys = (e: KeyboardEvent) => {
-      const el = list.current as unknown as HTMLElement | null;
-      if (!el || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
-      const items = Array.from(el.querySelectorAll<HTMLElement>('[role="menuitem"]'));
-      const i = items.indexOf(document.activeElement as HTMLElement);
-      const n = items.length;
-      const to = e.key === 'Home' ? 0 : e.key === 'End' ? n - 1 : e.key === 'ArrowDown' ? (i + 1) % n : (i - 1 + n) % n;
-      e.preventDefault();
-      items[to]?.focus();
-    };
-    document.addEventListener('keydown', keys);
-    return () => document.removeEventListener('keydown', keys);
-  }, [open]);
+  useArrows(open, list, 'menuitem');
   const rows: [IconName, string, string][] = [
     ...(fresh ? [['edit', 'New chat', '/new'] as [IconName, string, string]] : []),
     ['compact', 'Compact conversation', '/compact'],
@@ -152,8 +163,8 @@ export function Menu({ open, paused, onClose, fresh }: { open: boolean; paused: 
   };
   return (
     <Layer open={open} onClose={onClose} label="More options">
-      {/* The backdrop is for touch; keyboards close with Escape, so it is not a Tab stop. */}
-      <Pressable accessibilityLabel="Close options" focusable={false} onPress={onClose} style={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0 }} />
+      {/* The backdrop is for touch; keyboards close with Escape, so it is not a Tab stop (react-native-web reads tabIndex, not focusable). */}
+      <Pressable accessibilityLabel="Close options" tabIndex={-1} onPress={onClose} style={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0 }} />
       <Animated.View
         ref={list}
         accessibilityRole="menu"
@@ -169,7 +180,7 @@ export function Menu({ open, paused, onClose, fresh }: { open: boolean; paused: 
       >
         {rows.map(([icon, label, cmd]) => (
           <React.Fragment key={cmd}>
-            {cmd === '/undo' && <View importantForAccessibility="no" style={{ height: 6, marginVertical: 6, backgroundColor: c.pressed }} />}
+            {cmd === '/undo' && <View importantForAccessibility="no" style={{ height: StyleSheet.hairlineWidth, marginVertical: 6, backgroundColor: c.rimTop }} />}
             <Pressable
               accessibilityRole="menuitem"
               accessibilityLabel={label}
