@@ -43,7 +43,7 @@ env:
   CARGO_TERM_COLOR: never
 jobs:
   plan:
-    runs-on: ${{ vars.ZEPHYR_CI == 'hosted' && 'ubuntu-latest' || 'zephyr-local' }}
+    runs-on: ${{ (vars.ZEPHYR_CI == 'hosted' || github.event.pull_request.head.repo.fork == true) && 'ubuntu-latest' || 'zephyr-local' }}
     timeout-minutes: 5
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
@@ -71,7 +71,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.skip == ''
     name: ${{ matrix.check }} (${{ matrix.runner }})
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ github.event.pull_request.head.repo.fork == true && 'ubuntu-latest' || matrix.runner }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -106,7 +106,7 @@ jobs:
   rescue:
     needs: [plan, check]
     if: ${{ !cancelled() && needs.plan.outputs.rescue == 'true' && needs.check.result == 'failure' }}
-    runs-on: zephyr-local
+    runs-on: ${{ github.event.pull_request.head.repo.fork == true && 'ubuntu-latest' || 'zephyr-local' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -129,7 +129,7 @@ jobs:
     needs: [plan, check, rescue]
     # A superseded run, cancelled, posts no failed ci-ok.
     if: ${{ !cancelled() }}
-    runs-on: ${{ vars.ZEPHYR_CI == 'hosted' && 'ubuntu-latest' || 'zephyr-local' }}
+    runs-on: ${{ (vars.ZEPHYR_CI == 'hosted' || github.event.pull_request.head.repo.fork == true) && 'ubuntu-latest' || 'zephyr-local' }}
     timeout-minutes: 5
     steps:
       - run: |

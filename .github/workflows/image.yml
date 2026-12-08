@@ -1,5 +1,5 @@
 # Publishes ghcr.io/<this repository>:<version> and :latest for each v* tag (here
-# ghcr.io/yansigit/zephyr; a fork publishes to its own); `zephyr init` and `zephyr upgrade` pull it.
+# ghcr.io/syprods/zephyr; a fork publishes to its own); `zephyr init` and `zephyr upgrade` pull it.
 # The published tags are multi-arch (linux/amd64 + linux/arm64): on GitHub-hosted runners the
 # image job builds amd64, image-arm64 builds arm64 on an ARM runner, and the manifest job joins
 # the two under the plain tags. On zephyr-local (single-arch BuildKit) the image job keeps the

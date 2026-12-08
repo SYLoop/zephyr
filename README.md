@@ -2,9 +2,9 @@
 
 An always-on personal agent runtime written in Rust that runs in a single Docker container on your own machine, reaches you over your chat channels, and puts approval gates in front of consequential actions. You own the agent. You own the data. You own the machine.
 
-[![CI](https://github.com/yansigit/zephyr/actions/workflows/ci.yml/badge.svg)](https://github.com/yansigit/zephyr/actions/workflows/ci.yml)
+[![CI](https://github.com/SYProds/zephyr/actions/workflows/ci.yml/badge.svg)](https://github.com/SYProds/zephyr/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Release](https://img.shields.io/github/v/release/yansigit/zephyr)](https://github.com/yansigit/zephyr/releases)
+[![Release](https://img.shields.io/github/v/release/SYProds/zephyr)](https://github.com/SYProds/zephyr/releases)
 
 ![Zephyr at work: checking the morning mail, drafting replies, and waiting for an /ok before sending the summary](docs/assets/zephyr-demo.webp)
 
@@ -47,7 +47,7 @@ New to the vocabulary? [docs/concepts.md](docs/concepts.md) explains the terms t
 ## Quick start
 
 ```sh
-git clone https://github.com/yansigit/zephyr.git
+git clone https://github.com/SYProds/zephyr.git
 cd zephyr
 deploy/install.sh        # puts the zephyr CLI in ~/.local/bin, then starts the setup wizard
 ```

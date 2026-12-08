@@ -22,7 +22,7 @@ done
 # Arguments for `zephyr init` with no init to give them to would be dropped.
 [ -n "$init" ] || [ $# -eq 0 ] || usage
 
-repo=${ZEPHYR_REPO:-ghcr.io/yansigit/zephyr}
+repo=${ZEPHYR_REPO:-ghcr.io/syprods/zephyr}
 container=${ZEPHYR_CONTAINER:-zephyr}
 bin=$HOME/.local/bin
 arch=$(uname -m)

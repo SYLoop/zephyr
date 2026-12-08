@@ -6,7 +6,7 @@ Please do **not** report security vulnerabilities through public GitHub issues, 
 
 Report vulnerabilities privately through either of these channels:
 
-- **GitHub Private Vulnerability Reporting:** [yansigit/zephyr/security/advisories/new](https://github.com/yansigit/zephyr/security/advisories/new)
+- **GitHub Private Vulnerability Reporting:** [SYProds/zephyr/security/advisories/new](https://github.com/SYProds/zephyr/security/advisories/new)
 - **Email:** [contact@sbyoon.com](mailto:contact@sbyoon.com)
 
 Include a clear description of the issue, affected component(s), reproduction steps or a proof of concept, and any suggested remediation.

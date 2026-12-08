@@ -57,7 +57,7 @@ if [ -n "$version" ]; then
   tag=v$version
   git rev-parse -q --verify "refs/tags/$tag" >/dev/null && die "$tag already exists"
   step "releasing $current -> $version"
-  # The CLI pulls ghcr.io/yansigit/zephyr:<crate version>, so the version and the tag move together.
+  # The CLI pulls ghcr.io/syprods/zephyr:<crate version>, so the version and the tag move together.
   sed -i "0,/^version = \"$current\"/s//version = \"$version\"/" Cargo.toml
   cargo update -q --workspace
   git commit -q -am "chore(release): $version"
@@ -65,7 +65,7 @@ if [ -n "$version" ]; then
   # Both or neither: a tag pushed without its commit on main (or the reverse) is half a release.
   git push --atomic -q origin main "$tag"
 
-  step "waiting for ghcr.io/yansigit/zephyr:$version (.github/workflows/image.yml, ~20 min)"
+  step "waiting for ghcr.io/syprods/zephyr:$version (.github/workflows/image.yml, ~20 min)"
   run=
   for _ in $(seq 60); do
     run=$(gh run list --workflow image.yml --branch "$tag" --limit 1 --json databaseId --jq '.[0].databaseId // empty')

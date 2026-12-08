@@ -1910,7 +1910,7 @@ fn packages_build_a_local_image_that_up_and_upgrade_run() {
         String::from_utf8_lossy(&out.stderr)
     );
     let calls = env.calls();
-    let release = format!("ghcr.io/yansigit/zephyr:{me}");
+    let release = format!("ghcr.io/syprods/zephyr:{me}");
     let build = at(&calls, &["docker", "build", "-t"], "zephyr-local:").expect("a build");
     assert!(calls[build][3].starts_with(&format!("zephyr-local:{me}-")));
     assert!(build < at(&calls, RM, "").unwrap(), "{calls:#?}");
@@ -3564,10 +3564,7 @@ fn upgrade_replaces_the_cli_from_the_newer_image_first() {
     assert_eq!(read(&env.dir.join("exec.log")), "upgrade 99.0.0\n");
     assert!(read(&cli).contains("exec.log"));
     let calls = env.calls();
-    find(
-        &calls,
-        &["docker", "pull", "ghcr.io/yansigit/zephyr:latest"],
-    );
+    find(&calls, &["docker", "pull", "ghcr.io/syprods/zephyr:latest"]);
     find(
         &calls,
         &[
@@ -3576,7 +3573,7 @@ fn upgrade_replaces_the_cli_from_the_newer_image_first() {
             "--rm",
             "--entrypoint",
             "cat",
-            "ghcr.io/yansigit/zephyr:99.0.0",
+            "ghcr.io/syprods/zephyr:99.0.0",
         ],
     );
     assert_eq!(at(&calls, RM, ""), None, "{calls:#?}");
@@ -3591,7 +3588,7 @@ fn upgrade_replaces_the_cli_from_the_newer_image_first() {
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(
         err.contains(&format!(
-            "docker run --rm --entrypoint cat ghcr.io/yansigit/zephyr:99.0.0 /usr/local/bin/zephyr > {}",
+            "docker run --rm --entrypoint cat ghcr.io/syprods/zephyr:99.0.0 /usr/local/bin/zephyr > {}",
             cli.display()
         )),
         "{err}"
@@ -3602,7 +3599,7 @@ fn upgrade_replaces_the_cli_from_the_newer_image_first() {
     let out = env.run_cli(&cli, &["upgrade"], &[vars[0], ("SHIM_PULL_FAIL", "1")]);
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr)
-        .contains("could not pull ghcr.io/yansigit/zephyr:latest"));
+        .contains("could not pull ghcr.io/syprods/zephyr:latest"));
     assert_eq!(at(&env.calls(), &["docker", "build"], ""), None);
     assert!(!env.zephyr(&["upgrade", "v1.2"]).status.success());
 }
@@ -3619,7 +3616,7 @@ fn default_image_is_the_owners_release() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let image = format!("ghcr.io/yansigit/zephyr:{}", env!("CARGO_PKG_VERSION"));
+    let image = format!("ghcr.io/syprods/zephyr:{}", env!("CARGO_PKG_VERSION"));
     let calls = env.calls();
     find(&calls, &["docker", "image", "inspect", &image]);
     assert_eq!(find(&calls, RUN).last(), Some(&image));
@@ -3672,7 +3669,7 @@ fn zephyr_repo_moves_the_image_and_keeps_the_gh_token_at_ghcr() {
     );
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(
-        err.contains("could not pull ghcr.io/yansigit/zephyr:latest"),
+        err.contains("could not pull ghcr.io/syprods/zephyr:latest"),
         "{err}"
     );
 }
@@ -3687,7 +3684,7 @@ fn the_image_workflow_tags_the_repository_it_runs_in() {
     assert!(yml.contains(r#"echo "image=ghcr.io/${GITHUB_REPOSITORY,,}""#));
     assert!(yml.contains("ZEPHYR_BUILD_REPO=${{ steps.v.outputs.image }}"));
     assert!(yml.contains("${{ steps.v.outputs.image }}:${{ steps.v.outputs.version }}"));
-    let tags = yml.lines().filter(|l| l.contains("ghcr.io/yansigit"));
+    let tags = yml.lines().filter(|l| l.contains("ghcr.io/syprods"));
     assert!(
         tags.clone().all(|l| l.trim_start().starts_with('#')),
         "{:?}",
@@ -4449,7 +4446,7 @@ fn upgrade_waits_backs_up_and_goes_back_only_with_a_backup() {
     )));
     find(
         &calls,
-        &["docker", "pull", &format!("ghcr.io/yansigit/zephyr:{me}")],
+        &["docker", "pull", &format!("ghcr.io/syprods/zephyr:{me}")],
     );
 
     // A failed backup stops it.
@@ -7545,7 +7542,7 @@ fn install_refuses_an_existing_install() {
 
 #[test]
 fn install_from_the_image_writes_the_cli_and_runs_init() {
-    let image = "ghcr.io/yansigit/zephyr:latest";
+    let image = "ghcr.io/syprods/zephyr:latest";
     // The image's `zephyr --version`, which the copied CLI (the shim's: `zephyr <tag>`) must say.
     let none = [("SHIM_NO_CONTAINER", "1"), ("SHIM_LATEST", "latest")];
     let env = Env::new("install-image");
