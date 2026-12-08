@@ -14,6 +14,7 @@ export type Proposal = {
   due_at?: number;
   once?: boolean;
   strong?: boolean;
+  kind?: string;
 };
 
 /** The card without its countdown, as the daemon sent it. The hash is of this exact text. */
@@ -21,18 +22,45 @@ export const signedText = (p: Proposal): string => String(p.signed !== undefined
 export const cardHash = (p: Proposal): string => hex(sha256(utf8(signedText(p))));
 export const firstLine = (card?: string): string => String(card || '').split('\n')[0];
 
-/** The sheet's body: the card text exactly, with "the agent says: …" set apart. */
-export function sheetParts(p: Proposal): { card: string; reason: string | null } {
-  const lines = signedText(p).split('\n');
-  const at = lines.findIndex((l) => l.startsWith('the agent says: '));
-  const reason = at >= 0 ? lines.splice(at, 1)[0] : null;
-  return { card: clean(lines.join('\n')), reason: reason === null ? null : clean(reason) };
+/**
+ * The sheet's body: every line of the signed card, in order, none dropped. A line the daemon
+ * starts with a label (`to: …`, `command: …`) splits into label and value for styling only;
+ * the rest (its `[zephyr] approve #N: …` head, the `/ok N · /no N` foot) stays one text.
+ */
+export type CardLine = { label?: string; value: string; code: boolean };
+const LABEL = /^([a-z][a-z ()'’]{0,39}): (.+)$/i;
+const CODE = new Set(['command', 'tool', 'what']);
+export function cardLines(p: Proposal): CardLine[] {
+  // A proposed command or setting is the stored command itself: code, never split.
+  const whole = p.kind === 'command' || p.kind === 'setting';
+  return clean(signedText(p)).split('\n').map((line) => {
+    const m = whole ? null : LABEL.exec(line);
+    return m ? { label: m[1], value: m[2], code: CODE.has(m[1].toLowerCase()) } : { value: line, code: whole };
+  });
 }
 
-export function span(secs: number): string {
+/** What a card is about, in one word for its icon and its accessible name. */
+export type Kind = 'message' | 'post' | 'payment' | 'command' | 'call' | 'browser' | 'other';
+export function kindOf(p: Proposal): Kind {
+  if (p.class === 'messages') return 'message';
+  if (p.class === 'posts') return 'post';
+  if (p.class === 'money' || p.kind === 'card') return 'payment';
+  if (p.kind === 'call') return 'call';
+  if (p.kind === 'wait') return 'browser';
+  if (p.kind === 'run' || p.kind === 'command' || p.class === 'run') return 'command';
+  return 'other';
+}
+const WORDS: Record<string, string> = { messages: 'message', posts: 'post', money: 'payment', run: 'command', pass: 'connector call', wait: 'browser', card: 'virtual card', call: 'phone call', command: 'command', setting: 'setting' };
+/** The class as a word: the daemon's class, or for `outbound` its kind. */
+export const kindWord = (p: Proposal): string =>
+  clean(WORDS[p.class && p.class !== 'outbound' ? p.class : p.kind || ''] || p.class || p.kind || 'card');
+/** The subject: the daemon's summary, else its card's first line without `[zephyr] approve #N: `. */
+export const subject = (p: Proposal): string =>
+  clean(p.summary || firstLine(signedText(p)).replace(/^\[zephyr\] \w+ #\d+: /, '') || `#${p.id}`);
+
+/** `23h`, or with `long` `23 hours` (for screen readers). */
+export function span(secs: number, long = false): string {
   const s = Math.max(0, Math.floor(secs));
-  if (s < 60) return s + 's';
-  if (s < 3600) return Math.floor(s / 60) + 'm';
-  if (s < 86400) return Math.floor(s / 3600) + 'h';
-  return Math.floor(s / 86400) + 'd';
+  const [n, u] = s < 60 ? [s, 'second'] : s < 3600 ? [Math.floor(s / 60), 'minute'] : s < 86400 ? [Math.floor(s / 3600), 'hour'] : [Math.floor(s / 86400), 'day'];
+  return long ? `${n} ${u}${n === 1 ? '' : 's'}` : n + u[0];
 }

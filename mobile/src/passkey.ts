@@ -25,7 +25,7 @@ export type Randomness = (n: number) => Uint8Array;
 /** Enrolment: the one-time code from `/web enrol phone`, then a new hardware key as the passkey. */
 export async function enrol(client: Client, code: string, name: string, random: Randomness): Promise<Identity> {
   const start = await client.http('POST', '/api/enrol/start', { code });
-  if (!start.ok) throw { message: start.body.error };
+  if (!start.ok) throw { message: start.body?.error || `${client.host} answered ${start.status}; is that your zephyr?` };
   const o = start.body.publicKey;
   // The key is made before the daemon hears of it; a refusal leaves an unused key we replace next time.
   const { x, y } = await keystore.createKey(alias(client.host));

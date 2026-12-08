@@ -44,8 +44,60 @@ export function inline(raw: string): Span[] {
     else spans.push({ t: 'italic', text: m[7] ?? m[8] });
     at = i + m[0].length;
   }
-  if (at < text.length) spans.push({ t: 'text', text: text.slice(at) });
+  if (at < text.length) {
+    // A streaming or stopped reply can end inside **bold** or `code`: the open span runs to the end, its marker unshown.
+    const m = /^([\s\S]*?)(?<![\w*`])(\*\*|`)(?=\S)([^*`]*?)\*?$/.exec(text.slice(at));
+    if (!m) spans.push({ t: 'text', text: text.slice(at) });
+    else {
+      if (m[1]) spans.push({ t: 'text', text: m[1] });
+      spans.push({ t: m[2] === '`' ? 'code' : 'bold', text: m[3] });
+    }
+  }
   return spans;
+}
+
+/** How a daemon notice shows: `short` a centred caption, else the daemon's text in full. `kind: 'new'` is `/new`'s. */
+export type Notice = { text: string; short: boolean; kind?: 'new' };
+
+// The known short replies, by command verb: the command alone, or the daemon's own words for it.
+const SAID: Record<string, (arg: string) => string> = {
+  new: () => 'New conversation',
+  pause: () => 'Paused',
+  resume: () => 'Resumed',
+  stop: () => 'Stopped',
+  compact: () => 'Conversation compacted',
+  undo: () => 'Last exchange undone',
+  retry: () => 'Sending your last message again',
+  model: (arg) => (arg ? `Model set to ${arg}` : ''),
+};
+const OWN: [RegExp, string][] = [
+  [/^new conversation\b/, 'new'],
+  [/^paused: messages wait in the inbox until \/resume$/, 'pause'],
+  [/^resumed$/, 'resume'],
+  [/^stopped$/, 'stop'],
+  [/^compacted$/, 'compact'],
+  [/^undone; sending your last message again as #\d+$/, 'retry'],
+];
+
+/**
+ * A daemon reply (`zephyr_reply`) for the transcript. `command` is the command's text as the daemon
+ * sends it (`/model x`). Known short replies become a plain sentence; anything else stays word for
+ * word (minus `[zephyr] ` and an echo of the command).
+ */
+export function notice(raw: string, command = ''): Notice {
+  let t = clean(raw).trim().replace(/^\[zephyr\]\s*/, '');
+  const cmd = clean(command).trim();
+  const [, verb = '', arg = ''] = /^\/(\w+)\s*(.*)$/.exec(cmd) || [];
+  const said = SAID[verb]?.(arg.trim());
+  if (said && (t === 'done' || t === cmd + ' done')) return { text: said, short: true, ...(verb === 'new' ? { kind: 'new' } : {}) };
+  for (const [re, v] of OWN) {
+    if (re.test(t)) return { text: SAID[v](''), short: true, ...(v === 'new' ? { kind: 'new' } : {}) };
+  }
+  if (/^undone: the agent no longer sees your last message or its reply; /.test(t)) {
+    return { text: 'Last exchange undone. Files it changed stay changed (see /rollback).', short: true };
+  }
+  if (cmd && t.startsWith(cmd + ' ')) t = t.slice(cmd.length + 1);
+  return { text: t, short: !t.includes('\n') && t.length <= 80 };
 }
 
 const HEADING = /^\s{0,3}(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/;

@@ -1,10 +1,10 @@
 // Shared controls (DESIGN-UI.md "Components"). Every control here has its default, pressed,
 // keyboard-focused and disabled look; screens compose these rather than restyling them.
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { createContext, useContext, useEffect, useId, useRef, useState } from 'react';
 import { Animated, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, TextInputProps, TextStyle, useWindowDimensions, View, ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
-import { c, elevation, font, motion, radius, type } from '../theme';
+import { c, elevation, font, icon as ICON, motion, radius, type } from '../theme';
 import { Icon, IconName } from './icons';
 import { ring } from './focus';
 import { Layer, useEscape } from './Menu';
@@ -14,7 +14,7 @@ export { ring };
 /** onPanel: secondary for a button inside a Group (on `c.panel`), one surface step up. */
 export type Variant = 'primary' | 'secondary' | 'onPanel' | 'ghost' | 'danger';
 const FILL: Record<Variant, [string, string]> = {
-  primary: [c.accent, '#a6d7ff'],
+  primary: [c.accent, c.accent], // under the accent gradient (Grad); pressed dims it
   secondary: [c.panel, c.raised],
   onPanel: [c.raised, c.pressed],
   ghost: ['transparent', c.hover],
@@ -22,7 +22,23 @@ const FILL: Record<Variant, [string, string]> = {
 };
 const INK: Record<Variant, string> = { primary: c.onAccent, secondary: c.text, onPanel: c.text, ghost: c.text, danger: c.danger };
 
-/** A text button. `primary`/`danger` are the v2 shorthands for `variant`. */
+/** The accent gradient, blue to violet, top-left to bottom-right, filling its (clipping) parent. */
+function Grad() {
+  const id = useId().replace(/[^a-zA-Z0-9]/g, '');
+  return (
+    <Svg style={StyleSheet.absoluteFill} width="100%" height="100%" pointerEvents="none">
+      <Defs>
+        <LinearGradient id={id} x1="0" y1="0" x2="1" y2="1">
+          <Stop offset="0" stopColor={c.accent} />
+          <Stop offset="1" stopColor={c.violet} />
+        </LinearGradient>
+      </Defs>
+      <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${id})`} />
+    </Svg>
+  );
+}
+
+/** A text button. `primary`/`danger` are the v2 shorthands for `variant`. primary: the accent gradient, ink 5.6:1 on its violet end. */
 export function Button({ title, onPress, variant, primary, danger, disabled, label, hint, style, hidden, icon, size = 'md' }: {
   title: string; onPress: () => void; variant?: Variant; primary?: boolean; danger?: boolean; disabled?: boolean; label?: string; hint?: string;
   style?: ViewStyle; hidden?: boolean; icon?: IconName; size?: 'md' | 'sm';
@@ -37,8 +53,9 @@ export function Button({ title, onPress, variant, primary, danger, disabled, lab
       accessibilityState={{ disabled: !!disabled }}
       disabled={disabled}
       onPress={onPress}
-      style={(st) => [s.btn, size === 'sm' && s.btnSm, { backgroundColor: FILL[v][st.pressed ? 1 : 0] }, disabled && s.off, ring(st), style]}
+      style={(st) => [s.btn, size === 'sm' && s.btnSm, { backgroundColor: FILL[v][st.pressed ? 1 : 0] }, v === 'primary' && { overflow: 'hidden', opacity: st.pressed ? 0.85 : 1 }, disabled && s.off, ring(st), style]}
     >
+      {v === 'primary' && <Grad />}
       {icon && <Icon name={icon} size={size === 'sm' ? 18 : 20} color={INK[v]} />}
       <Text numberOfLines={1} style={[type.label, size === 'sm' && { fontSize: 15 }, { color: INK[v] }, v === 'primary' && font('600')]}>{title}</Text>
     </Pressable>
@@ -48,13 +65,13 @@ export function Button({ title, onPress, variant, primary, danger, disabled, lab
 export type IconVariant = 'filled' | 'plain' | 'accent' | 'glass';
 /**
  * A round icon button. filled: the top bar's (panel with a lit rim); plain: bare icon; accent: the send button.
+ * Glyph by default: filled 44+ `icon.bar` (26), other 44+ `icon.row` (22), smaller 20.
  * role `tab` with `selected` for a screen switch (the drawer's gear); `ref` to move focus to it.
  */
 export function IconButton({ name, label, onPress, variant = 'plain', size = 44, iconSize, color, disabled, selected, hint, style, role = 'button', ref }: {
   name: IconName; label: string; onPress: () => void; variant?: IconVariant; size?: number; iconSize?: number; color?: string;
   disabled?: boolean; selected?: boolean; hint?: string; style?: ViewStyle; role?: 'button' | 'tab'; ref?: React.Ref<View>;
 }) {
-  const id = useId().replace(/[^a-zA-Z0-9]/g, '');
   const accent = variant === 'accent' && !disabled;
   const ink = color ?? (accent ? c.onAccent : selected ? c.accent : disabled ? c.faint : c.text);
   return (
@@ -64,6 +81,8 @@ export function IconButton({ name, label, onPress, variant = 'plain', size = 44,
       accessibilityLabel={label}
       accessibilityHint={hint}
       accessibilityState={{ disabled: !!disabled, selected }}
+      // react-native-web drops accessibilityState: say the tab's selection itself.
+      aria-selected={role === 'tab' ? !!selected : undefined}
       disabled={disabled}
       onPress={onPress}
       style={(st) => [
@@ -78,18 +97,8 @@ export function IconButton({ name, label, onPress, variant = 'plain', size = 44,
         style,
       ]}
     >
-      {accent && (
-        <Svg style={StyleSheet.absoluteFill} width={size} height={size} pointerEvents="none">
-          <Defs>
-            <LinearGradient id={id} x1="0" y1="0" x2="1" y2="1">
-              <Stop offset="0" stopColor={c.accent} />
-              <Stop offset="1" stopColor={c.violet} />
-            </LinearGradient>
-          </Defs>
-          <Rect x="0" y="0" width={size} height={size} fill={`url(#${id})`} />
-        </Svg>
-      )}
-      <Icon name={name} size={iconSize ?? (size >= 44 ? 22 : 20)} color={ink} />
+      {accent && <Grad />}
+      <Icon name={name} size={iconSize ?? (size < 44 ? 20 : variant === 'filled' ? ICON.bar : ICON.row)} color={ink} />
     </Pressable>
   );
 }
@@ -109,15 +118,27 @@ export const Note = ({ children, style }: { children?: string; style?: TextStyle
     <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={[type.small, { color: c.warn, marginVertical: 6 }, style]}>{children}</Text>
   ) : null;
 
+// A Group tells each row whether it is first or last, so the row rounds those corners itself: its pressed
+// fill and its inset focus ring then follow the group's curve instead of being clipped by it.
+const InGroup = createContext<{ first: boolean; last: boolean } | null>(null);
+const corners = (g: { first: boolean; last: boolean } | null): ViewStyle | null => g && {
+  borderTopLeftRadius: g.first ? radius.card : 0, borderTopRightRadius: g.first ? radius.card : 0,
+  borderBottomLeftRadius: g.last ? radius.card : 0, borderBottomRightRadius: g.last ? radius.card : 0,
+};
+/** Where a Row's text starts: 16 padding, the 24 icon box and the 14 gap (dividers inset to it). */
+export const TEXT_INSET = 54;
+
 /** A list row: leading icon, title, muted subtitle, trailing node or chevron. Put rows in a <Group>. */
 export const Row = ({ children, onPress, label, icon, iconColor, titleColor, title, subtitle, subtitleColor, trailing, chevron, disabled, selected, hint }: {
   children?: React.ReactNode; onPress?: () => void; label?: string; icon?: IconName; iconColor?: string; titleColor?: string;
   title?: string; subtitle?: string; subtitleColor?: string; trailing?: React.ReactNode; chevron?: boolean; disabled?: boolean; selected?: boolean; hint?: string;
-}) => (
+}) => {
+  const g = useContext(InGroup);
+  return (
   <Pressable accessibilityRole={onPress ? 'button' : undefined} accessibilityLabel={label} accessibilityHint={hint} accessibilityState={onPress ? { disabled: !!disabled, selected } : undefined}
     onPress={onPress} disabled={!onPress || disabled}
-    style={(st) => [s.row, subtitle !== undefined && { minHeight: 64 }, (st.pressed || selected) && { backgroundColor: c.raised }, disabled && s.off, ring(st)]}>
-    {icon && <View style={s.lead}><Icon name={icon} size={20} color={iconColor ?? c.text} /></View>}
+    style={(st) => [s.row, subtitle !== undefined && { minHeight: 64 }, corners(g), (st.pressed || selected) && { backgroundColor: c.raised }, disabled && s.off, ring(st, true)]}>
+    {icon && <View style={s.lead}><Icon name={icon} size={ICON.row} color={iconColor ?? c.text} /></View>}
     <View style={{ flex: 1, gap: 2, minWidth: 0 }}>
       {title !== undefined && <Text style={[type.row, { color: titleColor ?? c.text }]}>{title}</Text>}
       {subtitle !== undefined && <Text style={[type.small, { color: subtitleColor ?? c.muted }]}>{subtitle}</Text>}
@@ -126,18 +147,23 @@ export const Row = ({ children, onPress, label, icon, iconColor, titleColor, tit
     {trailing}
     {chevron && <Icon name="chevronRight" size={18} color={c.muted} />}
   </Pressable>
-);
+  );
+};
 
-/** One panel card holding rows, with 1 dp dividers inset 16 between them. */
-export const Group = ({ children, style }: { children: React.ReactNode; style?: ViewStyle }) => {
+/**
+ * One panel card holding rows, with dividers between them inset to the text column (TEXT_INSET under a
+ * row with an icon, else 16) and running to the right edge. `dim`: a done or stale card, its fill dimmed
+ * (`c.dim`) and its text left at full contrast; never dim a card with opacity.
+ */
+export const Group = ({ children, style, dim }: { children: React.ReactNode; style?: ViewStyle; dim?: boolean }) => {
   const kids = React.Children.toArray(children).filter(Boolean);
   return (
-    <View style={[s.group, style]}>
+    <View style={[s.group, dim && s.dim, style]}>
       {kids.map((k, i) => (
-        <View key={i}>
-          {i > 0 && <View style={s.divider} />}
+        <InGroup.Provider key={i} value={{ first: i === 0, last: i === kids.length - 1 }}>
+          {i > 0 && <Divider icon={React.isValidElement<{ icon?: unknown }>(k) && !!k.props.icon} />}
           {k}
-        </View>
+        </InGroup.Provider>
       ))}
     </View>
   );
@@ -172,21 +198,29 @@ export function Chip({ label, icon, tone = 'neutral', onPress, selected, a11yLab
   );
 }
 
-/** A labelled text field: visible label above, 52 tall, accent rim while focused, warn rim and text on error; a helper under that. */
+/**
+ * A labelled text field: visible label above, 52 tall, accent rim while focused, warn rim and text on error; a helper under that.
+ * The error and helper describe the field (aria-describedby on the web, the hint on native) and mark it invalid.
+ */
 export function TextField({ label, error, helper, style, ...rest }: TextInputProps & { label?: string; error?: string; helper?: string; style?: TextStyle }) {
   const [focused, setFocused] = useState(false);
+  const id = useId().replace(/[^a-zA-Z0-9]/g, '');
+  const said = [error && id + 'e', helper && id + 'h'].filter(Boolean).join(' ') || undefined;
   return (
     <View style={{ gap: 6 }}>
       {label ? <Text style={[type.caption, font('500'), { color: c.muted, marginLeft: 4 }]}>{label}</Text> : null}
       <TextInput
         placeholderTextColor={c.muted}
+        accessibilityHint={[error, helper].filter(Boolean).join(' ') || undefined}
+        aria-describedby={said}
+        aria-invalid={!!error}
         {...rest}
         onFocus={(e) => { setFocused(true); rest.onFocus?.(e); }}
         onBlur={(e) => { setFocused(false); rest.onBlur?.(e); }}
         style={[s.input, focused && { borderColor: c.focus, backgroundColor: c.raised }, !!error && { borderColor: c.warn }, rest.editable === false && s.off, style]}
       />
-      {error ? <Note style={{ marginVertical: 0, marginLeft: 4 }}>{error}</Note> : null}
-      {helper ? <Muted style={{ marginLeft: 4 }}>{helper}</Muted> : null}
+      {error ? <Text nativeID={id + 'e'} accessibilityRole="alert" accessibilityLiveRegion="polite" style={[type.small, { color: c.warn, marginLeft: 4 }]}>{error}</Text> : null}
+      {helper ? <Text nativeID={id + 'h'} style={[type.small, { color: c.muted, marginLeft: 4 }]}>{helper}</Text> : null}
     </View>
   );
 }
@@ -223,16 +257,17 @@ export function Sheet({ open, onClose, title, closeLabel, sub, children }: {
   );
 }
 
-/** A row of a sheet or menu list: 52 tall, 24 inset, check at the right when selected. */
+/** A row of a sheet or menu list: 52 tall, 24 inset, check at the right when selected; the ring drawn inside (the sheet clips). */
 export const SheetRow = ({ title, onPress, selected, role = 'button', label }: { title: string; onPress: () => void; selected?: boolean; role?: 'button' | 'radio'; label?: string }) => (
-  <Pressable accessibilityRole={role} accessibilityLabel={label ?? title} accessibilityState={{ selected, checked: role === 'radio' ? !!selected : undefined }} onPress={onPress}
-    style={(st) => [{ minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 16, paddingHorizontal: 24 }, st.pressed && { backgroundColor: c.raised }, ring(st)]}>
+  <Pressable accessibilityRole={role} accessibilityLabel={label ?? title} accessibilityState={{ selected, checked: role === 'radio' ? !!selected : undefined }} aria-checked={role === 'radio' ? !!selected : undefined} onPress={onPress}
+    style={(st) => [{ minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 16, paddingHorizontal: 24 }, st.pressed && { backgroundColor: c.raised }, ring(st, true)]}>
     <Text numberOfLines={1} style={[type.row, { flex: 1, color: c.text }, selected && font('500')]}>{title}</Text>
     <View style={{ width: 22 }}>{selected && <Icon name="check" size={22} color={c.accent} />}</View>
   </Pressable>
 );
 
-export const Divider = ({ inset = 16 }: { inset?: number }) => <View style={[s.divider, { marginHorizontal: inset }]} />;
+/** A 1 dp line, inset on the left to the text column: `icon` for rows with a leading icon (TEXT_INSET), else `inset`. */
+export const Divider = ({ inset = 16, icon }: { inset?: number; icon?: boolean }) => <View style={[s.divider, { marginLeft: icon ? TEXT_INSET : inset }]} />;
 
 export const s = StyleSheet.create({
   btn: { minHeight: 48, minWidth: 48, paddingHorizontal: 22, flexDirection: 'row', gap: 8, justifyContent: 'center', alignItems: 'center', borderRadius: radius.pill },
@@ -244,7 +279,8 @@ export const s = StyleSheet.create({
   row: { minHeight: 56, paddingVertical: 12, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 14 },
   lead: { width: 24, alignItems: 'center' },
   group: { backgroundColor: c.panel, borderRadius: radius.card, overflow: 'hidden' },
-  divider: { height: StyleSheet.hairlineWidth * 2, backgroundColor: c.line, marginHorizontal: 16 },
+  dim: { backgroundColor: c.dim }, // a done panel: dim the fill, not the text (c.muted on it is 6.9:1)
+  divider: { height: StyleSheet.hairlineWidth * 2, backgroundColor: c.line },
   input: { ...type.row, minHeight: 52, backgroundColor: c.panel, borderRadius: radius.md, borderWidth: 1, borderColor: 'transparent', paddingHorizontal: 16, paddingVertical: 14, color: c.text, ...(Platform.OS === 'web' ? ({ outlineStyle: 'none' } as object) : null) },
   h: { ...type.section, color: c.muted, marginTop: 28, marginBottom: 8, marginLeft: 16 },
   text: { ...type.row, color: c.text },

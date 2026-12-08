@@ -38,18 +38,37 @@ fs.mkdirSync(SHOTS, { recursive: true });
   };
   const prompts = async () => (await get('/__test/state')).prompts;
   const sent = async (text) => { for (let i = 0; i < 100; i++) { if ((await prompts()).includes(text)) return; await page.waitForTimeout(100); } assert.fail('prompt never sent: ' + text); };
+  // The idle status is in the tree but not drawn (DESIGN-UI.md "Top bar"): wait for it to be attached.
   const status = (kind) => page.locator(`[aria-label^="status: ${kind}"]`);
 
   try {
     // ---- enrol ----
     await page.goto(`http://${stub.host}/`);
-    await page.getByLabel('zephyr address').fill(stub.host);
-    await page.getByLabel('enrolment code').fill('WRONG-CODE');
+    // The Add this phone button is on screen without scrolling.
+    const cta = await btn('Add this phone').boundingBox();
+    assert.ok(cta && cta.y + cta.height <= 860, `Add this phone is above the fold (bottom ${cta && cta.y + cta.height})`);
+    // A malformed address and an empty code are refused before anything is fetched, each under its field.
+    await page.getByLabel('Address of your zephyr').fill('my zephyr');
+    await btn('Add this phone').click();
+    await page.getByText("That isn't an address", { exact: false }).waitFor();
+    await page.getByText('Enter the code from zephyr.').waitFor();
+    await shot('00-enrol-field-errors');
+    await page.getByLabel('Address of your zephyr').fill('127.0.0.1:1');
+    await page.getByText("That isn't an address", { exact: false }).waitFor({ state: 'hidden' });
+    await page.getByLabel('One-time code').fill('ABCD-1234');
+    await page.getByText('Enter the code from zephyr.').waitFor({ state: 'hidden' });
+    // An address nothing answers on says so in words, not "Failed to fetch".
+    await btn('Add this phone').click();
+    await page.getByText("Can't reach 127.0.0.1:1. Check the address and that Tailscale is on.").waitFor();
+    assert.equal((await get('/__test/state')).keys.length, 0, 'nothing enrolled from a bad address');
+    step('setup: field errors before fetching, cleared on edit; an unreachable host in words; button above the fold');
+    await page.getByLabel('Address of your zephyr').fill(stub.host);
+    await page.getByLabel('One-time code').fill('WRONG-CODE');
     await btn('Add this phone').click();
     await page.getByText('wrong enrolment code').waitFor();
     await shot('01-enrol-wrong-code');
-    await page.getByLabel('enrolment code').fill('ABCD-1234');
-    await page.getByLabel('device name').fill('testphone');
+    await page.getByLabel('One-time code').fill('ABCD-1234');
+    await page.getByLabel('Name for this phone').fill('testphone');
     await btn('Add this phone').click();
     await page.getByText('earlier answer').waitFor();
     // The UI face is loaded and used (Korean falls back to the system face).
@@ -60,12 +79,13 @@ fs.mkdirSync(SHOTS, { recursive: true });
 
     // ---- New chat: /new, transcript clears, empty state ----
     await btn('New chat').click();
-    await page.getByText('new conversation from the next message', { exact: false }).waitFor();
     await page.getByText('earlier answer').waitFor({ state: 'hidden' });
     await page.getByText('What should zephyr do?').waitFor();
     await page.getByText('zephyr can make mistakes', { exact: false }).waitFor();
     for (const t of ['Summarise what you did today', "What's scheduled this week?", 'Remind me tomorrow at 9 am']) await btn(t).waitFor();
     assert.deepEqual((await get('/__test/state')).prompts, ['/new']);
+    await page.waitForTimeout(300); // the /new reply has arrived; on the empty state it is not shown
+    assert.equal(await page.getByText('New conversation', { exact: true }).count(), 0, "/new's reply is not shown on the empty state");
     await shot('03-empty-state-after-new-chat');
     await btn('Remind me tomorrow at 9 am').click();
     const draft = page.getByRole('textbox', { name: 'message' });
@@ -89,7 +109,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
     await page.getByText('ls -la').waitFor();
     await page.getByText('https://example.com/x').waitFor();
     await page.getByText('안녕하세요!', { exact: false }).waitFor();
-    await status('idle').first().waitFor();
+    await status('idle').first().waitFor({ state: 'attached' });
     assert.equal(await draft.inputValue(), '');
     assert.deepEqual((await get('/__test/state')).prompts, ['/new', 'héllo 한국어']);
     await shot('05-chat-reply');
@@ -101,14 +121,14 @@ fs.mkdirSync(SHOTS, { recursive: true });
     assert.ok((await page.evaluate(() => navigator.clipboard.readText())).includes('안녕하세요'), 'clipboard holds the reply');
     await shot('05b-reply-actions');
     // model sheet
-    await btn('Choose model').click();
+    await page.getByRole('button', { name: /choose model/i }).click();
     await page.getByText('Model', { exact: true }).first().waitFor();
     await page.getByText('other-model', { exact: true }).first().waitFor();
     await page.waitForTimeout(400); // let the fade and slide finish so the shot shows the sheet
     await shot('05c-model-sheet');
     await page.getByText('other-model', { exact: true }).first().click();
     await sent('/model other-model');
-    await page.locator('[aria-label^="status: idle"][aria-label*="other-model"]').first().waitFor();
+    await page.locator('[aria-label^="status: idle"][aria-label*="other-model"]').first().waitFor({ state: 'attached' });
     await page.getByText('other-model', { exact: true }).first().waitFor({ state: 'hidden' }).catch(() => null);
     // more menu
     await btn('More options').click();
@@ -117,13 +137,22 @@ fs.mkdirSync(SHOTS, { recursive: true });
     await shot('05d-more-menu');
     await page.getByText('Compact conversation', { exact: true }).first().click();
     await sent('/compact');
+    await page.getByText('Conversation compacted', { exact: true }).waitFor();
     await btn('Retry').last().click();
     await sent('/retry');
-    // Edit last message: /undo, then the composer holds the last message we sent
+    // The stub drops the exchange and runs it again: the transcript holds it once, not twice.
+    await btn('Stop the agent').waitFor();
+    await btn('Stop the agent').waitFor({ state: 'hidden' });
+    await page.getByText('Sending your last message again', { exact: true }).waitFor();
+    assert.equal(await page.getByText('You said', { exact: false }).count(), 1, 'after Retry the reply shows once');
+    // Edit last message: /undo, then the composer holds the last message we sent, and the exchange is gone
     await btn('Edit last message').last().click();
     await sent('/undo');
     await page.waitForFunction(() => document.querySelector('textarea[aria-label="message"], [aria-label="message"]')?.value === 'héllo 한국어');
     assert.equal(await draft.inputValue(), 'héllo 한국어', 'Edit puts the last message in the composer');
+    await page.getByText('You said', { exact: false }).waitFor({ state: 'hidden' });
+    await page.getByText('What should zephyr do?').waitFor(); // nothing else was said since New chat
+    await shot('05e-after-edit-undo');
     await draft.fill('');
     // Ctrl+Enter sends
     await draft.fill('ctrl enter works');
@@ -134,6 +163,33 @@ fs.mkdirSync(SHOTS, { recursive: true });
     // Copy code puts the block's text on the clipboard
     await btn('Copy code').last().click();
     assert.equal((await page.evaluate(() => navigator.clipboard.readText())).trim(), 'ls -la', 'clipboard holds the code block');
+    // Stop: the reply cut short is marked, and its open **bold** shows no raw marker
+    await draft.fill('please stop here');
+    await btn('Send message').click();
+    await btn('Stop the agent').click();
+    await page.getByText('Stopped', { exact: true }).waitFor();
+    await btn('Stop the agent').waitFor({ state: 'hidden' });
+    assert.ok(!(await page.getByText('please stop', { exact: false }).last().innerText()).includes('**'), 'no raw ** in a stopped reply');
+    await shot('05f-stopped-reply');
+    // A reply taller than the screen, then your next message: followed to the end, no Jump to latest
+    const gapToEnd = () => page.evaluate(() => {
+      const el = [...document.querySelectorAll('div')].filter((d) => d.scrollHeight > d.clientHeight + 10 && getComputedStyle(d).overflowY !== 'visible').sort((a, b) => b.scrollHeight - a.scrollHeight)[0];
+      return el.scrollHeight - el.scrollTop - el.clientHeight;
+    });
+    await draft.fill('tall reply');
+    await btn('Send message').click();
+    await page.getByText('Paragraph 15:', { exact: false }).waitFor();
+    await btn('Stop the agent').waitFor({ state: 'hidden' });
+    await draft.fill('ok thanks');
+    await btn('Send message').click();
+    await sent('ok thanks');
+    await btn('Stop the agent').waitFor({ state: 'hidden' });
+    await page.waitForTimeout(300);
+    const followGap = await gapToEnd();
+    assert.ok(followGap >= 0 && followGap < 80, `after a tall reply, your next message and its reply are followed to the end (gap ${followGap}px)`);
+    assert.equal(await page.getByRole('button', { name: /jump to latest/i }).count(), 0, 'no Jump to latest after your own send');
+    await shot('05g-followed-after-tall-reply');
+    step('Retry and Edit redraw the transcript from the history (no stale exchange); a stopped reply is marked, no raw **; a send after a tall reply follows to the end');
     // Undo last exchange asks first (window.confirm on web); accept it for this step only
     const undos = async () => (await prompts()).filter((t) => t === '/undo').length;
     const undone = await undos();
@@ -144,12 +200,14 @@ fs.mkdirSync(SHOTS, { recursive: true });
     for (let i = 0; i < 100 && (await undos()) === undone; i++) await page.waitForTimeout(100);
     page.off('dialog', accept);
     assert.equal(await undos(), undone + 1, 'Undo last exchange sent /undo after confirming');
+    await page.getByText('ok thanks', { exact: false }).first().waitFor({ state: 'hidden' }); // the undone exchange leaves the screen
+    await page.getByText('Last exchange undone', { exact: true }).waitFor();
     // Pause from the menu, the bar and status say so, Resume zephyr clears it
     await btn('More options').click();
     await page.getByText('Pause zephyr', { exact: true }).first().click();
     await sent('/pause');
     await page.getByText('zephyr is paused').waitFor();
-    await page.locator('[aria-label^="status:"][aria-label*="paused"]').first().waitFor();
+    await page.locator('[aria-label^="status:"][aria-label*="paused"]').first().waitFor({ state: 'attached' });
     await btn('Resume zephyr').click();
     await sent('/resume');
     await page.getByText('zephyr is paused').waitFor({ state: 'hidden' });
@@ -163,19 +221,33 @@ fs.mkdirSync(SHOTS, { recursive: true });
     await shot('06-offline-banner');
     await get('/__test/allow');
     await page.getByText('not connected; trying again').waitFor({ state: 'hidden', timeout: 15000 });
-    step('socket drop: banner shown, Send disabled, banner clears on reconnect');
+    // The transcript is read again from the history: each turn's tool line is rebuilt (untimed).
+    await page.getByText('1 tool · bash', { exact: true }).first().waitFor();
+    step('socket drop: banner shown, Send disabled, banner clears on reconnect; tool lines rebuilt from history');
 
     // ---- approvals: approve (signed) ----
-    const card = 'run #7: exec\nwhat: echo "안녕" > /tmp/x\nthe agent says: needed for the report\nexpires soon';
-    await get('/__test/propose', { id: 7, summary: 'echo to file', card });
+    // Shaped like gate.rs `card`; `signed` is it less the countdown, which the sheet shows (one source for the time left).
+    const signed = '[zephyr] approve #7: outgoing command\ncommand: "echo \\"안녕\\" > /tmp/x"\nthe agent says: "needed for the report"\n/ok 7 · /ok 7 once · /no 7';
+    await get('/__test/propose', { id: 7, summary: 'echo to file', card: signed + ' · expires in 24 h', signed, class: 'outbound', kind: 'run' });
     await btn('Approvals, 1 waiting').waitFor();
     await shot('07-approvals-badge');
     await btn('Approvals, 1 waiting').click();
     await btn('Approvals, 1 waiting').waitFor({ state: 'hidden' });
     await shot('07b-approvals-list');
-    await page.getByText('#7 run · echo to file').click();
-    await page.getByText('what: echo "안녕" > /tmp/x', { exact: false }).waitFor();
+    await btn('Approval 7, command: echo to file, expires in 23 hours').click();
+    const sheet = page.getByRole('dialog', { name: 'Approval 7' });
+    await sheet.getByRole('heading', { name: 'echo to file' }).waitFor();
     await page.waitForTimeout(500);
+    // Every line of the signed card, in order, label and value apart; no countdown in the card.
+    const text = await sheet.innerText();
+    let at = -1;
+    for (const part of ['[zephyr] approve #7: outgoing command', 'command\n"echo \\"안녕\\" > /tmp/x"', 'the agent says\n"needed for the report"', '/ok 7 · /ok 7 once · /no 7']) {
+      const i = text.indexOf(part, at + 1);
+      assert.ok(i > at, `the card's line part ${part} shows, after the one before it`);
+      at = i;
+    }
+    assert.ok(!text.includes('expires in 24 h') && text.includes('#7 · expires in 23h'), 'the time left is said once, in the header');
+    assert.ok(!text.includes('recipient'), 'a command card does not explain Approve once by a recipient');
     await shot('08-approval-sheet');
     await get('/__test/propose', { id: 6, summary: 'also waiting', card: 'run #6: exec\nwhat: true' });
     const before = (await get('/__test/state')).keys[0].count;
@@ -196,7 +268,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
 
     // ---- deny needs no signature ----
     await get('/__test/propose', { id: 8, summary: 'second', card: 'run #8: exec\nwhat: rm -rf nothing' });
-    await page.getByText('#8 run · second').click();
+    await page.getByRole('button', { name: /^Approval 8, command: second, / }).click();
     await btn('Deny').click();
     await page.getByText('denied #8').waitFor();
     s = await get('/__test/state');
@@ -206,7 +278,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
 
     // ---- a cancelled biometric prompt signs nothing ----
     await get('/__test/propose', { id: 9, summary: 'third', card: 'run #9: exec\nwhat: ls' });
-    await page.getByText('#9 run · third').click();
+    await page.getByRole('button', { name: /^Approval 9, / }).click();
     await page.evaluate(() => { window.__denyBiometric = true; });
     await btn('Approve').click();
     await page.getByText('cancelled').waitFor();
@@ -223,6 +295,9 @@ fs.mkdirSync(SHOTS, { recursive: true });
     await expiring.waitFor();
     assert.ok((await expiring.innerText()).includes('expires soon'), 'the row of a card expiring in 120 s says expires soon');
     await shot('10b-approvals-expiring');
+    await expiring.click();
+    await btn('Close').click();
+    await page.waitForFunction(() => (document.activeElement?.getAttribute('aria-label') || '').startsWith('Approval 30, '));
     await expiring.click();
     await btn('Deny').click();
     await page.getByText('denied #30').waitFor();
@@ -249,10 +324,12 @@ fs.mkdirSync(SHOTS, { recursive: true });
     // ---- activity + settings render ----
     await go('Activity');
     await page.getByText('bash ls ran').waitFor();
+    await page.getByText('tool main', { exact: true }).waitFor(); // the daemon's line, split into what and text
     await page.getByText('daily review').waitFor();
     await shot('11-activity');
     await go('Settings');
-    await page.getByText('built without push', { exact: false }).waitFor();
+    await page.getByText('This build has no notifications', { exact: true }).waitFor();
+    await page.getByText('Set by you', { exact: true }).waitFor(); // the daemon's source in plain words
     await shot('12-settings');
     // Forget this phone asks first; dismissing it keeps the phone signed in.
     let asked = 0;
@@ -268,7 +345,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
     await btn('Open menu').click();
     await btn('Close menu').waitFor();
     await page.getByText(stub.host, { exact: false }).first().waitFor();
-    await page.getByText('connected', { exact: true }).last().waitFor();
+    await page.getByText('Connected', { exact: true }).last().waitFor();
     await page.getByText('Upcoming', { exact: true }).first().waitFor();
     await page.getByText('daily review').first().waitFor();
     await page.waitForTimeout(300);
@@ -299,9 +376,9 @@ fs.mkdirSync(SHOTS, { recursive: true });
       const p2 = await c2.newPage();
       p2.on('pageerror', (e) => errors.push(String(e)));
       await p2.goto(`http://${stub.host}/`);
-      await p2.getByLabel('zephyr address').fill(stub.host);
-      await p2.getByLabel('enrolment code').fill('ABCD-1234');
-      await p2.getByLabel('device name').fill('phone-' + label);
+      await p2.getByLabel('Address of your zephyr').fill(stub.host);
+      await p2.getByLabel('One-time code').fill('ABCD-1234');
+      await p2.getByLabel('Name for this phone').fill('phone-' + label);
       await p2.getByRole('button', { name: 'Add this phone', exact: true }).click();
       await p2.getByText('answer 14', { exact: false }).first().waitFor();
       const overflow = () => p2.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
@@ -317,11 +394,9 @@ fs.mkdirSync(SHOTS, { recursive: true });
       });
       assert.ok(gap >= 0 && gap < 80, `${label}: transcript followed to the end after a send (gap ${gap}px)`);
       assert.ok((await p2.getByRole('textbox', { name: 'message' }).boundingBox()).height < 70, `${label}: composer back to one line after a send`);
-      if (label === 'tall') { // scroll up: Jump to latest appears, and brings the end back
-        await p2.evaluate(() => {
-          const el = [...document.querySelectorAll('div')].filter((d) => d.scrollHeight > d.clientHeight + 10 && getComputedStyle(d).overflowY !== 'visible').sort((a, b) => b.scrollHeight - a.scrollHeight)[0];
-          el.scrollTop = 0;
-        });
+      if (label === 'tall') { // scroll up (by hand: only the owner's own scroll leaves the end): Jump to latest appears, and brings the end back
+        await p2.mouse.move(width / 2, height / 2);
+        await p2.mouse.wheel(0, -4000);
         const jump = p2.getByRole('button', { name: 'Jump to latest', exact: true });
         await jump.waitFor();
         await jump.click();

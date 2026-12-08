@@ -22,7 +22,7 @@ export function ModelSheet({ open, current, busy, onClose }: { open: boolean; cu
     session
       .rpc('zephyr.models')
       .then((r) => live && setAccounts(r?.accounts || []))
-      .catch((e) => live && setErr(clean(said(e)) || 'could not load models'));
+      .catch((e) => live && setErr(clean(said(e)) || 'Could not load models.'));
     return () => {
       live = false;
     };
@@ -31,7 +31,7 @@ export function ModelSheet({ open, current, busy, onClose }: { open: boolean; cu
     if (chosen) return;
     setChosen(m);
     setErr('');
-    const fail = (e?: unknown) => { setChosen(null); setErr((e ? clean(said(e)) : '') || 'could not change model'); };
+    const fail = (e?: unknown) => { setChosen(null); setErr((e ? clean(said(e)) : '') || 'Could not change the model.'); };
     session.send('/model ' + m).then(
       // send() resolves false (and posts a notice) rather than throwing.
       (ok) => (ok ? void setTimeout(onClose, 600) : fail()),

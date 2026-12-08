@@ -14,13 +14,15 @@ export type IconName =
 
 // ICONS-BEGIN
 const dot = (x: number, y: number, r = 1.5) => `M${x - r} ${y}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0z`;
+// A cog: 8 squared teeth on a ring (outer 9.6, root 7.4), the hole r 2.8.
 const gear = () => {
-  const teeth: string[] = [];
+  const p = (r: number, deg: number) => { const a = (deg * Math.PI) / 180; return `${(12 + r * Math.cos(a)).toFixed(2)} ${(12 + r * Math.sin(a)).toFixed(2)}`; };
+  let d = '';
   for (let i = 0; i < 8; i++) {
-    const a = (i * Math.PI) / 4, f = (r: number) => `${(12 + r * Math.cos(a)).toFixed(2)} ${(12 + r * Math.sin(a)).toFixed(2)}`;
-    teeth.push(`M${f(6.4)}L${f(9)}`);
+    const a = i * 45 - 90;
+    d += `${i ? 'L' : 'M'}${p(7.4, a - 13)}L${p(9.6, a - 8.5)}L${p(9.6, a + 8.5)}L${p(7.4, a + 13)}A7.4 7.4 0 0 1 ${p(7.4, a + 32)}`;
   }
-  return ['M6 12a6 6 0 1 0 12 0a6 6 0 1 0-12 0', 'M9.5 12a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0', ...teeth];
+  return [d + 'z', 'M9.2 12a2.8 2.8 0 1 0 5.6 0a2.8 2.8 0 1 0-5.6 0'];
 };
 // s: stroked paths, f: filled paths
 const SHAPES = {
@@ -91,12 +93,13 @@ export const Mark = ({ size = 40 }: { size?: number }) => {
 };
 
 /**
- * The empty state's floor glow: the lower 55% of its parent ramps from black to deep indigo
- * (c.glow, measured from the reference), with a faint accent bloom bottom-left so it reads blue to violet.
+ * The empty state's floor glow: the lower 55% of its parent stays black to 62%, then ramps to deep
+ * indigo (c.glow, measured from the reference), with a faint accent bloom bottom-left so it reads blue
+ * to violet, and a violet bloom where the composer sits so its glass lifts off the floor.
  */
 export const Glow = () => {
   const id = useId().replace(/[^a-zA-Z0-9]/g, '');
-  const stops = [0, 0.3, 0.6, 0.85, 1];
+  const stops = [0, 0.4, 0.62, 0.75, 0.88, 1]; // eased: black for the first 40%, as the reference
   return (
     <View pointerEvents="none" importantForAccessibility="no-hide-descendants" accessibilityElementsHidden aria-hidden style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: '55%' }}>
       <Svg width="100%" height="100%">
@@ -104,13 +107,18 @@ export const Glow = () => {
           <LinearGradient id={`${id}v`} x1="0" y1="0" x2="0" y2="1">
             {stops.map((o, i) => <Stop key={o} offset={o} stopColor={c.glow[i]} />)}
           </LinearGradient>
-          <RadialGradient id={`${id}a`} cx="15%" cy="100%" rx="70%" ry="45%" fx="15%" fy="100%">
-            <Stop offset="0" stopColor={c.accent} stopOpacity={0.16} />
+          <RadialGradient id={`${id}a`} cx="15%" cy="100%" rx="70%" ry="40%" fx="15%" fy="100%">
+            <Stop offset="0" stopColor={c.accent} stopOpacity={0.06} />
             <Stop offset="1" stopColor={c.accent} stopOpacity={0} />
+          </RadialGradient>
+          <RadialGradient id={`${id}b`} cx="50%" cy="86%" rx="62%" ry="18%" fx="50%" fy="86%">
+            <Stop offset="0" stopColor={c.violet} stopOpacity={0.22} />
+            <Stop offset="1" stopColor={c.violet} stopOpacity={0} />
           </RadialGradient>
         </Defs>
         <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${id}v)`} />
         <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${id}a)`} />
+        <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${id}b)`} />
       </Svg>
     </View>
   );

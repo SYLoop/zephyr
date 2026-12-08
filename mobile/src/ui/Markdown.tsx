@@ -51,20 +51,22 @@ const IND = 28; // hanging indent: marker column width, dp
 function Bullet({ level, n, w = IND }: { level: number; n?: number; w?: number }) {
   const box = { width: w, height: body.lineHeight, justifyContent: 'center' as const, alignItems: 'flex-start' as const };
   if (n !== undefined) return <View style={box}><Text style={[body, { color: c.muted, fontVariant: ['tabular-nums'] }]}>{`${n}.`}</Text></View>;
-  // Level 0: a 7 dp ring; deeper: a 5 dp dot. Both 3 dp in from the text edge, centred on the first line.
-  const ring = level === 0 ? { width: 7, height: 7, borderWidth: 1.5, borderColor: c.text } : { width: 5, height: 5, backgroundColor: c.text, marginLeft: 1 };
+  // Level 0: a 6 dp filled dot; deeper: a 7 dp ring. Both 3 dp in from the text edge, centred on the first line.
+  const ring = level === 0 ? { width: 6, height: 6, backgroundColor: c.text, marginLeft: 4 } : { width: 7, height: 7, borderWidth: 1.5, borderColor: c.text };
   return <View style={box}><View style={[{ borderRadius: 4, marginLeft: 3 }, ring]} /></View>;
 }
 
+// Columns share the reply's width equally (so every row's cells line up); past 120 each, the table scrolls sideways.
 function Table({ head, rows }: { head: Span[][]; rows: Span[][][] }) {
+  const [w, setW] = useState(0); // the reply column's width, measured: a sideways scroll has no width to fill by itself
   const cell = (spans: Span[], j: number, bold: boolean) => (
-    <View key={j} style={{ minWidth: 96, maxWidth: 220, paddingVertical: 6, paddingHorizontal: 10 }}>
-      <Spans spans={spans} style={{ ...type.small, ...(bold ? font('600') : null) }} />
+    <View key={j} style={{ flex: 1, minWidth: 120, paddingVertical: 8, paddingHorizontal: 12, borderLeftWidth: j ? 1 : 0, borderLeftColor: c.line }}>
+      <Spans spans={spans} style={{ ...type.small, ...(bold ? { ...font('600'), color: c.strong } : null) }} />
     </View>
   );
   return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-      <View style={{ borderColor: c.line, borderWidth: 1, borderRadius: radius.md, overflow: 'hidden' }}>
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} onLayout={(e) => setW(e.nativeEvent.layout.width)}>
+      <View style={{ width: Math.max(w, head.length * 120), borderColor: c.line, borderWidth: 1, borderRadius: radius.md, overflow: 'hidden' }}>
         <View style={{ flexDirection: 'row', backgroundColor: c.panel }}>{head.map((h, j) => cell(h, j, true))}</View>
         {rows.map((r, i) => (
           <View key={i} style={{ flexDirection: 'row', borderTopWidth: 1, borderTopColor: c.line }}>{r.map((x, j) => cell(x, j, false))}</View>

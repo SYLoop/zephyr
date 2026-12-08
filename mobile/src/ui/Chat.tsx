@@ -1,10 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, Animated, FlatList, KeyboardAvoidingView, Platform, Pressable, ScrollView, Share, Text, TextInput, View } from 'react-native';
+import { AccessibilityInfo, Animated, FlatList, KeyboardAvoidingView, Platform, Pressable, ScrollView, Share, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { clean } from '../markdown';
+import { clean, notice } from '../markdown';
 import { Item, session, View as V } from '../session';
-import { c, elevation, radius, type } from '../theme';
+import { c, elevation, icon, radius, type } from '../theme';
 import { Markdown } from './Markdown';
 import { Glow, Icon, IconName, Mark } from './icons';
 import { Chip, IconButton, ring } from './kit';
@@ -25,10 +25,15 @@ const SUGGESTIONS: { text: string; icon: IconName }[] = [
   { text: 'Remind me tomorrow at 9 am', icon: 'bell' },
 ];
 
-// Reply and message actions: bare 44 dp buttons, 20 dp glyphs (DESIGN-UI.md "Action row").
+// Reply and message actions: bare 40 dp buttons, 22 dp glyphs (DESIGN-UI.md "Action row").
 const iconButton = (label: string, name: IconName, onPress: () => void, color: string = c.strong) => (
-  <IconButton key={label} name={name} label={label} onPress={onPress} iconSize={20} color={color} />
+  <IconButton key={label} name={name} label={label} onPress={onPress} size={40} iconSize={icon.row} color={color} />
 );
+// Read by screen readers, never seen: who said a message. On the web a hidden element just before the text
+// (outside it, so the text is still found whole); native reads the text's label.
+const srOnly = { position: 'absolute' as const, width: 1, height: 1, overflow: 'hidden' as const, opacity: 0 };
+const Who = ({ who }: { who: string }) => (Platform.OS === 'web' ? <Text style={srOnly}>{who + ': '}</Text> : null);
+const spoken = (who: string, text: string) => (Platform.OS === 'web' ? undefined : `${who}: ${text}`);
 
 function useCopy(text: string) {
   const [copied, setCopied] = useState(false);
@@ -46,7 +51,7 @@ function useCopy(text: string) {
 function UserActions({ text, onEdit }: { text: string; onEdit: (t: string) => void }) {
   const { copied, copy } = useCopy(text);
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 2, marginRight: -15 }}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 2, marginRight: -12 }}>
       {iconButton('Edit last message', 'edit', () => onEdit(text), c.muted)}
       {iconButton('Copy message', copied ? 'check' : 'copy', () => void copy(), c.muted)}
     </View>
@@ -60,8 +65,8 @@ function Actions({ text, last, busy }: { text: string; last: boolean; busy: bool
     try { await Share.share({ message: text }); } catch { /* dismissed */ }
   };
   return (
-    // −15, not −12: the glyphs' ink starts 3 inside their 20 box, and the ink is what lines up with the text.
-    <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 8, marginBottom: 12, marginLeft: -15 }}>
+    // −12: 9 to the 22 glyph's box, 3 more to its ink, and the ink is what lines up with the text.
+    <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 6, marginBottom: 12, marginLeft: -12 }}>
       {iconButton('Copy reply', copied ? 'check' : 'copy', () => void copy())}
       {iconButton('Share reply', 'share', () => void share())}
       {last && !busy && iconButton('Retry', 'retry', () => void session.send('/retry'))}
@@ -87,34 +92,65 @@ function Typing() {
   );
 }
 
-// `/undo done` beside a `/undo` chip reads `done`: the chip already names the command.
-const noticeText = (item: { text: string; band?: string }) => {
-  const t = clean(item.text).replace(/^\[zephyr\] /, '');
-  const band = item.band ? clean(item.band) : '';
-  return band && t.startsWith(band + ' ') ? t.slice(band.length + 1) : t;
-};
+// Consecutive daemon notices show as one group; `/new`'s is not shown on the empty state it made.
+type Said = { key: number; text: string; band?: string };
+type Row = Item | { key: number; kind: 'notices'; parts: Said[] };
+function rows(items: Item[], empty: boolean): Row[] {
+  const out: Row[] = [];
+  for (const i of items) {
+    if (i.kind !== 'notice') { out.push(i); continue; }
+    if (empty && notice(i.text, i.band).kind === 'new') continue;
+    const prev = out[out.length - 1];
+    if (prev && prev.kind === 'notices') prev.parts.push(i);
+    else out.push({ key: i.key, kind: 'notices', parts: [i] });
+  }
+  return out;
+}
 
-function Bubble({ item, last, busy, onEdit }: { item: Item; last?: boolean; busy?: boolean; onEdit?: (t: string) => void }) {
+/** The daemon's replies: a known short one as a centred caption, anything else word for word in a quiet panel. */
+function Notices({ parts }: { parts: Said[] }) {
+  return (
+    <View style={{ marginTop: 4, marginBottom: 16, gap: 8 }}>
+      {parts.map((p) => {
+        const n = notice(p.text, p.band);
+        if (n.short) {
+          return (
+            <View key={p.key}>
+              <Who who="zephyr notice" />
+              <Text selectable accessibilityLabel={spoken('zephyr notice', n.text)} style={[type.caption, { color: c.muted, textAlign: 'center', paddingHorizontal: 12 }]}>{n.text}</Text>
+            </View>
+          );
+        }
+        return (
+          <View key={p.key} style={{ backgroundColor: c.sunken, borderRadius: radius.md, paddingVertical: 12, paddingHorizontal: 16, gap: 4 }}>
+            {p.band ? <Text style={[type.caption, { color: c.muted }]}>{clean(p.band)}</Text> : null}
+            <Who who="zephyr notice" />
+            <Text selectable accessibilityLabel={spoken('zephyr notice', n.text)} style={[type.small, { color: c.text }]}>{n.text}</Text>
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+function Bubble({ item, last, busy, onEdit }: { item: Row; last?: boolean; busy?: boolean; onEdit?: (t: string) => void }) {
+  if (item.kind === 'notices') return <Notices parts={item.parts} />;
   if (item.kind === 'user') {
-    const band = item.band && item.band !== 'web' && item.band !== 'you' ? item.band : '';
+    // The channel, only when the message came from somewhere other than this app.
+    const band = item.band && item.band !== 'web' && item.band !== 'you' ? 'from ' + clean(item.band) : '';
+    const text = clean(item.text);
     return (
       <View style={{ alignItems: 'flex-end', marginTop: 8, marginBottom: 16 }}>
-        {band ? <Text style={[type.caption, { color: c.muted, marginBottom: 6, marginRight: 4 }]}>{clean(band)}</Text> : null}
+        {band ? <Text style={[type.caption, { color: c.muted, marginBottom: 6 }]}>{band}</Text> : null}
         <View style={{ maxWidth: '85%', backgroundColor: c.panel, borderRadius: radius.bubble, borderTopRightRadius: 6, paddingVertical: 11, paddingHorizontal: 18 }}>
-          <Text selectable style={[type.body, { color: c.text }]}>{clean(item.text)}</Text>
+          <Who who="You" />
+          <Text selectable accessibilityLabel={spoken('You', text)} style={[type.body, { color: c.text }]}>{text}</Text>
         </View>
-        {onEdit && <UserActions text={clean(item.text)} onEdit={onEdit} />}
+        {onEdit && <UserActions text={text} onEdit={onEdit} />}
       </View>
     );
   }
-  if (item.kind === 'notice') {
-    return (
-      <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10, marginVertical: 8 }}>
-        {item.band ? <Chip label={clean(item.band)} style={{ marginTop: -2 }} /> : null}
-        <Text selectable style={[type.small, { color: c.muted, flexShrink: 1 }]}>{noticeText(item)}</Text>
-      </View>
-    );
-  }
+  if (item.kind === 'notice') return <Notices parts={[item]} />;
   if (item.kind === 'tools') {
     return (
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 14 }}>
@@ -126,7 +162,9 @@ function Bubble({ item, last, busy, onEdit }: { item: Item; last?: boolean; busy
   const streaming = !!last && !!busy;
   return (
     <View style={{ marginBottom: streaming ? 24 : 0 }}>
+      <Who who="Agent" />
       <Markdown text={item.text} />
+      {item.stopped ? <Text style={[type.caption, { color: c.muted, marginTop: 8 }]}>Stopped</Text> : null}
       {streaming ? null : <Actions text={item.text} last={!!last} busy={!!busy} />}
     </View>
   );
@@ -143,9 +181,13 @@ export function Chat({ v }: { v: V }) {
   useEffect(() => { if (!draft) setInputH(42); }, [draft]);
   const [focused, setFocused] = useState(false);
   const lastY = useRef(0);
-  const list = useRef<FlatList<Item>>(null);
+  const list = useRef<FlatList<Row>>(null);
   const input = useRef<TextInput>(null);
   const atEnd = useRef(true);
+  // When the owner last moved the list themselves. Only that leaves the end: a row above shrinking (the
+  // Edit row going at a send) clamps the scroll upward too, and its event can come after new rows grew.
+  const touched = useRef(0);
+  const intent = () => { touched.current = Date.now(); };
   const [away, setAway] = useState(false);
   const [stopping, setStopping] = useState(false);
   const busy = !!v.snapshot?.run?.busy;
@@ -157,6 +199,7 @@ export function Chat({ v }: { v: V }) {
     wasBusy.current = busy;
   }, [busy, hasAgent]);
   const top = useSafeAreaInsets().top;
+  const narrow = useWindowDimensions().width < 400;
   const mine = (v.snapshot?.queue || []).filter((q: any) => q.channel === 'web');
   const canSend = v.linked && !!draft.trim();
   const send = async () => {
@@ -172,56 +215,77 @@ export function Chat({ v }: { v: V }) {
     setDraft(text);
     input.current?.focus();
   };
+  // The ScrollView's own scrollToEnd: FlatList's goes by row heights it estimated, which run short
+  // after a tall reply, so following "to the end" scrolled up and looked like the owner leaving it.
+  const toEnd = (animated: boolean) => (list.current?.getNativeScrollRef() as any)?.scrollToEnd?.({ animated });
   const jump = () => {
     atEnd.current = true;
     setAway(false);
     // Instant on the web, and again a frame later, as follow() does: a smooth scroll across a
     // virtualised list that is still measuring rows can stop short of the end there.
     const animated = Platform.OS !== 'web';
-    list.current?.scrollToEnd({ animated });
-    if (!animated) requestAnimationFrame(() => list.current?.scrollToEnd({ animated }));
+    toEnd(animated);
+    if (!animated) requestAnimationFrame(() => toEnd(false));
   };
   // A frame later as well: a virtualised list can still be laying out rows it just measured.
   const follow = () => {
     if (!atEnd.current) return;
-    list.current?.scrollToEnd({ animated: false });
-    requestAnimationFrame(() => atEnd.current && list.current?.scrollToEnd({ animated: false }));
+    toEnd(false);
+    requestAnimationFrame(() => atEnd.current && toEnd(false));
   };
-  // Only the daemon's notices (as after /new) still count as an empty conversation: they show above the greeting.
+  // The web has no drag events for a wheel, the keyboard or the scrollbar: listen on the list's node.
+  const hasList = v.items.some((i) => i.kind === 'user' || i.kind === 'agent');
+  useEffect(() => {
+    const el = Platform.OS === 'web' ? (list.current?.getNativeScrollRef() as unknown as HTMLElement | null) : null;
+    if (!el?.addEventListener) return;
+    const kinds = ['wheel', 'touchmove', 'pointerdown', 'keydown'] as const;
+    kinds.forEach((k) => el.addEventListener(k, intent, { passive: true }));
+    return () => kinds.forEach((k) => el.removeEventListener(k, intent));
+  }, [hasList]);
   const lastAgent = [...v.items].reverse().find((i) => i.kind === 'agent')?.key;
+  // A reply that arrived while scrolled up: the jump button says so.
+  const [fresh, setFresh] = useState(false);
+  const seen = useRef(lastAgent);
+  useEffect(() => {
+    if (!away) { seen.current = lastAgent; setFresh(false); } else if (lastAgent !== seen.current) setFresh(true);
+  }, [away, lastAgent]);
+  // Only the daemon's notices (as after /new) still count as an empty conversation: they show above the greeting.
   const empty = !v.items.some((i) => i.kind === 'user' || i.kind === 'agent');
   if (empty) atEnd.current = true; // a new conversation follows its replies again
+  const shown = rows(v.items, empty);
   const W = { width: '100%' as const, maxWidth: 760, alignSelf: 'center' as const };
+  const placeholder = !v.linked ? 'Not connected; your draft is kept' : busy ? 'Queued after this reply' : 'Ask zephyr';
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={top + 56}>
       {empty && <Glow />}
+      {/* In the flow under the bar, so it pushes the transcript down rather than covering its first line. */}
       {!v.linked && (
-        <View accessibilityRole="alert" accessibilityLabel="not connected; trying again" style={{ position: 'absolute', top: 4, left: 0, right: 0, zIndex: 2, alignItems: 'center' }}>
-          <Chip tone="warn" icon="warn" label="not connected; trying again" style={{ height: 32, paddingHorizontal: 14, alignSelf: 'center' }} />
+        <View accessibilityRole="alert" accessibilityLabel="Not connected; trying again" style={{ alignItems: 'center', paddingTop: 4, paddingBottom: 4, zIndex: 2 }}>
+          <Chip tone="warn" icon="warn" label="Not connected; trying again" style={{ height: 32, paddingHorizontal: 14, alignSelf: 'center' }} />
         </View>
       )}
       {empty ? (
         <View style={{ flex: 1, ...W }}>
-          {v.items.length > 0 && (
+          {shown.length > 0 && (
             <ScrollView style={{ flexGrow: 0, maxHeight: '40%' }} contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 8 }}>
-              {v.items.map((item) => <Bubble key={item.key} item={item} />)}
+              {shown.map((item) => <Bubble key={item.key} item={item} />)}
             </ScrollView>
           )}
           <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', gap: 16, paddingHorizontal: 28, paddingBottom: 40 }}>
             <Mark size={40} />
             <Text accessibilityRole="header" style={[type.display, { color: c.text, textAlign: 'center' }]}>What should zephyr do?</Text>
           </View>
-          <View style={{ paddingLeft: 28, paddingRight: 20, paddingBottom: 12 }}>
-            {SUGGESTIONS.map(({ text, icon }) => (
+          <View style={{ paddingLeft: 28, paddingRight: 20, paddingBottom: 16 }}>
+            {SUGGESTIONS.map(({ text, icon: name }) => (
               <Pressable
                 key={text}
                 accessibilityRole="button"
                 accessibilityLabel={text}
                 onPress={() => { setDraft(text); input.current?.focus(); }}
-                style={(st) => [{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 16, opacity: st.pressed ? 0.6 : 1 }, ring(st)]}
+                style={(st) => [{ minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 16, opacity: st.pressed ? 0.6 : 1 }, ring(st)]}
               >
-                <Icon name={icon} size={22} color={c.text} />
-                <Text style={[type.row, { color: c.text, flexShrink: 1 }]}>{text}</Text>
+                <Icon name={name} size={icon.suggestion} color={c.text} />
+                <Text style={[type.row, { fontSize: 17, color: c.text, flexShrink: 1 }]}>{text}</Text>
               </Pressable>
             ))}
           </View>
@@ -229,8 +293,10 @@ export function Chat({ v }: { v: V }) {
       ) : (
         <FlatList
           ref={list}
-          style={{ flex: 1 }}
-          data={v.items}
+          // No scroll anchoring (web): when a row above shrinks (the Edit row going while busy), the browser
+          // scrolled up to keep its anchor still, which read as the owner leaving the end.
+          style={[{ flex: 1 }, Platform.OS === 'web' && ({ overflowAnchor: 'none' } as object)]}
+          data={shown}
           keyExtractor={(i) => String(i.key)}
           renderItem={({ item }) => <Bubble item={item} last={item.key === lastAgent} busy={busy} onEdit={item.key === lastUser && !busy ? edit : undefined} />}
           contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 12, paddingBottom: 8, ...W }}
@@ -238,21 +304,37 @@ export function Chat({ v }: { v: V }) {
           onScroll={(e) => {
             const { contentOffset: o, contentSize: z, layoutMeasurement: l } = e.nativeEvent;
             if (z.height - o.y - l.height < 80) atEnd.current = true;
-            else if (o.y < lastY.current - 4) atEnd.current = false;
+            else if (o.y < lastY.current - 4 && Date.now() - touched.current < 1500) atEnd.current = false;
             lastY.current = o.y;
             setAway(!atEnd.current);
           }}
           onContentSizeChange={follow}
           onLayout={follow}
-          ListFooterComponent={busy && v.items[v.items.length - 1]?.kind !== 'agent' ? <Typing /> : null}
+          onScrollBeginDrag={intent}
+          onMomentumScrollBegin={intent}
+          // The dots stop while offline: the snapshot saying "busy" is stale then.
+          ListFooterComponent={busy && v.linked && v.items[v.items.length - 1]?.kind !== 'agent' ? <Typing /> : null}
         />
       )}
       {!empty && away && (
         <View style={{ height: 0, zIndex: 1, alignItems: 'center' }}>
-          <IconButton variant="filled" name="chevronDown" label="Jump to latest" onPress={jump} style={{ position: 'absolute', bottom: 12, ...elevation.float }} />
+          {fresh ? (
+            <Pressable accessibilityRole="button" accessibilityLabel="New reply, jump to latest" onPress={jump}
+              style={(st) => [{ position: 'absolute', bottom: 16, height: 40, flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 16, paddingRight: 12, borderRadius: radius.pill, borderWidth: 1, borderColor: c.rim, borderTopColor: c.rimTop, backgroundColor: st.pressed ? c.raised : c.panel, ...elevation.float }, ring(st)]}>
+              <Text style={[type.label, { fontSize: 15, color: c.text }]}>New reply</Text>
+              <Icon name="chevronDown" size={18} color={c.text} />
+            </Pressable>
+          ) : (
+            <IconButton variant="filled" name="chevronDown" label="Jump to latest" size={40} iconSize={20} onPress={jump} style={{ position: 'absolute', bottom: 16, ...elevation.float }} />
+          )}
         </View>
       )}
-      {mine.length > 0 && <Text numberOfLines={1} style={[type.caption, { color: c.muted, paddingHorizontal: 28, paddingBottom: 4, ...W }]}>{clean(mine.length + ' queued: ' + (mine[0]?.preview ?? ''))}</Text>}
+      {mine.length > 0 && (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 28, paddingBottom: 4, ...W }}>
+          <Icon name="clock" size={14} color={c.muted} />
+          <Text numberOfLines={1} style={[type.caption, { color: c.text, flexShrink: 1 }]}>{clean((mine.length > 1 ? mine.length + ' queued: ' : 'Queued: ') + (mine[0]?.preview ?? ''))}</Text>
+        </View>
+      )}
       {v.snapshot?.paused && (
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: c.warnSoft, borderRadius: radius.card, paddingVertical: 6, paddingLeft: 16, paddingRight: 6, marginHorizontal: 20, marginBottom: 4, ...W, width: undefined }}>
           <Icon name="pause" size={18} color={c.warn} />
@@ -265,7 +347,8 @@ export function Chat({ v }: { v: V }) {
       <View style={{ paddingHorizontal: 20, paddingTop: 6, paddingBottom: 8 }}>
       <View style={[
         { flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 32, minHeight: 64, paddingVertical: 10, paddingLeft: 22, paddingRight: 10, borderWidth: 1, ...W },
-        empty ? { backgroundColor: c.glass, borderColor: c.glassRim } : { backgroundColor: c.panel, borderColor: c.rim, borderTopColor: c.rimTop, ...elevation.float },
+        // Over the glow: glass a step brighter than the glow behind it, with a lit top edge and a soft violet bloom.
+        empty ? { backgroundColor: c.glass, borderColor: c.glassRim, borderTopColor: c.glassRimTop, ...elevation.bloom } : { backgroundColor: c.panel, borderColor: c.rim, borderTopColor: c.rimTop, ...elevation.float },
         focused && { borderColor: 'rgba(124,196,255,0.45)', borderTopColor: 'rgba(124,196,255,0.45)' },
       ]}>
         <TextInput
@@ -278,17 +361,17 @@ export function Chat({ v }: { v: V }) {
           value={draft}
           onChangeText={setDraft}
           multiline
-          placeholder={v.linked ? 'Ask zephyr' : 'Not connected; your draft is kept'}
+          placeholder={placeholder}
           onKeyPress={(e: any) => {
             const n = e.nativeEvent;
             if (Platform.OS === 'web' && n.key === 'Enter' && (n.ctrlKey || n.metaKey) && !n.isComposing) { e.preventDefault?.(); void send(); }
           }}
-          placeholderTextColor={c.muted}
+          placeholderTextColor={empty ? c.glassInk : c.muted}
         />
         <View style={{ alignSelf: inputH > 56 ? 'flex-end' : 'center', flexDirection: 'row', gap: 8 }}>
         {busy && (
-          <Pressable accessibilityRole="button" accessibilityLabel={stopping ? 'Stopping' : 'Stop the agent'} disabled={stopping} onPress={() => { setStopping(true); session.stop(); }}
-            style={(st) => [{ width: 44, height: 44, borderRadius: 22, backgroundColor: c.strong, justifyContent: 'center', alignItems: 'center', opacity: stopping ? 0.5 : st.pressed ? 0.8 : 1 }, ring(st)]}>
+          <Pressable accessibilityRole="button" accessibilityLabel={stopping ? 'Stopping' : 'Stop the agent'} accessibilityState={{ disabled: stopping || !v.linked }} disabled={stopping || !v.linked} onPress={() => { setStopping(true); session.stop(); }}
+            style={(st) => [{ width: 44, height: 44, borderRadius: 22, backgroundColor: c.strong, justifyContent: 'center', alignItems: 'center', opacity: stopping || !v.linked ? 0.5 : st.pressed ? 0.8 : 1 }, ring(st)]}>
             <Icon name="stop" size={14} color={c.bg} />
           </Pressable>
         )}
@@ -297,7 +380,10 @@ export function Chat({ v }: { v: V }) {
         )}
         </View>
       </View>
-      <Text style={[type.caption, { fontSize: 12, lineHeight: 16, color: c.muted, textAlign: 'center', marginTop: 8, ...W }]}>zephyr can make mistakes; it asks before sending or paying.</Text>
+      {/* Two whole sentences, one per line when narrow, so no word is left alone on the second line. */}
+      <Text style={[type.caption, { fontSize: 12, lineHeight: 16, color: empty ? c.glassInk : c.muted, textAlign: 'center', marginTop: 8, ...W }]}>
+        {'zephyr can make mistakes.' + (narrow ? '\n' : ' ') + 'It asks before sending or paying.'}
+      </Text>
       </View>
     </KeyboardAvoidingView>
   );

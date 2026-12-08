@@ -1,4 +1,4 @@
-import { blocks, clean, inline } from '../src/markdown';
+import { blocks, clean, inline, notice } from '../src/markdown';
 
 const txt = (s: { text: string }[]) => s.map((x) => x.text).join('');
 
@@ -96,5 +96,35 @@ describe('long reply', () => {
       '## 2. 저작권 외의 법률·계약 리스크\n\n- **이용약관(EULA) 위반:** 금지됩니다.\n  - 세부 *항목*\n- 특허권 침해(참고 [Medium](https://m.com), ~~x~~)\n\n1. 하나\n2. 둘\n\n> (위 내용은 일반 정보)\n\n---\n\n| 법 | 위험 |\n|---|---|\n| 특허 | 높음 |\n\n```py\nprint(1)\n```\n\n끝 `code`.',
     );
     expect(b.map((x) => x.t)).toEqual(['heading', 'list', 'list', 'quote', 'rule', 'table', 'code', 'prose']);
+  });
+});
+
+describe('an open span at the end', () => {
+  it('a stopped **bold runs to the end without its marker', () => {
+    expect(inline('You said **héllo 한국어*')).toEqual([{ t: 'text', text: 'You said ' }, { t: 'bold', text: 'héllo 한국어' }]);
+    expect(inline('run `ls -l')).toEqual([{ t: 'text', text: 'run ' }, { t: 'code', text: 'ls -l' }]);
+  });
+  it('maths and closed spans are left alone', () => {
+    expect(inline('2**10 is big')).toEqual([{ t: 'text', text: '2**10 is big' }]);
+    expect(inline('a ** b')).toEqual([{ t: 'text', text: 'a ** b' }]);
+    expect(inline('**a** b')).toEqual([{ t: 'bold', text: 'a' }, { t: 'text', text: ' b' }]);
+  });
+});
+
+describe('notices', () => {
+  it('known short replies read as sentences', () => {
+    expect(notice('[zephyr] /pause done', '/pause')).toEqual({ text: 'Paused', short: true });
+    expect(notice('[zephyr] /model other-model done', '/model other-model')).toEqual({ text: 'Model set to other-model', short: true });
+    expect(notice('[zephyr] paused: messages wait in the inbox until /resume', '/pause').text).toBe('Paused');
+    expect(notice('[zephyr] compacted').text).toBe('Conversation compacted');
+    expect(notice('[zephyr] new conversation now; memory and rules are kept', '/new')).toEqual({ text: 'New conversation', short: true, kind: 'new' });
+    expect(notice('[zephyr] undone; sending your last message again as #12', '/retry').text).toBe('Sending your last message again');
+  });
+  it('anything else stays word for word, long replies in full', () => {
+    const help = '[zephyr] commands:\n/new starts over\n/undo takes back';
+    expect(notice(help, '/help')).toEqual({ text: 'commands:\n/new starts over\n/undo takes back', short: false });
+    expect(notice('[zephyr] paused; /resume first')).toEqual({ text: 'paused; /resume first', short: true });
+    expect(notice('[zephyr] /usage failed: x', '/usage')).toEqual({ text: 'failed: x', short: true });
+    expect(notice('[zephyr] undone: the agent no longer sees your last 3 messages or their replies; files it changed stay changed (see /rollback)', '/undo 3').short).toBe(false);
   });
 });

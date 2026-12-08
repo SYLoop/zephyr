@@ -41,9 +41,12 @@ export const c = {
   dangerSoft: 'rgba(255,138,128,0.14)',
   scrim: 'rgba(0,0,0,0.6)',
   // the empty state's floor glow, top to bottom (measured from the reference, nudged to zephyr's violet)
-  glow: ['#000000', '#0a0a1e', '#16133e', '#211d5a', '#28226b'],
-  glass: 'rgba(20,18,48,0.55)', // the composer over the glow
-  glassRim: 'rgba(170,160,255,0.32)',
+  glow: ['#000000', '#03030a', '#121032', '#201b55', '#262164', '#25205f'], // at 0 .4 .62 .75 .88 1 (Glow)
+  glass: 'rgba(96,88,200,0.5)', // the composer over the glow: a step brighter than the glow behind it (#46419e over it)
+  glassRim: 'rgba(150,140,255,0.45)',
+  glassRimTop: 'rgba(190,182,255,0.6)', // its lit top edge
+  glassInk: '#cdc8f6', // placeholder and secondary text on glass (5:1 on it)
+  dim: '#141414', // a done or stale panel's fill: dim the panel, never its text
 };
 
 /** One family, weights chosen by name; never set fontWeight on its own (see font()). */
@@ -106,13 +109,15 @@ export const mono = Platform.select({ ios: 'Menlo', android: 'monospace', defaul
 /** 4 dp grid. gutter: text and cards from the screen edge; bar: the top bar's buttons from the edge. */
 export const space = { xxs: 2, xs: 4, sm: 8, md: 12, lg: 16, xl: 20, xxl: 24, x3: 32, x4: 40, x5: 48, gutter: 20, bar: 16 };
 export const radius = { xs: 6, sm: 10, md: 14, card: 20, sheet: 28, bubble: 22, pill: 999 };
-export const icon = { xs: 14, sm: 18, md: 20, lg: 22, xl: 24, stroke: 1.75 };
+// bar: the top bar's glyphs; row: drawer, menu, list and action rows; suggestion: the empty state's suggestions.
+export const icon = { xs: 14, sm: 18, md: 20, lg: 22, xl: 24, row: 22, bar: 26, suggestion: 26, stroke: 1.75 };
 export const motion = { press: 120, fast: 150, base: 200, sheet: 250, slow: 350 };
 // Shadows: RN's props (iOS and web); elevation for Android.
 export const elevation = {
   float: { shadowColor: '#000', shadowOpacity: 0.45, shadowRadius: 16, shadowOffset: { width: 0, height: 6 }, elevation: 6 }, // composer, jump button
   menu: { shadowColor: '#000', shadowOpacity: 0.6, shadowRadius: 24, shadowOffset: { width: 0, height: 10 }, elevation: 12 }, // popovers
   sheet: { shadowColor: '#000', shadowOpacity: 0.5, shadowRadius: 32, shadowOffset: { width: 0, height: -8 }, elevation: 16 }, // bottom sheets
+  bloom: { shadowColor: '#7a6cff', shadowOpacity: 0.45, shadowRadius: 28, shadowOffset: { width: 0, height: 0 }, elevation: 0 }, // the composer on the glow (iOS, web)
 };
 export const TARGET = 48; // minimum tap target, dp (44 for the top bar's round buttons)
 export const BAR = 56; // the top bar's height

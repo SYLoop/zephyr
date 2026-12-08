@@ -5,9 +5,11 @@
 // Test-only surface: /__test/state (everything recorded: prompts, decided, keys, model, failures),
 // /__test/drop|allow|expire (socket and cookie faults), /__test/history?n=K (long transcript),
 // /__test/propose (a waiting approval; age_secs, expires_in_secs and once override 5, 86000 and
-// true). Slash commands (/new /model X /compact /retry /undo /pause /resume) are recorded in
+// true; signed, class and kind default to the card, 'run' and none). Slash commands (/new /model X /compact /retry /undo /pause /resume) are recorded in
 // `prompts` and answered with a zephyr_reply, no run, like the daemon; `/model X` also sets
-// st.model, which the next snapshot carries. zephyr.models lists test-model and other-model.
+// st.model, which the next snapshot carries; /undo drops the last exchange from the history and
+// /retry drops it and runs it again. Prompts are kept in the history (with a bash tool call), and
+// `tall reply` answers with 15 paragraphs. zephyr.models lists test-model and other-model.
 'use strict';
 const http = require('node:http');
 const fs = require('node:fs');
@@ -78,7 +80,8 @@ function createStub({ dist, port = 0 }) {
     model: st.model, paused: st.paused, proposals: st.proposals.length, queue: [], jobs: [{ name: 'daily review', next_unix: Math.floor(Date.now() / 1000) + 3600 }],
     run: st.busy ? { busy: true, since_unix_ms: Date.now() - 3000, current_tool: 'bash', tools_done: 1 } : { busy: false },
   });
-  const proposalView = (p) => ({ id: p.id, card: p.card, class: 'run', summary: p.summary, status: p.status || 'pending', age_secs: p.age_secs ?? 5, expires_in_secs: p.expires_in_secs ?? 86000, once: p.once ?? true, strong: false });
+  // `signed` is the card less its countdown, as router.rs proposal_json gives it; it is what the app shows and signs.
+  const proposalView = (p) => ({ id: p.id, card: p.card, signed: p.signed ?? p.card, class: p.class ?? 'run', kind: p.kind, summary: p.summary, status: p.status || 'pending', age_secs: p.age_secs ?? 5, expires_in_secs: p.expires_in_secs ?? 86000, once: p.once ?? true, strong: false });
   const broadcast = (event) => { for (const ws of st.sockets) ws.send(JSON.stringify({ jsonrpc: '2.0', method: 'event', params: { event } })); };
   const status = () => broadcast({ type: 'zephyr_status', snapshot: snapshot() });
 
@@ -99,7 +102,7 @@ function createStub({ dist, port = 0 }) {
       }
       if (p === '/__test/propose') {
         const b = await readBody(req);
-        st.proposals.push({ id: b.id, summary: b.summary, card: b.card, status: b.status, age_secs: b.age_secs, expires_in_secs: b.expires_in_secs, once: b.once });
+        st.proposals.push({ id: b.id, summary: b.summary, card: b.card, signed: b.signed, class: b.class, kind: b.kind, status: b.status, age_secs: b.age_secs, expires_in_secs: b.expires_in_secs, once: b.once });
         status();
         return send(res, 200, {});
       }
@@ -169,19 +172,27 @@ function createStub({ dist, port = 0 }) {
 
   async function runPrompt(text) {
     st.busy = true; status();
-    broadcast({ type: 'message_end', message: { role: 'user', content: [{ type: 'text', text }], origin: { channel: 'web' } } });
+    const user = { role: 'user', content: [{ type: 'text', text }], origin: { channel: 'web' } };
+    st.history.push(user);
+    broadcast({ type: 'message_end', message: user });
     broadcast({ type: 'agent_start' });
     broadcast({ type: 'tool_execution_start', toolName: 'bash' });
+    st.history.push({ role: 'assistant', content: [{ type: 'toolCall', id: 't' + st.history.length, name: 'bash', arguments: {} }] }, { role: 'toolResult', toolName: 'bash', content: [{ type: 'text', text: 'ok' }], isError: false });
     await sleep(150);
     broadcast({ type: 'tool_execution_end', toolName: 'bash', isError: false });
-    const full = '안녕하세요! You said **' + text + '** and here is `code`:\n```\nls -la\n```\nSee https://example.com/x.';
+    // `tall reply`: 15 paragraphs, taller than the screen (the follow-after-a-tall-reply test).
+    const full = text === 'tall reply'
+      ? Array.from({ length: 15 }, (_, i) => `Paragraph ${i + 1}: ` + 'a sentence that fills the line. '.repeat(4)).join('\n\n')
+      : '안녕하세요! You said **' + text + '** and here is `code`:\n```\nls -la\n```\nSee https://example.com/x.';
     broadcast({ type: 'message_start', message: { role: 'assistant', content: [{ type: 'text', text: '' }] } });
     for (const n of [12, 30, full.length]) {
       await sleep(250);
       if (st.stopRequested) break;
       broadcast({ type: 'message_update', message: { role: 'assistant', content: [{ type: 'text', text: full.slice(0, n) }] } });
     }
-    broadcast({ type: 'message_end', message: { role: 'assistant', content: [{ type: 'text', text: st.stopRequested ? full.slice(0, 30) : full }] } });
+    const said = { role: 'assistant', content: [{ type: 'text', text: st.stopRequested ? full.slice(0, 30) : full }], ...(st.stopRequested ? { stopReason: 'aborted' } : {}) };
+    st.history.push(said);
+    broadcast({ type: 'message_end', message: said });
     st.stopRequested = false;
     st.busy = false;
     broadcast({ type: 'agent_settled' });
@@ -206,20 +217,40 @@ function createStub({ dist, port = 0 }) {
         st.prompts.push(c.content); reply(ws, id, { ok: true });
         if (cmd[1] === 'pause' || cmd[1] === 'resume') st.paused = cmd[1] === 'pause';
         if (cmd[1] === 'model') st.model = c.content.slice(7).trim();
-        broadcast({ type: 'zephyr_reply', text: `[zephyr] ${c.content} done`, command: '/' + cmd[1] });
-        return status();
+        // As the daemon: /undo drops the last exchange from the session, /retry drops it and runs its text again.
+        const at = st.history.map((m) => m.role).lastIndexOf('user');
+        const last = at >= 0 && (cmd[1] === 'undo' || cmd[1] === 'retry') ? st.history.splice(at)[0] : null;
+        // `command` is the command's whole text, as router.rs `show` sends it.
+        broadcast({ type: 'zephyr_reply', text: `[zephyr] ${c.content} done`, command: c.content });
+        status();
+        if (cmd[1] === 'retry' && last) void runPrompt(typeof last.content === 'string' ? last.content : last.content[0].text);
+        return;
       }
       if (c.type === 'prompt') { st.prompts.push(c.content); reply(ws, id, { ok: true }); void runPrompt(c.content); return; }
       if (c.type === 'abort') { st.stopped++; st.stopRequested = true; return reply(ws, id, { ok: true }); }
     }
     if (method === 'zephyr.models') return reply(ws, id, { accounts: [{ name: 'a', model: st.model, models: ['test-model', 'other-model'] }] });
     if (method === 'zephyr.proposals') return reply(ws, id, { proposals: st.proposals.map(proposalView) });
-    if (method === 'zephyr.settings') return reply(ws, id, { sections: [{ name: 'Model', settings: [{ key: 'model', label: 'Model', value: 'test-model', source: 'config', access: 'read-only' }] }] });
-    if (method === 'zephyr.activity') return reply(ws, id, { entries: [{ line: 'bash ls ran', kind: 'tool' }], next: null });
+    if (method === 'zephyr.settings') return reply(ws, id, { sections: [
+      { name: 'Model', settings: [{ key: 'model', label: 'Model', value: 'test-model', source: 'you', access: 'read-only' }] },
+      { name: 'Approvals', settings: [
+        { key: 'approvals.preset', label: 'Preset', value: 'balanced', source: 'default', help: 'How much waits for you.' },
+        { key: 'approvals.money', label: 'Payments', value: null, source: 'preset', help: 'Payments the agent makes.' },
+      ] },
+    ] });
+    if (method === 'zephyr.activity') {
+      // As activity.rs writes them: `HH:MM KIND SUBJECT[ STATUS]: TEXT`, with `at` in unix seconds.
+      const at = (ago) => { const t = Math.floor(Date.now() / 1000) - ago; const d = new Date(t * 1000); return { at: t, hm: `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` }; };
+      const a = at(120), b = at(3600);
+      return reply(ws, id, { entries: [
+        { at: a.at, kind: 'tool', line: `${a.hm} tool main: bash ls ran` },
+        { at: b.at, kind: 'setting', line: `${b.hm} setting model: model set to test-model` },
+      ], next: null });
+    }
     if (method === 'zephyr.web_challenge') {
       const p = st.proposals.find((x) => x.id === params.id);
       if (!p) return fault(ws, id, `no proposal #${params.id} is waiting`);
-      if (params.card_sha256 !== sha(Buffer.from(p.card)).toString('hex')) return fault(ws, id, 'the card changed; look at it again');
+      if (params.card_sha256 !== sha(Buffer.from(p.signed ?? p.card)).toString('hex')) return fault(ws, id, 'the card changed; look at it again');
       const challenge = b64(sha(Buffer.from(JSON.stringify({ op: params.op, id: params.id, verb: params.verb, card: params.card_sha256, n: crypto.randomBytes(8).toString('hex') }))));
       const cid = b64(crypto.randomBytes(12));
       st.signs.set(cid, { challenge, id: params.id, verb: params.verb });

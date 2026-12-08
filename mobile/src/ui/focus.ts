@@ -2,13 +2,17 @@
 import { Platform, ViewStyle } from 'react-native';
 import { c } from '../theme';
 
-// Keyboard focus only: the ring shows after Tab, not after a tap or click (web; native has its own).
+// Keyboard focus only: the ring shows after Tab (or a menu's arrow keys), not after a tap or click (web; native has its own).
 let keys = false;
+const NAV = new Set(['Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End']);
 if (Platform.OS === 'web' && typeof window !== 'undefined') {
-  window.addEventListener('keydown', (e) => { if (e.key === 'Tab') keys = true; }, true);
+  window.addEventListener('keydown', (e) => { if (NAV.has(e.key)) keys = true; }, true);
   window.addEventListener('pointerdown', () => { keys = false; }, true);
 }
 type St = { pressed: boolean; focused?: boolean; hovered?: boolean };
-/** The focus ring for a Pressable's style callback (web keyboard focus). */
-export const ring = (st: St): ViewStyle | null =>
-  st.focused && keys ? ({ outlineStyle: 'solid', outlineWidth: 2, outlineColor: c.focus, outlineOffset: 2 } as ViewStyle) : null;
+/**
+ * The focus ring for a Pressable's style callback (web keyboard focus). `inset` draws it inside the
+ * control's edge (and its rounded corners), for one inside a clipping parent: a Group's row, a Pill's half.
+ */
+export const ring = (st: St, inset = false): ViewStyle | null =>
+  st.focused && keys ? ({ outlineStyle: 'solid', outlineWidth: 2, outlineColor: c.focus, outlineOffset: inset ? -2 : 2 } as ViewStyle) : null;
