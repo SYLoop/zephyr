@@ -39,6 +39,9 @@ RUN chmod 755 /home/runner
 # No sudo for jobs: the base image's runner is in group sudo with no password. start.sh also runs
 # the container with no-new-privileges, under which sudo cannot work at all.
 RUN gpasswd -d runner sudo
+# Tool installers (trivy, tofu, ...) write to /usr/local/bin. Each container serves one job and is
+# removed, so letting the runner user write there reaches nothing beyond that job; it is not root.
+RUN chown root:runner /usr/local/bin && chmod 775 /usr/local/bin
 USER runner
 # Each container serves one job and is removed (start.sh): the target dir, the cargo registry and
 # everything else a job writes go with it.
