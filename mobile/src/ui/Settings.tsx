@@ -1,14 +1,15 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Alert, Platform, RefreshControl, ScrollView, View } from 'react-native';
+import { Alert, Platform, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { said } from '../api';
 import { availability } from '../keystore';
 import { clean } from '../markdown';
 import { pushBuilt } from '../push';
 import { session, View as V } from '../session';
-import { c } from '../theme';
+import { c, space, type } from '../theme';
 import { Button, Group, Heading, Muted, Note, Row } from './kit';
 
-const small = { height: 36, paddingHorizontal: 14 };
+// Secondary's fill is the group's own; a step up so the button reads inside a row.
+const onPanel = { backgroundColor: c.raised };
 const forget = () => {
   const go = () => void session.forget();
   const msg = "This deletes this phone's key. Remove it on the daemon with /web rm NAME.";
@@ -34,8 +35,8 @@ export function Settings({ v }: { v: V }) {
   }, [v.linked, load]);
   const built = pushBuilt();
   return (
-    <ScrollView refreshControl={<RefreshControl refreshing={refreshing} tintColor={c.accent} onRefresh={() => { setRefreshing(true); void load().finally(() => setRefreshing(false)); }} />} contentContainerStyle={{ padding: 16, paddingTop: 0, paddingBottom: 32 }}>
-      <Heading>This phone</Heading>
+    <ScrollView refreshControl={<RefreshControl refreshing={refreshing} tintColor={c.accent} onRefresh={() => { setRefreshing(true); void load().finally(() => setRefreshing(false)); }} />} contentContainerStyle={{ paddingHorizontal: space.gutter, paddingBottom: space.x3 }}>
+      <Heading style={{ marginTop: space.md }}>This phone</Heading>
       <Group>
         <Row icon="phone" title="zephyr" subtitle={`${v.host} · ${v.linked ? 'connected' : 'not connected'}`} />
         <Row icon="key" title="Passkey" subtitle={`hardware-backed key; screen lock check: ${availability()}`} />
@@ -45,27 +46,29 @@ export function Settings({ v }: { v: V }) {
           subtitle={built ? (v.pushOn ? 'on' : 'off') : 'off: built without push (see "Enable push" in mobile/README.md)'}
           trailing={
             <>
-              {built && !v.pushOn && <Button title="Turn notifications on" style={small} onPress={() => void session.enablePush().then(setPushNote)} />}
-              {built && v.pushOn && <Button title="Turn notifications off" style={small} onPress={() => void session.disablePush()} />}
+              {built && !v.pushOn && <Button size="sm" variant="secondary" title="Turn on" label="Turn notifications on" style={onPanel} onPress={() => void session.enablePush().then(setPushNote)} />}
+              {built && v.pushOn && <Button size="sm" variant="secondary" title="Turn off" label="Turn notifications off" style={onPanel} onPress={() => void session.disablePush()} />}
             </>
           }
         />
       </Group>
       <Note>{pushNote}</Note>
-      <View style={{ marginTop: 16 }}>
+      <View style={{ marginTop: space.lg }}>
         <Group>
           <Row icon="logout" title="Sign out" label="Sign out" onPress={() => void session.signOut()} />
           <Row icon="trash" iconColor={c.danger} titleColor={c.danger} title="Forget this phone" label="Forget this phone" onPress={forget} />
         </Group>
       </View>
-      <Muted style={{ marginTop: 8, marginLeft: 16 }}>Sign out ends this session; it turns notifications off, so turn them on again after you sign in with the same passkey. Forgetting deletes this phone's key: to also remove it from zephyr, run /web rm NAME in zephyr chat.</Muted>
+      <Muted style={{ marginTop: space.sm, marginHorizontal: space.lg }}>Signing out also turns notifications off; turn them on again after you sign in. Forgetting deletes this phone's key; to remove it from zephyr too, run /web rm NAME in zephyr chat.</Muted>
       <Note>{note}</Note>
       {(settings?.sections || []).map((sec: any) => (
         <View key={sec.name}>
           <Heading>{clean(String(sec.name))}</Heading>
           <Group>
             {(sec.settings || []).map((row: any) => (
-              <Row key={row.key} title={clean(String(row.label))} subtitle={clean(`${row.value === null || row.value === undefined ? 'unset' : row.value} · ${row.source}`)} />
+              <Row key={row.key} title={clean(String(row.label))} subtitle={clean(`${row.value === null || row.value === undefined ? 'unset' : row.value} · ${row.source}`)}>
+                {row.help ? <Text style={[type.caption, { color: c.muted, marginTop: space.xxs }]}>{clean(String(row.help))}</Text> : null}
+              </Row>
             ))}
           </Group>
         </View>
