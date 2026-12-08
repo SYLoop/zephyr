@@ -117,6 +117,8 @@ export function Chat({ v }: { v: V }) {
   const [draft, setDraftState] = useState(kept);
   const setDraft = (t: string) => setDraftState((kept = t));
   const [inputH, setInputH] = useState(52);
+  // On the web the reported height includes the padding and never shrinks by itself: start over when the draft empties.
+  useEffect(() => { if (!draft) setInputH(52); }, [draft]);
   const [focused, setFocused] = useState(false);
   const lastY = useRef(0);
   const list = useRef<FlatList<Item>>(null);
@@ -206,7 +208,7 @@ export function Chat({ v }: { v: V }) {
           style={{ flex: 1, maxHeight: 160, minHeight: 24, paddingHorizontal: 0, paddingVertical: 14, color: c.text, fontSize: 17, textAlignVertical: 'center', ...(Platform.OS === 'web' ? ({ height: Math.min(160, inputH), outlineStyle: 'none' } as object) : null) }}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
-          onContentSizeChange={(e) => setInputH(Math.max(52, e.nativeEvent.contentSize.height + 28))}
+          onContentSizeChange={(e) => setInputH(Math.max(52, e.nativeEvent.contentSize.height))}
           value={draft}
           onChangeText={setDraft}
           multiline
