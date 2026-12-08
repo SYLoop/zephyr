@@ -16,7 +16,7 @@ export function statusText(snap: any, now = Date.now()): string {
   const run = (snap && snap.run) || {};
   if (!run.busy) return snap && snap.model ? 'idle · ' + shortModel(snap.model) : 'idle';
   const secs = run.since_unix_ms ? Math.max(0, Math.floor((now - run.since_unix_ms) / 1000)) : 0;
-  const parts = ['working', Math.floor(secs / 60) + ':' + String(secs % 60).padStart(2, '0')];
+  const parts = ['working', secs >= 60 ? `${Math.floor(secs / 60)}m ${secs % 60}s` : `${secs}s`];
   if (run.current_tool) parts.push(run.current_tool);
   if (run.tools_done) parts.push(run.tools_done + (run.tools_done === 1 ? ' tool' : ' tools'));
   return parts.join(' · ');

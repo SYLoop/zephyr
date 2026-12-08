@@ -240,6 +240,8 @@ fs.mkdirSync(SHOTS, { recursive: true });
     await btn('Approvals, 1 waiting').click();
     await btn('Approvals, 1 waiting').waitFor({ state: 'hidden' });
     await shot('07b-approvals-list');
+    // Approval text breaks between words (Korean) like chat text does.
+    assert.equal(await btn('Approval 7, command: echo to file, expires in 23 hours').getByText('echo to file').evaluate((el) => getComputedStyle(el).wordBreak), 'keep-all', 'approval rows wrap between words');
     await btn('Approval 7, command: echo to file, expires in 23 hours').click();
     const sheet = page.getByRole('dialog', { name: 'Approval 7' });
     await sheet.getByRole('heading', { name: 'echo to file' }).waitFor();

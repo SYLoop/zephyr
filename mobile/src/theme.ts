@@ -106,6 +106,9 @@ export const type = {
   greeting: { ...font('400'), fontSize: 30, lineHeight: 36, letterSpacing: -0.6 },
   h1: { ...font('600'), fontSize: 22, lineHeight: 28, letterSpacing: -0.3 },
 };
+/** Line breaking for shown text: Korean breaks between words, not inside one (web keep-all, iOS hangul-word); a long unbroken run still wraps. */
+export const wraps = Platform.OS === 'web' ? ({ wordBreak: 'keep-all', overflowWrap: 'anywhere' } as object) : null;
+export const hangul = { lineBreakStrategyIOS: 'hangul-word' as const };
 export const mono = Platform.select({ ios: 'Menlo', android: 'monospace', default: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace' });
 
 /** 4 dp grid. gutter: text and cards from the screen edge; bar: the top bar's buttons from the edge. */

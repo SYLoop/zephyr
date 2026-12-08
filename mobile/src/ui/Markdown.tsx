@@ -2,15 +2,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { blocks, Block, Span } from '../markdown';
-import { c, font, mono, radius, type } from '../theme';
+import { c, font, hangul, mono, radius, type, wraps } from '../theme';
 import { Icon } from './icons';
 import { ring } from './kit';
 
 const host = (url: string) => url.replace(/^https?:\/\//, '').split(/[/?#]/)[0];
 
-/** Line breaking for shown text: Korean breaks between words, not inside one (web keep-all, iOS hangul-word); a long unbroken run still wraps. */
-export const wraps = Platform.OS === 'web' ? ({ wordBreak: 'keep-all', overflowWrap: 'anywhere' } as object) : null;
-export const hangul = { lineBreakStrategyIOS: 'hangul-word' as const };
+export { wraps, hangul } from '../theme';
 const HYPHENED = /(\S*\w-\w\S*)/;
 /** A short hyphenated token (`INV-2207`, `test-model`) never splits at its hyphen: kept on one line (web), or a no-break hyphen (native). */
 export function unbroken(text: string): React.ReactNode {

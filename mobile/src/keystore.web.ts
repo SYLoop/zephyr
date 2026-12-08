@@ -18,7 +18,7 @@ async function pair(alias: string): Promise<CryptoKeyPair> {
   const jwk = JSON.parse(localStorage.getItem('sw:' + alias) ?? 'null');
   if (!jwk) throw new Error('no passkey');
   const alg = { name: 'ECDSA', namedCurve: 'P-256' };
-  const { d: _d, ...pub } = jwk;
+  const { d: _d, key_ops: _ops, ext: _ext, ...pub } = jwk; // the private key's ops would refuse a verify import
   const k = { privateKey: await subtle().importKey('jwk', jwk, alg, false, ['sign']), publicKey: await subtle().importKey('jwk', pub, alg, true, ['verify']) };
   mem.set(alias, k);
   return k;

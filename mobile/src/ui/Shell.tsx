@@ -202,7 +202,7 @@ export function Shell({ v }: { v: V }) {
         style={{ flexDirection: 'row', alignItems: 'center', minHeight: BAR, paddingHorizontal: tight ? 12 : space.bar, gap: 8 }}
       >
         <View style={{ flexShrink: 0 }}>
-          <IconButton variant="filled" name="menu" label={ultra && n ? `Open menu, ${n} approvals waiting` : 'Open menu'} onPress={() => { Keyboard.dismiss(); setOpen(true); }} />
+          <IconButton variant="filled" name="menu" label={ultra && n ? `Open menu, ${n} ${n === 1 ? 'approval' : 'approvals'} waiting` : 'Open menu'} onPress={() => { Keyboard.dismiss(); setOpen(true); }} />
           {ultra && n > 0 && <View pointerEvents="none" style={{ position: 'absolute', top: -2, right: -4 }}><Badge n={n} /></View>}
         </View>
         <View onLayout={(e) => setTitleW(e.nativeEvent.layout.width)} style={{ flex: 1, minWidth: 0, paddingLeft: pad, justifyContent: 'center' }}>

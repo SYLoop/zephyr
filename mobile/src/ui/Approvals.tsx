@@ -11,7 +11,7 @@ import { announce } from './announce';
 import { Icon, IconName } from './icons';
 import { Button, Group, Heading, IconButton, Muted, Note, Row, s as kit } from './kit';
 import { useModal } from './Menu';
-import { unbroken } from './Markdown';
+import { hangul, unbroken, wraps } from './Markdown';
 import { sentence } from '../api';
 
 export const waiting = (list: Proposal[]) => list.filter((p) => p.status !== 'scheduled');
@@ -66,12 +66,12 @@ function Line({ l, dim }: { l: CardLine; dim: boolean }) {
   // A payment's amount stands out in place; the rest by kind: code in mono, row text.
   const value = l.code ? { fontFamily: mono, fontSize: 14, lineHeight: 21 } : l.label?.toLowerCase() === 'amount' ? [type.title, font('600')] : type.row;
   // The head and the chat's `/ok N` foot are the daemon's too: kept, as captions.
-  if (l.meta) return <Text selectable style={[type.caption, { color: c.muted }]}>{l.value}</Text>;
-  if (!l.label) return <Text selectable style={[l.code ? value : type.small, { color: ink }]}>{l.value}</Text>;
+  if (l.meta) return <Text selectable {...hangul} style={[type.caption, { color: c.muted }, wraps]}>{l.value}</Text>;
+  if (!l.label) return <Text selectable {...hangul} style={[l.code ? value : type.small, { color: ink }, wraps]}>{l.code ? l.value : unbroken(l.value)}</Text>;
   return (
     <View style={{ gap: 2 }}>
       <Text selectable style={[type.caption, font('500'), { color: c.muted }]}>{l.label}</Text>
-      <Text selectable style={[value, { color: ink }]}>{l.value}</Text>
+      <Text selectable {...hangul} style={[value, { color: ink }, wraps]}>{l.code ? l.value : unbroken(l.value)}</Text>
     </View>
   );
 }
@@ -168,7 +168,7 @@ function CardSheet({ p, v, now, onClose, onNext }: { p: Proposal; v: V; now: num
         <View style={{ flex: 1, gap: 2 }}>
           <Text style={[type.title, font('600'), { color: c.strong }]}>{done ? RESULT[done] : 'Handled elsewhere'}</Text>
           <Text style={[type.small, { color: c.muted }]}>{done ? after[done] : 'It was decided or expired somewhere else; nothing is left to answer.'}</Text>
-          {done && note && !BARE.test(note) ? <Text selectable style={[type.small, { color: c.muted }]}>{note}</Text> : null}
+          {done && note && !BARE.test(note) ? <Text selectable {...hangul} style={[type.small, { color: c.muted }, wraps]}>{note}</Text> : null}
         </View>
       </View>
       {next ? (
@@ -215,7 +215,7 @@ function CardSheet({ p, v, now, onClose, onNext }: { p: Proposal; v: V; now: num
             <Icon name={ICON[kind]} size={18} color={c.muted} />
             <Text style={[type.caption, font('500'), { color: c.muted }]}>{cap(kindWord(p))}</Text>
           </View>
-          <Text ref={subjRef} accessibilityRole="header" style={[type.headline, { color: c.strong }]}>{unbroken(subject(p))}</Text>
+          <Text ref={subjRef} accessibilityRole="header" {...hangul} style={[type.headline, { color: c.strong }, wraps]}>{unbroken(subject(p))}</Text>
         </View>
         {/* The daemon's card, every line in order while it waits: what /ok signs. Dimmed once settled. */}
         <View style={[st.card, (dead || expired) && kit.dim]}>
@@ -325,7 +325,7 @@ export function Approvals({ v }: { v: V }) {
                     key={p.id}
                     icon={ICON[kindOf(p)]}
                     iconColor={soon(p, now) ? c.warn : c.text}
-                    title={subject(p)}
+                    title={unbroken(subject(p))}
                     subtitle={`#${p.id} · ${expires(p, now)}`}
                     subtitleColor={soon(p, now) ? c.warn : undefined}
                     label={`Approval ${p.id}, ${kindWord(p)}: ${subject(p)}, ${expires(p, now, true)}`}
@@ -341,7 +341,7 @@ export function Approvals({ v }: { v: V }) {
               <Heading style={list.length ? undefined : { marginTop: space.md }}>Scheduled</Heading>
               <Group>
                 {later.map((p) => (
-                  <Row key={p.id} icon="clock" title={subject(p)} subtitle={`#${p.id} · ${goes(p)}`}
+                  <Row key={p.id} icon="clock" title={unbroken(subject(p))} subtitle={`#${p.id} · ${goes(p)}`}
                     label={`Scheduled approval ${p.id}, ${kindWord(p)}: ${subject(p)}, ${goes(p)}`} chevron onPress={() => setOpen(p)} />
                 ))}
               </Group>

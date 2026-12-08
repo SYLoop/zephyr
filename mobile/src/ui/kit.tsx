@@ -4,7 +4,7 @@ import React, { createContext, useContext, useEffect, useId, useRef, useState } 
 import { Animated, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, TextInputProps, TextStyle, useWindowDimensions, View, ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
-import { c, elevation, font, icon as ICON, motion, radius, type } from '../theme';
+import { c, elevation, font, hangul, icon as ICON, motion, radius, type, wraps } from '../theme';
 import { Icon, IconName } from './icons';
 import { ring } from './focus';
 import { Layer, useEscape } from './Menu';
@@ -148,8 +148,8 @@ export const Row = ({ children, onPress, label, icon, iconColor, titleColor, tit
     style={(st) => [s.row, subtitle !== undefined && { minHeight: 64 }, corners(g), (st.pressed || selected) && { backgroundColor: c.raised }, disabled && s.off, ring(st, true)]}>
     {icon && <View style={s.lead}><Icon name={icon} size={ICON.row} color={iconColor ?? c.text} /></View>}
     <View style={{ flex: 1, gap: 2, minWidth: 0 }}>
-      {title !== undefined && <Text style={[type.row, { color: titleColor ?? c.text }]}>{title}</Text>}
-      {subtitle !== undefined && <Text style={[type.small, { color: subtitleColor ?? c.muted }]}>{subtitle}</Text>}
+      {title !== undefined && <Text {...hangul} style={[type.row, { color: titleColor ?? c.text }, wraps]}>{title}</Text>}
+      {subtitle !== undefined && <Text {...hangul} style={[type.small, { color: subtitleColor ?? c.muted }, wraps]}>{subtitle}</Text>}
       {children}
     </View>
     {trailing}
