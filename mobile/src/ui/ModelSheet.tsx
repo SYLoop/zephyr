@@ -1,19 +1,20 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, Modal, Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Animated, Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { clean } from '../markdown';
 import { said } from '../api';
 import { session } from '../session';
 import { c, type } from '../theme';
 import { Icon } from './icons';
-import { useEscape } from './Menu';
+import { Layer, useEscape } from './Menu';
 
 type Account = { name: string | null; model: string | null; models: string[] };
 
 /** A bottom sheet of each account's models; a tap sends `/model PROVIDER/MODEL` (applies after the current reply). */
-export function ModelSheet({ open, current, onClose }: { open: boolean; current?: string; onClose: () => void }) {
+export function ModelSheet({ open, current, busy, onClose }: { open: boolean; current?: string; busy?: boolean; onClose: () => void }) {
   const [accounts, setAccounts] = useState<Account[] | null>(null);
   const [err, setErr] = useState('');
+  const [chosen, setChosen] = useState<string | null>(null);
   const slide = useRef(new Animated.Value(0)).current;
   const { height } = useWindowDimensions();
   const bottom = useSafeAreaInsets().bottom;
@@ -23,6 +24,7 @@ export function ModelSheet({ open, current, onClose }: { open: boolean; current?
     let live = true;
     setAccounts(null);
     setErr('');
+    setChosen(null);
     slide.setValue(0);
     Animated.timing(slide, { toValue: 1, duration: 250, useNativeDriver: true }).start();
     session
@@ -34,11 +36,18 @@ export function ModelSheet({ open, current, onClose }: { open: boolean; current?
     };
   }, [open, slide]);
   const pick = (m: string) => {
-    onClose();
-    void session.send('/model ' + m);
+    if (chosen) return;
+    setChosen(m);
+    setErr('');
+    const fail = (e?: unknown) => { setChosen(null); setErr((e ? clean(said(e)) : '') || 'could not change model'); };
+    session.send('/model ' + m).then(
+      // send() resolves false (and posts a notice) rather than throwing.
+      (ok) => (ok ? void setTimeout(onClose, 600) : fail()),
+      fail,
+    );
   };
   return (
-    <Modal transparent visible={open} animationType="fade" onRequestClose={onClose}>
+    <Layer open={open} onClose={onClose}>
       <View style={{ flex: 1, backgroundColor: c.scrim, justifyContent: 'flex-end' }}>
         <Pressable accessibilityLabel="Close model sheet" onPress={onClose} style={{ flex: 1 }} />
         <Animated.View
@@ -48,6 +57,7 @@ export function ModelSheet({ open, current, onClose }: { open: boolean; current?
         >
           <View style={{ alignSelf: 'center', width: 32, height: 4, borderRadius: 2, backgroundColor: c.line, marginTop: 12 }} />
           <Text accessibilityRole="header" style={[type.title, { color: c.text, paddingHorizontal: 24, paddingTop: 16, paddingBottom: 8 }]}>Model</Text>
+          {busy && <Text style={[type.caption, { color: c.muted, paddingHorizontal: 24, paddingBottom: 8 }]}>Applies after the current reply.</Text>}
           <ScrollView>
             {!accounts && !err && <ActivityIndicator accessibilityLabel="loading models" color={c.muted} style={{ height: 48 }} />}
             {!!err && <Text style={[type.small, { color: c.muted, paddingHorizontal: 24, paddingVertical: 12 }]}>{err}</Text>}
@@ -55,7 +65,7 @@ export function ModelSheet({ open, current, onClose }: { open: boolean; current?
               <View key={i}>
                 {accounts.length > 1 && !!a.name && <Text style={[type.caption, { color: c.muted, paddingHorizontal: 24, paddingTop: 16, paddingBottom: 4 }]}>{clean(a.name)}</Text>}
                 {a.models.map((m) => {
-                  const on = m === current;
+                  const on = chosen ? m === chosen : m === current;
                   return (
                     <Pressable
                       key={m}
@@ -75,6 +85,6 @@ export function ModelSheet({ open, current, onClose }: { open: boolean; current?
           </ScrollView>
         </Animated.View>
       </View>
-    </Modal>
+    </Layer>
   );
 }
