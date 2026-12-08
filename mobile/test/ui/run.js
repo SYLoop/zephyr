@@ -101,6 +101,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
     await btn('Choose model').click();
     await page.getByText('Model', { exact: true }).first().waitFor();
     await page.getByText('other-model', { exact: true }).first().waitFor();
+    await page.waitForTimeout(400); // let the fade and slide finish so the shot shows the sheet
     await shot('05c-model-sheet');
     await page.getByText('other-model', { exact: true }).first().click();
     await sent('/model other-model');
@@ -109,6 +110,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
     // more menu
     await btn('More options').click();
     for (const t of ['Undo last exchange', 'Compact conversation', 'Pause zephyr']) await page.getByText(t, { exact: true }).first().waitFor();
+    await page.waitForTimeout(400);
     await shot('05d-more-menu');
     await page.getByText('Compact conversation', { exact: true }).first().click();
     await sent('/compact');
