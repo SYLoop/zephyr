@@ -2723,8 +2723,10 @@ async fn a_send_still_going_past_the_window_is_neither_failed_nor_its_file_disca
         .ok()
     };
     wait(10, || row().is_some()).await;
-    // Past every retry window, while the adapter still says its send goes on.
-    db.execute("UPDATE outbox SET created_at = 0", []).unwrap();
+    // Past every retry window (an hour at most), while the adapter still says its send goes on;
+    // not past the 7 days after which the scheduler's sweep gives a reply up, which can run late.
+    db.execute("UPDATE outbox SET created_at = unixepoch() - 2 * 86400", [])
+        .unwrap();
     tokio::time::sleep(Duration::from_millis(1000)).await; // several flush passes
     let (status, file) = row().unwrap();
     assert_eq!(status, "pending");
@@ -2756,7 +2758,9 @@ async fn a_reply_queued_while_its_channel_is_paused_is_sent_after_it() {
         .ok()
     };
     wait(10, || status().is_some()).await;
-    db.execute("UPDATE outbox SET created_at = 0", []).unwrap(); // past every window
+    // Past every retry window, not past the sweep's 7 days (see the test above).
+    db.execute("UPDATE outbox SET created_at = unixepoch() - 2 * 86400", [])
+        .unwrap();
     tokio::time::sleep(Duration::from_millis(1000)).await;
     assert_eq!(status().as_deref(), Some("pending"));
     std::fs::remove_file(home.join("paused-chat")).unwrap();

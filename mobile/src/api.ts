@@ -122,7 +122,9 @@ export class Client {
     }
     if (key.status === 401) return this.onSignedOut();
     if (this.ws || !this.wanted) return;
-    const ws = new (WebSocket as any)(`${this.base.replace(/^http/, 'ws')}/api/ws`, undefined, { headers: { Origin: this.origin } }) as WebSocket;
+    // React Native's third argument sets the Origin header; protocols is [] rather than undefined
+    // because Chromium 153 (the test flow's browser) reads a third argument after undefined as them.
+    const ws = new (WebSocket as any)(`${this.base.replace(/^http/, 'ws')}/api/ws`, [], { headers: { Origin: this.origin } }) as WebSocket;
     this.ws = ws;
     ws.onopen = async () => {
       this.backoff = 1000;

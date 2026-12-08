@@ -95,12 +95,13 @@ with either. `.github/ci.sh` holds the placement and the checks; the jobs are:
 
 The runners come from `deploy/runner/start.sh up [N]` (default 2), from the image
 `deploy/runner/Dockerfile` builds: GitHub's runner image with Rust 1.95, nextest, cargo-deny, gh,
-tmux, python3, node and shellcheck. Each gets `ZEPHYR_RUNNER_CPUS` (default 12) CPUs and
-`ZEPHYR_RUNNER_MEMORY` (default 24g), and `warm` below 6 CPUs and 12g (`ZEPHYR_WARM_CPUS`,
-`ZEPHYR_WARM_MEMORY`): 30 at most, on a machine of 28, with all three busy at once, which is rare
-and only slows them down. They are ephemeral: a runner registers with `--ephemeral`, takes one job, and its
-container is removed when it exits; systemd user unit `zephyr-runner@<i>` (which `up` installs,
-running a copy of the script in `~/.local/share/zephyr-runner/`) starts a fresh one from the image.
+tmux, python3, shellcheck, Node 22 and the Chromium the phone app's Playwright flow drives. Each
+gets `ZEPHYR_RUNNER_CPUS` (default 12) CPUs and `ZEPHYR_RUNNER_MEMORY` (default 24g), and `warm`
+below 6 CPUs and 12g (`ZEPHYR_WARM_CPUS`, `ZEPHYR_WARM_MEMORY`): 30 at most, on a machine of
+28, with all three busy at once, which is rare and only slows them down. They are ephemeral: a
+runner registers with `--ephemeral`, takes one job, and its container is removed when it exits;
+systemd user unit `zephyr-runner@<i>` (which `up` installs, running a copy of the script in
+`~/.local/share/zephyr-runner/`) starts a fresh one from the image.
 The checkout, the cargo registry and target dir, the home and anything a job's code wrote there go
 with its container, and the next job cannot run what an earlier one left behind.
 
