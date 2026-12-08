@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
-# The owner's self-hosted CI runners, label zephyr-local, which .github/workflows run on beside
-# GitHub's (docs/maintainers.md "CI"):
+# The owner's self-hosted CI runners, labels zephyr-local and syprods-local, registered to the
+# SYProds organization in runner group syprods-local, which only the repos in ZEPHYR_RUNNER_REPOS may
+# use; .github/workflows of those repos run on them beside GitHub's (docs/maintainers.md "CI"). A
+# job that needs Docker (services, container jobs, image builds) stays on GitHub's runners: these
+# have no Docker socket, by design. Fork pull requests are routed to GitHub's runners by each
+# workflow, and the organization requires approval before any outside contributor's run.
+# Usage:
 #   deploy/runner/start.sh up [N]   build zephyr-runner:local (deploy/runner/Dockerfile), start
 #                                   zephyr-buildkitd and N runner slots (default 2) as systemd user
 #                                   units zephyr-runner@<i>; run again after changing the
@@ -29,8 +34,12 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-# The repository the runners register with; a fork names its own.
-repo=${ZEPHYR_GH_REPO:-yansigit/zephyr}
+# The repository whose main `warm` builds and whose secrets carry BuildKit's client certificate.
+repo=${ZEPHYR_GH_REPO:-SYProds/zephyr}
+# The organization the runners register with, the runner group they join, the repos it admits.
+org=${ZEPHYR_GH_ORG:-SYProds}
+group=${ZEPHYR_RUNNER_GROUP:-syprods-local}
+runner_repos=${ZEPHYR_RUNNER_REPOS:-zephyr agent-governance platform-labs gsd-codex-plugin pyblock}
 cpus=${ZEPHYR_RUNNER_CPUS:-12}
 memory=${ZEPHYR_RUNNER_MEMORY:-24g}
 # Main's last build, which the runners mount read only (ci.sh seed) and `warm` alone writes.
@@ -59,14 +68,14 @@ step() { printf '\n== %s\n' "$*"; }
 exists() { docker container inspect "$1" >/dev/null 2>&1; }
 label() { docker inspect -f "{{index .Config.Labels \"$2\"}}" "$1"; }
 # Short-lived (1 h) tokens go straight into `docker exec` args, never to disk or the container's env.
-token() { gh api -X POST "repos/$repo/actions/runners/$1" --jq .token; }
+token() { gh api -X POST "orgs/$org/actions/runners/$1" --jq .token; }
 # online|offline and busy (true|false) of a registered runner; empty when it is not registered.
-state() { gh api "repos/$repo/actions/runners?per_page=100" --jq ".runners[] | select(.name == \"$1\") | \"\(.status) \(.busy)\""; }
+state() { gh api "orgs/$org/actions/runners?per_page=100" --jq ".runners[] | select(.name == \"$1\") | \"\(.status) \(.busy)\""; }
 # Removes a runner's registration (GitHub refuses while it runs a job); none is fine.
 unregister() {
   local id
-  id=$(gh api "repos/$repo/actions/runners?per_page=100" --jq ".runners[] | select(.name == \"$1\") | .id") || return
-  [ -z "$id" ] || gh api -X DELETE "repos/$repo/actions/runners/$id" >/dev/null 2>&1
+  id=$(gh api "orgs/$org/actions/runners?per_page=100" --jq ".runners[] | select(.name == \"$1\") | .id") || return
+  [ -z "$id" ] || gh api -X DELETE "orgs/$org/actions/runners/$id" >/dev/null 2>&1
 }
 
 # One runner for one job, in the foreground: unit zephyr-runner@<i> runs this, and systemd starts
@@ -97,8 +106,8 @@ serve() {
     sh -c 'rm -f /.dockerenv; exec setpriv --reuid=runner --regid=runner --init-groups bash -c "until [ -f .runner ]; do sleep 2; done; exec ./run.sh"' \
     >/dev/null || failed "the runner container did not start"
   # --replace takes over the registration the last job's runner left under this name.
-  docker exec --user runner -e HOME=/home/runner "$name" ./config.sh --url "https://github.com/$repo" --token "$t" \
-    --name "$name" --labels zephyr-local --unattended --replace --ephemeral >/dev/null || failed "registration failed"
+  docker exec --user runner -e HOME=/home/runner "$name" ./config.sh --url "https://github.com/$org" --token "$t" \
+    --name "$name" --runnergroup "$group" --labels zephyr-local,syprods-local --unattended --replace --ephemeral >/dev/null || failed "registration failed"
   rm -f "$fails"
   echo "$name is waiting for a job"
   docker wait "$name" >/dev/null 2>&1 || true
@@ -111,7 +120,7 @@ unit() {
 Description=zephyr-local CI runner %i: one job per container (deploy/runner/start.sh)
 
 [Service]
-Environment="PATH=$PATH" "ZEPHYR_GH_REPO=$repo" "ZEPHYR_RUNNER_CPUS=$cpus" "ZEPHYR_RUNNER_MEMORY=$memory"
+Environment="PATH=$PATH" "ZEPHYR_GH_REPO=$repo" "ZEPHYR_GH_ORG=$org" "ZEPHYR_RUNNER_GROUP=$group" "ZEPHYR_RUNNER_CPUS=$cpus" "ZEPHYR_RUNNER_MEMORY=$memory"
 EnvironmentFile=-$config/env
 ExecStart=$self serve %i
 ExecStop=-$(command -v docker) rm -f zephyr-runner-%i
@@ -237,6 +246,24 @@ certs() {
   gh secret set BUILDKIT_KEY --repo "$repo" < "$tls/client-key.pem"
 }
 
+# The runner group, made once: visible to the repos in $runner_repos alone (set again on each `up`).
+# Public repos are admitted because their own runs need it; their fork pull requests never reach
+# these runners (each workflow sends them to GitHub's) and outside contributors' runs wait for approval.
+runner_group() {
+  local id r
+  local -a ids=()
+  id=$(gh api "orgs/$org/actions/runner-groups?per_page=100" --jq ".runner_groups[] | select(.name == \"$group\") | .id")
+  if [ -z "$id" ]; then
+    id=$(gh api -X POST "orgs/$org/actions/runner-groups" -f name="$group" -f visibility=selected \
+      -F allows_public_repositories=true --jq .id) || die "could not make runner group $group"
+  fi
+  gh api -X PATCH "orgs/$org/actions/runner-groups/$id" -f visibility=selected -F allows_public_repositories=true >/dev/null
+  for r in $runner_repos; do ids+=("$(gh api "repos/$org/$r" --jq .id)") || die "no repo $org/$r"; done
+  printf '{"selected_repository_ids":[%s]}' "$(IFS=,; echo "${ids[*]}")" |
+    gh api -X PUT "orgs/$org/actions/runner-groups/$id/repositories" --input - >/dev/null
+  echo "runner group $group: $runner_repos"
+}
+
 up() {
   local n=$1 i name
   # The rootless builder runs as uid 1000 and reads the daemon's key from the owner's folder.
@@ -250,6 +277,8 @@ up() {
   docker build -q -t "$runner_image" . >/dev/null
   docker network inspect "$net" >/dev/null 2>&1 || { step "creating network $net"; docker network create --driver bridge "$net" >/dev/null; }
   certs
+  step "runner group $group in $org"
+  runner_group
 
   step "starting $builder"
   if exists "$builder" && [ "$(label "$builder" zephyr.builder)" != "$builder_kind" ]; then
@@ -325,8 +354,8 @@ down() {
   for name in $(docker ps -a --format '{{.Names}}' --filter name='^zephyr-runner-'); do
     docker rm -f "$name" >/dev/null
   done
-  for id in $(gh api "repos/$repo/actions/runners?per_page=100" --jq '.runners[] | select(.name | startswith("zephyr-runner-")) | .id'); do
-    gh api -X DELETE "repos/$repo/actions/runners/$id" >/dev/null || die "could not unregister runner $id (running a job?); retry when it is idle"
+  for id in $(gh api "orgs/$org/actions/runners?per_page=100" --jq '.runners[] | select(.name | startswith("zephyr-runner-")) | .id'); do
+    gh api -X DELETE "orgs/$org/actions/runners/$id" >/dev/null || die "could not unregister runner $id (running a job?); retry when it is idle"
   done
   step "removing $builder and $net"
   docker rm -f "$builder" >/dev/null 2>&1 || true

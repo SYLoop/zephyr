@@ -1,6 +1,8 @@
 # The self-hosted CI runner (deploy/runner/start.sh builds it as zephyr-runner:local): GitHub's
-# runner image with everything .github/workflows needs baked in, so a job on zephyr-local installs
-# nothing. The tests' tools are the ones GitHub's ubuntu runners have (tmux, python3, node, script),
+# runner image with everything zephyr's .github/workflows needs baked in, so a job on zephyr-local
+# installs nothing. The other SYProds repos' jobs (label syprods-local) get Go, Python, Node, Bun and
+# Java from their setup-* actions, into the runner's tool cache with no sudo; unzip, jq, xz and venv
+# are here for them. The tests' tools are the ones GitHub's ubuntu runners have (tmux, python3, node, script),
 # so no test skips here that runs there.
 FROM rust:1.95-bookworm AS rust
 
@@ -9,6 +11,7 @@ USER root
 RUN apt-get update \
     && apt-get install -y --no-install-recommends build-essential pkg-config libssl-dev python3 tmux \
        git shellcheck curl ca-certificates nodejs procps \
+       unzip zip jq xz-utils file rsync python3-venv python3-pip \
     && rm -rf /var/lib/apt/lists/*
 # The toolchain deploy/Dockerfile builds with (bookworm's glibc is older than 24.04's, so it runs here).
 COPY --from=rust --chown=runner:runner /usr/local/rustup /usr/local/rustup
