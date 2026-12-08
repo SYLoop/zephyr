@@ -7,9 +7,6 @@ import { pushBuilt } from '../push';
 import { session, View as V } from '../session';
 import { c, space, type } from '../theme';
 import { Button, Group, Heading, Muted, Note, Row } from './kit';
-
-// Secondary's fill is the group's own; a step up so the button reads inside a row.
-const onPanel = { backgroundColor: c.raised };
 const forget = () => {
   const go = () => void session.forget();
   const msg = "This deletes this phone's key. Remove it on the daemon with /web rm NAME.";
@@ -46,8 +43,8 @@ export function Settings({ v }: { v: V }) {
           subtitle={built ? (v.pushOn ? 'on' : 'off') : 'off: built without push (see "Enable push" in mobile/README.md)'}
           trailing={
             <>
-              {built && !v.pushOn && <Button size="sm" variant="secondary" title="Turn on" label="Turn notifications on" style={onPanel} onPress={() => void session.enablePush().then(setPushNote)} />}
-              {built && v.pushOn && <Button size="sm" variant="secondary" title="Turn off" label="Turn notifications off" style={onPanel} onPress={() => void session.disablePush()} />}
+              {built && !v.pushOn && <Button size="sm" variant="onPanel" title="Turn on" label="Turn notifications on" onPress={() => void session.enablePush().then(setPushNote)} />}
+              {built && v.pushOn && <Button size="sm" variant="onPanel" title="Turn off" label="Turn notifications off" onPress={() => void session.disablePush()} />}
             </>
           }
         />

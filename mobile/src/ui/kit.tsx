@@ -6,27 +6,21 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { c, elevation, font, motion, radius, type } from '../theme';
 import { Icon, IconName } from './icons';
+import { ring } from './focus';
 import { Layer, useEscape } from './Menu';
 
-// Keyboard focus only: the ring shows after Tab, not after a tap or click (web; native has its own).
-let keys = false;
-if (Platform.OS === 'web' && typeof window !== 'undefined') {
-  window.addEventListener('keydown', (e) => { if (e.key === 'Tab') keys = true; }, true);
-  window.addEventListener('pointerdown', () => { keys = false; }, true);
-}
-type St = { pressed: boolean; focused?: boolean; hovered?: boolean };
-/** The focus ring for a Pressable's style callback (web keyboard focus). */
-export const ring = (st: St): ViewStyle | null =>
-  st.focused && keys ? ({ outlineStyle: 'solid', outlineWidth: 2, outlineColor: c.focus, outlineOffset: 2 } as ViewStyle) : null;
+export { ring };
 
-export type Variant = 'primary' | 'secondary' | 'ghost' | 'danger';
+/** onPanel: secondary for a button inside a Group (on `c.panel`), one surface step up. */
+export type Variant = 'primary' | 'secondary' | 'onPanel' | 'ghost' | 'danger';
 const FILL: Record<Variant, [string, string]> = {
   primary: [c.accent, '#a6d7ff'],
   secondary: [c.panel, c.raised],
-  ghost: ['transparent', 'rgba(255,255,255,0.08)'],
+  onPanel: [c.raised, c.pressed],
+  ghost: ['transparent', c.hover],
   danger: [c.dangerSoft, 'rgba(255,138,128,0.24)'],
 };
-const INK: Record<Variant, string> = { primary: c.onAccent, secondary: c.text, ghost: c.text, danger: c.danger };
+const INK: Record<Variant, string> = { primary: c.onAccent, secondary: c.text, onPanel: c.text, ghost: c.text, danger: c.danger };
 
 /** A text button. `primary`/`danger` are the v2 shorthands for `variant`. */
 export function Button({ title, onPress, variant, primary, danger, disabled, label, hint, style, hidden, icon, size = 'md' }: {
@@ -52,17 +46,21 @@ export function Button({ title, onPress, variant, primary, danger, disabled, lab
 }
 
 export type IconVariant = 'filled' | 'plain' | 'accent' | 'glass';
-/** A round icon button. filled: the top bar's (panel with a lit rim); plain: bare icon; accent: the send button. */
-export function IconButton({ name, label, onPress, variant = 'plain', size = 44, iconSize, color, disabled, selected, hint, style }: {
+/**
+ * A round icon button. filled: the top bar's (panel with a lit rim); plain: bare icon; accent: the send button.
+ * role `tab` with `selected` for a screen switch (the drawer's gear); `ref` to move focus to it.
+ */
+export function IconButton({ name, label, onPress, variant = 'plain', size = 44, iconSize, color, disabled, selected, hint, style, role = 'button', ref }: {
   name: IconName; label: string; onPress: () => void; variant?: IconVariant; size?: number; iconSize?: number; color?: string;
-  disabled?: boolean; selected?: boolean; hint?: string; style?: ViewStyle;
+  disabled?: boolean; selected?: boolean; hint?: string; style?: ViewStyle; role?: 'button' | 'tab'; ref?: React.Ref<View>;
 }) {
   const id = useId().replace(/[^a-zA-Z0-9]/g, '');
   const accent = variant === 'accent' && !disabled;
   const ink = color ?? (accent ? c.onAccent : selected ? c.accent : disabled ? c.faint : c.text);
   return (
     <Pressable
-      accessibilityRole="button"
+      ref={ref}
+      accessibilityRole={role}
       accessibilityLabel={label}
       accessibilityHint={hint}
       accessibilityState={{ disabled: !!disabled, selected }}
@@ -71,8 +69,8 @@ export function IconButton({ name, label, onPress, variant = 'plain', size = 44,
       style={(st) => [
         { width: size, height: size, borderRadius: size / 2, justifyContent: 'center', alignItems: 'center', overflow: 'hidden' },
         variant === 'filled' && [s.rimmed, { backgroundColor: st.pressed ? c.raised : c.panel }],
-        variant === 'glass' && { backgroundColor: st.pressed ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.08)' },
-        variant === 'plain' && st.pressed && { backgroundColor: 'rgba(255,255,255,0.08)' },
+        variant === 'glass' && { backgroundColor: st.pressed ? 'rgba(255,255,255,0.14)' : c.hover },
+        variant === 'plain' && st.pressed && { backgroundColor: c.hover },
         variant === 'accent' && disabled && { backgroundColor: 'rgba(255,255,255,0.06)' },
         selected && { backgroundColor: c.accentSoft },
         accent && st.pressed && { opacity: 0.85 },
@@ -174,7 +172,7 @@ export function Chip({ label, icon, tone = 'neutral', onPress, selected, a11yLab
   );
 }
 
-/** A labelled text field: visible label above, 52 tall, accent rim while focused, warn rim and text on error. */
+/** A labelled text field: visible label above, 52 tall, accent rim while focused, warn rim and text on error; a helper under that. */
 export function TextField({ label, error, helper, style, ...rest }: TextInputProps & { label?: string; error?: string; helper?: string; style?: TextStyle }) {
   const [focused, setFocused] = useState(false);
   return (
@@ -187,7 +185,8 @@ export function TextField({ label, error, helper, style, ...rest }: TextInputPro
         onBlur={(e) => { setFocused(false); rest.onBlur?.(e); }}
         style={[s.input, focused && { borderColor: c.focus, backgroundColor: c.raised }, !!error && { borderColor: c.warn }, rest.editable === false && s.off, style]}
       />
-      {error ? <Note style={{ marginVertical: 0, marginLeft: 4 }}>{error}</Note> : helper ? <Muted style={{ marginLeft: 4 }}>{helper}</Muted> : null}
+      {error ? <Note style={{ marginVertical: 0, marginLeft: 4 }}>{error}</Note> : null}
+      {helper ? <Muted style={{ marginLeft: 4 }}>{helper}</Muted> : null}
     </View>
   );
 }

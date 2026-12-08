@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Modal, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Modal, Platform, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Proposal, cardHash, firstLine, sheetParts, span } from '../card';
 import { clean } from '../markdown';
 import { session, View as V } from '../session';
@@ -7,7 +7,7 @@ import * as Haptics from 'expo-haptics';
 import { BAR, c, font, mono, radius, space, type } from '../theme';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Icon } from './icons';
-import { Button, Group, Heading, Muted, Note, ring, Row, s } from './kit';
+import { Button, Group, Heading, IconButton, Muted, Note, Row, s } from './kit';
 
 export const waiting = (list: Proposal[]) => list.filter((p) => p.status !== 'scheduled');
 
@@ -53,11 +53,8 @@ function CardSheet({ p, onClose, onNext }: { p: Proposal; onClose: () => void; o
             {`#${p.id}`}
             <Text style={[font('400'), { color: !done && soon(p) && p.status !== 'scheduled' ? c.warn : c.muted }]}>{left}</Text>
           </Text>
-          {/* IconButton's look (filled 44), as a Pressable so focus can move here after a decision. */}
-          <Pressable ref={closeRef} accessibilityRole="button" accessibilityLabel="Close" onPress={onClose}
-            style={(x) => [st.close, { backgroundColor: x.pressed ? c.raised : c.panel }, ring(x)]}>
-            <Icon name="close" size={22} color={c.text} />
-          </Pressable>
+          {/* Focus moves here after a decision. */}
+          <IconButton ref={closeRef} variant="filled" name="close" label="Close" onPress={onClose} />
         </View>
         <ScrollView style={{ flex: 1 }} contentContainerStyle={{ gap: space.md, paddingHorizontal: space.gutter, paddingTop: space.xs, paddingBottom: space.xxl }}>
           {p.class ? <Text style={[type.headline, { color: c.strong, marginBottom: space.xs }]}>{title(p)}</Text> : null}
@@ -116,7 +113,6 @@ function CardSheet({ p, onClose, onNext }: { p: Proposal; onClose: () => void; o
 
 const st = StyleSheet.create({
   head: { height: BAR, flexDirection: 'row', alignItems: 'center', gap: space.md, paddingHorizontal: space.gutter },
-  close: { width: 44, height: 44, borderRadius: 22, justifyContent: 'center', alignItems: 'center', borderWidth: 1, borderColor: c.rim, borderTopColor: c.rimTop },
   card: { backgroundColor: c.panel, borderRadius: radius.card, padding: space.lg, gap: space.sm },
   from: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   quote: { paddingLeft: 54, paddingRight: space.lg, paddingBottom: space.lg, marginTop: -space.xs }, // under the row's title (16 + 24 + 14)

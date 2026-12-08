@@ -87,10 +87,6 @@ function Typing() {
   );
 }
 
-// session.ts writes `▸ 2 tools  bash ×2 ✓ 1.2s`; the icon replaces the glyph and dots replace the marks.
-const toolText = (t: string) =>
-  t.replace(/^▸\s*/, '').replace(/ {2,}/, ' · ').replace(/ ✓ /, ' · ').replace(/ ✗ /, ' · failed · ');
-
 // `/undo done` beside a `/undo` chip reads `done`: the chip already names the command.
 const noticeText = (item: { text: string; band?: string }) => {
   const t = clean(item.text).replace(/^\[zephyr\] /, '');
@@ -123,7 +119,7 @@ function Bubble({ item, last, busy, onEdit }: { item: Item; last?: boolean; busy
     return (
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 14 }}>
         <Icon name="activity" size={14} color={c.muted} />
-        <Text style={[type.caption, { color: c.muted, flexShrink: 1 }]}>{toolText(clean(item.text))}</Text>
+        <Text style={[type.caption, { color: c.muted, flexShrink: 1 }]}>{clean(item.text)}</Text>
       </View>
     );
   }

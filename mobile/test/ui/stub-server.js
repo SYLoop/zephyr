@@ -4,10 +4,10 @@
 //
 // Test-only surface: /__test/state (everything recorded: prompts, decided, keys, model, failures),
 // /__test/drop|allow|expire (socket and cookie faults), /__test/history?n=K (long transcript),
-// /__test/propose (a waiting approval). Slash commands (/new /model X /compact /retry /undo
-// /pause /resume) are recorded in `prompts` and answered with a zephyr_reply, no run, like the
-// daemon; `/model X` also sets st.model, which the next snapshot carries. zephyr.models lists
-// test-model and other-model.
+// /__test/propose (a waiting approval; age_secs, expires_in_secs and once override 5, 86000 and
+// true). Slash commands (/new /model X /compact /retry /undo /pause /resume) are recorded in
+// `prompts` and answered with a zephyr_reply, no run, like the daemon; `/model X` also sets
+// st.model, which the next snapshot carries. zephyr.models lists test-model and other-model.
 'use strict';
 const http = require('node:http');
 const fs = require('node:fs');
@@ -78,7 +78,7 @@ function createStub({ dist, port = 0 }) {
     model: st.model, paused: st.paused, proposals: st.proposals.length, queue: [], jobs: [{ name: 'daily review', next_unix: Math.floor(Date.now() / 1000) + 3600 }],
     run: st.busy ? { busy: true, since_unix_ms: Date.now() - 3000, current_tool: 'bash', tools_done: 1 } : { busy: false },
   });
-  const proposalView = (p) => ({ id: p.id, card: p.card, class: 'run', summary: p.summary, status: p.status || 'pending', age_secs: 5, expires_in_secs: 86000, once: true, strong: false });
+  const proposalView = (p) => ({ id: p.id, card: p.card, class: 'run', summary: p.summary, status: p.status || 'pending', age_secs: p.age_secs ?? 5, expires_in_secs: p.expires_in_secs ?? 86000, once: p.once ?? true, strong: false });
   const broadcast = (event) => { for (const ws of st.sockets) ws.send(JSON.stringify({ jsonrpc: '2.0', method: 'event', params: { event } })); };
   const status = () => broadcast({ type: 'zephyr_status', snapshot: snapshot() });
 
@@ -99,7 +99,7 @@ function createStub({ dist, port = 0 }) {
       }
       if (p === '/__test/propose') {
         const b = await readBody(req);
-        st.proposals.push({ id: b.id, summary: b.summary, card: b.card, status: b.status });
+        st.proposals.push({ id: b.id, summary: b.summary, card: b.card, status: b.status, age_secs: b.age_secs, expires_in_secs: b.expires_in_secs, once: b.once });
         status();
         return send(res, 200, {});
       }

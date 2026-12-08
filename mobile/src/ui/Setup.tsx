@@ -85,12 +85,10 @@ export function Setup({ v }: { v: V }) {
         <TextField label="Address of your zephyr" accessibilityLabel="zephyr address" value={host} onChangeText={setHost}
           placeholder="e.g. zephyr.your-tailnet.ts.net" autoCapitalize="none" autoCorrect={false} keyboardType="url" textContentType="URL"
           error={at === 'host' ? note : undefined} returnKeyType="next" />
-        <View style={{ gap: 6 }}>
-          <TextField label="One-time code" accessibilityLabel="enrolment code" value={code} onChangeText={setCode}
-            placeholder="e.g. ABCD-1234" autoCapitalize="characters" autoCorrect={false} textContentType="oneTimeCode"
-            error={at === 'code' ? note : undefined} returnKeyType="next" />
-          {at === 'code' && !missing && <Muted style={{ marginLeft: 4 }}>A code works once and expires: run /web enrol phone in zephyr chat for a new one.</Muted>}
-        </View>
+        <TextField label="One-time code" accessibilityLabel="enrolment code" value={code} onChangeText={setCode}
+          placeholder="e.g. ABCD-1234" autoCapitalize="characters" autoCorrect={false} textContentType="oneTimeCode"
+          error={at === 'code' ? note : undefined} returnKeyType="next"
+          helper={at === 'code' && !missing ? 'A code works once and expires: run /web enrol phone in zephyr chat for a new one.' : undefined} />
         <TextField label="Name for this phone (optional)" accessibilityLabel="device name" value={name} onChangeText={setName}
           placeholder="e.g. phone" autoCapitalize="none" autoCorrect={false} returnKeyType="go" onSubmitEditing={go} />
       </View>

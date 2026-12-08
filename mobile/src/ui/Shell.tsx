@@ -250,16 +250,7 @@ export function Shell({ v }: { v: V }) {
                 <Text style={[type.caption, { color: c.muted }]}>{v.linked ? 'connected' : 'not connected'}</Text>
               </View>
             </View>
-            {/* IconButton plain, but a tab (kit's IconButton is always a button). */}
-            <Pressable
-              accessibilityRole="tab"
-              accessibilityLabel="Settings"
-              accessibilityState={{ selected: screen === 'settings' }}
-              onPress={() => go('settings')}
-              style={(st) => [round, (st.pressed || screen === 'settings') && { backgroundColor: screen === 'settings' ? c.accentSoft : 'rgba(255,255,255,0.08)' }, ring(st)]}
-            >
-              <Icon name="settings" size={22} color={screen === 'settings' ? c.accent : c.text} />
-            </Pressable>
+            <IconButton role="tab" name="settings" label="Settings" selected={screen === 'settings'} onPress={() => go('settings')} />
           </View>
         </Animated.View>
       )}

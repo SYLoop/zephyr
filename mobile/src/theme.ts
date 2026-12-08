@@ -27,6 +27,7 @@ export const c = {
   line: '#2e2e2e', // dividers inside a panel group
   rim: 'rgba(255,255,255,0.08)', // the 1 dp edge of a floating pill
   rimTop: 'rgba(255,255,255,0.16)', // its lit top edge
+  hover: 'rgba(255,255,255,0.08)', // white 8%: a bare control's pressed disc, ghost pressed, glass fill
   // zephyr's accent: blue to violet
   accent: '#7cc4ff',
   violet: '#8b7cf6',
@@ -88,7 +89,8 @@ export const type = {
   title: { ...font('500'), fontSize: 18, lineHeight: 24, letterSpacing: -0.2 }, // top bar, drawer, sheet titles
   h2: { ...font('600'), fontSize: 19, lineHeight: 26, letterSpacing: -0.2 }, // Markdown h2
   h3: { ...font('600'), fontSize: 17, lineHeight: 25 }, // Markdown h3
-  body: { ...font('400'), fontSize: 17, lineHeight: 26 }, // replies, bubbles, the composer
+  body: { ...font('400'), fontSize: 17, lineHeight: 26 }, // bubbles, the composer
+  reply: { ...font('400'), fontSize: 17, lineHeight: 24 }, // agent replies: the reference's denser rhythm, Latin and Hangul alike
   row: { ...font('400'), fontSize: 16, lineHeight: 22 }, // list rows, drawer entries, suggestions, menu items
   label: { ...font('500'), fontSize: 16, lineHeight: 20 }, // buttons
   section: { ...font('500'), fontSize: 14, lineHeight: 20, letterSpacing: 0.1 }, // section headings (muted)

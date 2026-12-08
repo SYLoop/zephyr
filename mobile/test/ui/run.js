@@ -217,6 +217,19 @@ fs.mkdirSync(SHOTS, { recursive: true });
     await btn('Close').click();
     step('cancelled prompt: nothing approved');
 
+    // ---- a card about to expire says so in its row ----
+    await get('/__test/propose', { id: 30, summary: 'soon gone', card: 'run #30: exec\nwhat: true', expires_in_secs: 120 });
+    const expiring = page.getByRole('button', { name: /^Approval 30, / });
+    await expiring.waitFor();
+    assert.ok((await expiring.innerText()).includes('expires soon'), 'the row of a card expiring in 120 s says expires soon');
+    await shot('10b-approvals-expiring');
+    await expiring.click();
+    await btn('Deny').click();
+    await page.getByText('denied #30').waitFor();
+    await btn('Close').click();
+    await page.getByText('nothing waits for you').waitFor();
+    step('approvals: a card expiring in 120 s shows expires soon in its row');
+
     // ---- a scheduled card sits under its own heading ----
     await get('/__test/propose', { id: 20, summary: 'later', card: 'run #20: exec\nwhat: date', status: 'scheduled' });
     await go('Approvals');

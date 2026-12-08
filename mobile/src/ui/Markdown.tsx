@@ -7,8 +7,7 @@ import { Icon } from './icons';
 import { ring } from './kit';
 
 const host = (url: string) => url.replace(/^https?:\/\//, '').split(/[/?#]/)[0];
-// Replies run at 17/24, not body's 26: measured against the reference's denser rhythm (Hangul and Latin alike).
-const body = { ...type.body, lineHeight: 24, color: c.text };
+const body = { ...type.reply, color: c.text };
 
 function Spans({ spans, style }: { spans: Span[]; style?: object }) {
   return (

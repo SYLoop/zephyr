@@ -157,8 +157,9 @@ export class Session {
     const counts = new Map<string, number>();
     for (const n of t.names) counts.set(n, (counts.get(n) || 0) + 1);
     const names = Array.from(counts, ([n, k]) => (k > 1 ? `${n} ×${k}` : n)).join(', ');
-    let line = `▸ ${t.names.length} ${t.names.length === 1 ? 'tool' : 'tools'}  ${names}`;
-    if (done) line += `${t.failed ? ' ✗ ' : ' ✓ '}${((Date.now() - t.started) / 1000).toFixed(1)}s`;
+    // `2 tools · bash ×2 · 1.2s`, with `failed · ` before the time when one failed.
+    let line = `${t.names.length} ${t.names.length === 1 ? 'tool' : 'tools'} · ${names}`;
+    if (done) line += ` · ${t.failed ? 'failed · ' : ''}${((Date.now() - t.started) / 1000).toFixed(1)}s`;
     this.update(t.key, clean(line));
   }
 

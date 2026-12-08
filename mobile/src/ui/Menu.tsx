@@ -3,6 +3,7 @@ import { Alert, Animated, Modal, Platform, Pressable, Text, View } from 'react-n
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { session } from '../session';
 import { BAR, c, elevation, motion, type } from '../theme';
+import { ring } from './focus';
 import { Icon, IconName } from './icons';
 
 /** Escape closes it in the browser build, as back does on Android (Modal's onRequestClose). */
@@ -76,7 +77,7 @@ export function Menu({ open, paused, onClose }: { open: boolean; paused: boolean
                 if (cmd === '/undo') undo();
                 else run(cmd);
               }}
-              style={({ pressed }) => ({ height: 48, flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 18, backgroundColor: pressed ? c.pressed : 'transparent' })}
+              style={(st) => [{ height: 48, flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 18, backgroundColor: st.pressed ? c.pressed : 'transparent' }, ring(st)]}
             >
               <Icon name={icon} size={20} />
               <Text style={[type.row, { color: c.text }]}>{label}</Text>
