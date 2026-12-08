@@ -76,8 +76,8 @@ Chat
   text and a link; while a run is busy a round button `Stop the agent` (`stop`) beside it, and
   Send still shown when there is text
 - this channel's queued messages: one muted line above the composer `N queued: …`
-- footer under the composer, caption size, muted: `zephyr can make mistakes; it asks before it
-  sends, posts or pays.`
+- footer under the composer, caption size, muted: `zephyr can make mistakes; it asks before
+  sending or paying.`
 
 Approvals: rows `#ID CLASS · SUMMARY`, empty `nothing waits for you`; the sheet's buttons
 `Approve` (hint: asks for the screen lock), `Approve once`, `Deny`, `Cancel it`, `Close`; a done

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { FlatList, KeyboardAvoidingView, Platform, Pressable, ScrollView, Share, Text, TextInput, View } from 'react-native';
+import { Animated, FlatList, KeyboardAvoidingView, Platform, Pressable, ScrollView, Share, Text, TextInput, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { clean } from '../markdown';
@@ -28,7 +28,7 @@ const round = (bg: string, size: number) => ({ width: size, height: size, border
 
 const iconButton = (label: string, name: IconName, onPress: () => void) => (
   <Pressable key={label} accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={({ pressed }) => ({ ...round('transparent', 40), opacity: pressed ? 0.6 : 1 })}>
-    <Icon name={name} size={20} color={c.muted} />
+    <Icon name={name} size={20} color="#c4c7c5" />
   </Pressable>
 );
 
@@ -47,11 +47,28 @@ function Actions({ text, last, busy }: { text: string; last: boolean; busy: bool
     try { await Share.share({ message: text }); } catch { /* dismissed */ }
   };
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: -8, marginBottom: 20, marginLeft: -8 }}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 12, marginBottom: 8, marginLeft: -8 }}>
       {iconButton('Copy reply', copied ? 'check' : 'copy', () => void copy())}
       {iconButton('Share reply', 'share', () => void share())}
       {last && !busy && iconButton('Retry', 'retry', () => void session.send('/retry'))}
-      {copied && <Text accessibilityLiveRegion="polite" style={[type.caption, { color: c.muted, marginLeft: 4 }]}>Copied</Text>}
+      {/* visually hidden: announces the copy without moving the row */}
+      <View accessibilityLiveRegion="polite" style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', opacity: 0 }}>
+        {copied && <Text>Copied</Text>}
+      </View>
+    </View>
+  );
+}
+
+function Typing() {
+  const v = useRef([0, 1, 2].map(() => new Animated.Value(0.3))).current;
+  useEffect(() => {
+    const loop = Animated.loop(Animated.stagger(180, v.map((x) => Animated.sequence([Animated.timing(x, { toValue: 1, duration: 300, useNativeDriver: false }), Animated.timing(x, { toValue: 0.3, duration: 300, useNativeDriver: false })]))));
+    loop.start();
+    return () => loop.stop();
+  }, [v]);
+  return (
+    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ flexDirection: 'row', gap: 6, height: 26, alignItems: 'center', paddingHorizontal: 4, marginBottom: 20 }}>
+      {v.map((x, i) => <Animated.View key={i} style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: c.muted, opacity: x }} />)}
     </View>
   );
 }
@@ -62,7 +79,7 @@ function Bubble({ item, last, busy }: { item: Item; last?: boolean; busy?: boole
     return (
       <View style={{ alignItems: 'flex-end', marginBottom: 20 }}>
         {band ? <Text style={[type.caption, { color: c.muted, marginBottom: 4 }]}>{clean(band)}</Text> : null}
-        <View style={{ maxWidth: '85%', backgroundColor: c.panel, borderRadius: radius.bubble, paddingVertical: 12, paddingHorizontal: 18 }}>
+        <View style={{ maxWidth: '85%', backgroundColor: c.raised, borderRadius: radius.bubble, paddingVertical: 12, paddingHorizontal: 18 }}>
           <Text selectable style={[type.body, { color: c.text }]}>{clean(item.text)}</Text>
         </View>
       </View>
@@ -70,23 +87,23 @@ function Bubble({ item, last, busy }: { item: Item; last?: boolean; busy?: boole
   }
   if (item.kind === 'notice') {
     return (
-      <View style={{ backgroundColor: c.panel, borderRadius: radius.card, padding: 16, marginBottom: 20 }}>
-        {item.band ? <Text style={[type.caption, { color: c.muted, marginBottom: 4 }]}>{clean(item.band)}</Text> : null}
-        <Text selectable style={[type.small, { color: c.text }]}>{clean(item.text)}</Text>
+      <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8, marginVertical: 6 }}>
+        {item.band ? <Text style={[type.caption, { color: c.muted, backgroundColor: c.panel, borderRadius: 8, paddingVertical: 2, paddingHorizontal: 8, overflow: 'hidden' }]}>{clean(item.band)}</Text> : null}
+        <Text selectable style={[type.small, { color: c.muted, flexShrink: 1 }]}>{clean(item.text).replace(/^\[zephyr\] /, '')}</Text>
       </View>
     );
   }
   if (item.kind === 'tools') {
     return (
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 20 }}>
-        <Icon name="activity" size={14} color={c.muted} />
-        <Text style={[type.caption, { color: c.muted, flexShrink: 1 }]}>{clean(item.text)}</Text>
+        <Icon name="activity" size={14} color="#a0a4ab" />
+        <Text style={[type.caption, { color: '#a0a4ab', flexShrink: 1 }]}>{clean(item.text)}</Text>
       </View>
     );
   }
   const streaming = !!last && !!busy;
   return (
-    <View style={{ marginBottom: streaming ? 20 : 0 }}>
+    <View style={{ marginBottom: streaming ? 20 : 0, paddingHorizontal: 4 }}>
       <Markdown text={item.text} />
       {streaming ? null : <Actions text={item.text} last={!!last} busy={!!busy} />}
     </View>
@@ -99,7 +116,7 @@ let kept = '';
 export function Chat({ v }: { v: V }) {
   const [draft, setDraftState] = useState(kept);
   const setDraft = (t: string) => setDraftState((kept = t));
-  const [inputH, setInputH] = useState(TARGET);
+  const [inputH, setInputH] = useState(52);
   const [focused, setFocused] = useState(false);
   const lastY = useRef(0);
   const list = useRef<FlatList<Item>>(null);
@@ -133,28 +150,28 @@ export function Chat({ v }: { v: V }) {
           <Text style={[type.small, { color: c.onAccent }]}>not connected; trying again</Text>
         </View>
       )}
+      {empty && <Glow />}
       {empty ? (
         <View style={{ flex: 1, width: '100%', maxWidth: 760, alignSelf: 'center' }}>
-          <Glow />
           {v.items.length > 0 && (
             <ScrollView style={{ flexGrow: 0, maxHeight: '40%' }} contentContainerStyle={{ padding: 16 }}>
               {v.items.map((item) => <Bubble key={item.key} item={item} />)}
             </ScrollView>
           )}
-          <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', gap: 20, paddingHorizontal: 16, paddingBottom: 96 }}>
+          <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', gap: 20, paddingHorizontal: 24, paddingBottom: 96 }}>
             <Mark size={56} />
-            <Text accessibilityRole="header" style={[type.greeting, { color: c.text, textAlign: 'center' }]}>What should zephyr do?</Text>
+            <Text accessibilityRole="header" style={[type.greeting, { color: c.text, textAlign: 'center', fontSize: 30, fontWeight: '300', lineHeight: 38, paddingHorizontal: 24 }]}>What should zephyr do?</Text>
           </View>
-          <View style={{ paddingHorizontal: 16, paddingBottom: 8 }}>
+          <View style={{ paddingHorizontal: 28, paddingBottom: 8 }}>
             {SUGGESTIONS.map(({ text, icon }) => (
               <Pressable
                 key={text}
                 accessibilityRole="button"
                 accessibilityLabel={text}
                 onPress={() => { setDraft(text); input.current?.focus(); }}
-                style={({ pressed }) => ({ height: 52, flexDirection: 'row', alignItems: 'center', gap: 16, opacity: pressed ? 0.6 : 1 })}
+                style={({ pressed }) => ({ height: 48, flexDirection: 'row', alignItems: 'center', opacity: pressed ? 0.6 : 1 })}
               >
-                <Icon name={icon} size={22} color={c.text} />
+                <View style={{ width: 28, height: 28, marginRight: 16, alignItems: 'center', justifyContent: 'center' }}><Icon name={icon} size={22} color={c.text} /></View>
                 <Text style={{ color: c.text, fontSize: 17, flexShrink: 1 }}>{text}</Text>
               </Pressable>
             ))}
@@ -177,27 +194,29 @@ export function Chat({ v }: { v: V }) {
           }}
           onContentSizeChange={follow}
           onLayout={follow}
+          ListFooterComponent={busy && v.items[v.items.length - 1]?.kind !== 'agent' ? <Typing /> : null}
         />
       )}
       {mine.length > 0 && <Text style={[type.caption, { color: c.muted, paddingHorizontal: 20, width: '100%', maxWidth: 760, alignSelf: 'center' }]}>{clean(mine.length + ' queued: ' + (mine[0]?.preview ?? ''))}</Text>}
       <View style={{ paddingHorizontal: 12, paddingTop: 8, paddingBottom: 8 }}>
-      <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8, backgroundColor: c.panel, borderRadius: radius.pill, minHeight: 56, paddingVertical: 4, paddingLeft: 16, paddingRight: 4, borderWidth: 1, borderColor: focused ? c.accent : 'transparent', maxWidth: 760, width: '100%', alignSelf: 'center' }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: c.panel, borderRadius: radius.pill, minHeight: 56, paddingVertical: 6, paddingLeft: 20, paddingRight: 6, borderWidth: 1, borderColor: focused ? 'rgba(124,196,255,0.45)' : 'transparent', maxWidth: 760, width: '100%', alignSelf: 'center' }}>
         <TextInput
           ref={input}
           accessibilityLabel="message"
-          style={{ flex: 1, maxHeight: 160, minHeight: TARGET, paddingHorizontal: 0, paddingVertical: 12, color: c.text, fontSize: 17, textAlignVertical: 'top', ...(Platform.OS === 'web' ? ({ height: Math.min(160, inputH), outlineStyle: 'none' } as object) : null) }}
+          style={{ flex: 1, maxHeight: 160, minHeight: 24, paddingHorizontal: 0, paddingVertical: 14, color: c.text, fontSize: 17, textAlignVertical: 'center', ...(Platform.OS === 'web' ? ({ height: Math.min(160, inputH), outlineStyle: 'none' } as object) : null) }}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
-          onContentSizeChange={(e) => setInputH(Math.max(TARGET, e.nativeEvent.contentSize.height))}
+          onContentSizeChange={(e) => setInputH(Math.max(52, e.nativeEvent.contentSize.height + 28))}
           value={draft}
           onChangeText={setDraft}
           multiline
           placeholder="Ask zephyr"
           placeholderTextColor={c.muted}
         />
+        <View style={{ alignSelf: inputH > 56 ? 'flex-end' : 'center', flexDirection: 'row', gap: 8 }}>
         {busy && (
-          <Pressable accessibilityRole="button" accessibilityLabel="Stop the agent" onPress={() => session.stop()} style={round(c.text, TARGET)}>
-            <Icon name="stop" size={18} color={c.bg} />
+          <Pressable accessibilityRole="button" accessibilityLabel="Stop the agent" onPress={() => session.stop()} style={round(c.text, 44)}>
+            <Icon name="stop" size={14} color={c.bg} />
           </Pressable>
         )}
         {(!busy || !!draft.trim()) && (
@@ -207,13 +226,14 @@ export function Chat({ v }: { v: V }) {
             accessibilityState={{ disabled: !canSend }}
             disabled={!canSend}
             onPress={() => void send()}
-            style={{ ...round(c.accent, TARGET), opacity: canSend ? 1 : 0.45 }}
+            style={round(canSend ? c.accent : 'rgba(255,255,255,0.08)', 44)}
           >
-            <Icon name="send" size={22} color={c.onAccent} />
+            <Icon name="send" size={22} color={canSend ? c.onAccent : c.muted} />
           </Pressable>
         )}
+        </View>
       </View>
-      <Text style={[type.caption, { color: c.muted, textAlign: 'center', marginTop: 8, width: '100%', maxWidth: 760, alignSelf: 'center' }]}>zephyr can make mistakes; it asks before it sends, posts or pays.</Text>
+      <Text style={[type.caption, { fontSize: 12, color: c.muted, textAlign: 'center', marginTop: 8, width: '100%', maxWidth: 760, alignSelf: 'center' }]}>zephyr can make mistakes; it asks before sending or paying.</Text>
       </View>
     </KeyboardAvoidingView>
   );

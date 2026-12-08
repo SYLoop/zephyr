@@ -90,24 +90,25 @@ export const Mark = ({ size = 40 }: { size?: number }) => {
   );
 };
 
-/** A soft violet and accent haze rising from the bottom edge, behind the empty chat. */
-export const Glow = ({ height = 360 }: { height?: number }) => {
+/** A violet and accent haze filling the bottom of its parent to the very edge, no hard edge. */
+export const Glow = () => {
   const id = useId().replace(/[^a-zA-Z0-9]/g, '');
   return (
-    <View pointerEvents="none" importantForAccessibility="no-hide-descendants" accessibilityElementsHidden aria-hidden style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height }}>
+    <View pointerEvents="none" importantForAccessibility="no-hide-descendants" accessibilityElementsHidden aria-hidden style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: '45%' }}>
       <Svg width="100%" height="100%">
         <Defs>
-          <RadialGradient id={`${id}v`} cx="50%" cy="100%" rx="75%" ry="100%" fx="50%" fy="100%">
-            <Stop offset="0" stopColor={c.violet} stopOpacity={0.35} />
-            <Stop offset="1" stopColor={c.violet} stopOpacity={0} />
-          </RadialGradient>
-          <RadialGradient id={`${id}a`} cx="50%" cy="100%" rx="110%" ry="70%" fx="50%" fy="100%">
-            <Stop offset="0" stopColor={c.accent} stopOpacity={0.14} />
+          <LinearGradient id={`${id}v`} x1="0" y1="0" x2="0" y2="1">
+            <Stop offset="0" stopColor={c.violet} stopOpacity={0} />
+            <Stop offset="0.6" stopColor={c.violet} stopOpacity={0.1} />
+            <Stop offset="1" stopColor={c.violet} stopOpacity={0.28} />
+          </LinearGradient>
+          <RadialGradient id={`${id}a`} cx="50%" cy="100%" rx="90%" ry="70%" fx="50%" fy="100%">
+            <Stop offset="0" stopColor={c.accent} stopOpacity={0.1} />
             <Stop offset="1" stopColor={c.accent} stopOpacity={0} />
           </RadialGradient>
         </Defs>
-        <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${id}a)`} />
         <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${id}v)`} />
+        <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${id}a)`} />
       </Svg>
     </View>
   );
