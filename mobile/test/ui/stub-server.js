@@ -24,7 +24,7 @@ function createStub({ dist, port = 0 }) {
   const st = {
     host: '', code: 'ABCD-1234', challenges: new Map(), signs: new Map(), keys: [], cookies: new Set(),
     sockets: new Set(), blocked: false, proposals: [], decided: [], prompts: [], loginCount: 0, busy: false,
-    stopped: 0, log: [], model: 'test-model', failures: [],
+    stopped: 0, paused: false, log: [], model: 'test-model', failures: [],
     history: [{ role: 'user', content: 'earlier question', origin: { channel: 'chat' } }, { role: 'assistant', content: [{ type: 'text', text: 'earlier answer' }] }],
   };
   const fail = (m) => { st.failures.push(m); return m; };
@@ -75,10 +75,10 @@ function createStub({ dist, port = 0 }) {
   const readBody = (req) => new Promise((ok) => { let s = ''; req.on('data', (d) => (s += d)); req.on('end', () => ok(s ? JSON.parse(s) : {})); });
 
   const snapshot = () => ({
-    model: st.model, paused: false, proposals: st.proposals.length, queue: [], jobs: [{ name: 'daily review', next_unix: Math.floor(Date.now() / 1000) + 3600 }],
+    model: st.model, paused: st.paused, proposals: st.proposals.length, queue: [], jobs: [{ name: 'daily review', next_unix: Math.floor(Date.now() / 1000) + 3600 }],
     run: st.busy ? { busy: true, since_unix_ms: Date.now() - 3000, current_tool: 'bash', tools_done: 1 } : { busy: false },
   });
-  const proposalView = (p) => ({ id: p.id, card: p.card, class: 'run', summary: p.summary, status: 'pending', age_secs: 5, expires_in_secs: 86000, once: true, strong: false });
+  const proposalView = (p) => ({ id: p.id, card: p.card, class: 'run', summary: p.summary, status: p.status || 'pending', age_secs: 5, expires_in_secs: 86000, once: true, strong: false });
   const broadcast = (event) => { for (const ws of st.sockets) ws.send(JSON.stringify({ jsonrpc: '2.0', method: 'event', params: { event } })); };
   const status = () => broadcast({ type: 'zephyr_status', snapshot: snapshot() });
 
@@ -99,7 +99,7 @@ function createStub({ dist, port = 0 }) {
       }
       if (p === '/__test/propose') {
         const b = await readBody(req);
-        st.proposals.push({ id: b.id, summary: b.summary, card: b.card });
+        st.proposals.push({ id: b.id, summary: b.summary, card: b.card, status: b.status });
         status();
         return send(res, 200, {});
       }
@@ -204,6 +204,7 @@ function createStub({ dist, port = 0 }) {
       const cmd = c.type === 'prompt' && /^\/(model|compact|retry|undo|pause|resume)\b/.exec(c.content);
       if (cmd) {
         st.prompts.push(c.content); reply(ws, id, { ok: true });
+        if (cmd[1] === 'pause' || cmd[1] === 'resume') st.paused = cmd[1] === 'pause';
         if (cmd[1] === 'model') st.model = c.content.slice(7).trim();
         broadcast({ type: 'zephyr_reply', text: `[zephyr] ${c.content} done`, command: '/' + cmd[1] });
         return status();

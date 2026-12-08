@@ -116,6 +116,40 @@ fs.mkdirSync(SHOTS, { recursive: true });
     await sent('/compact');
     await btn('Retry').last().click();
     await sent('/retry');
+    // Edit last message: /undo, then the composer holds the last message we sent
+    await btn('Edit last message').last().click();
+    await sent('/undo');
+    await page.waitForFunction(() => document.querySelector('textarea[aria-label="message"], [aria-label="message"]')?.value === 'héllo 한국어');
+    assert.equal(await draft.inputValue(), 'héllo 한국어', 'Edit puts the last message in the composer');
+    await draft.fill('');
+    // Ctrl+Enter sends
+    await draft.fill('ctrl enter works');
+    await draft.press('Control+Enter');
+    await sent('ctrl enter works');
+    await btn('Stop the agent').waitFor();
+    await btn('Stop the agent').waitFor({ state: 'hidden' });
+    // Copy code puts the block's text on the clipboard
+    await btn('Copy code').last().click();
+    assert.equal((await page.evaluate(() => navigator.clipboard.readText())).trim(), 'ls -la', 'clipboard holds the code block');
+    // Undo last exchange asks first (window.confirm on web); accept it for this step only
+    const undos = async () => (await prompts()).filter((t) => t === '/undo').length;
+    const undone = await undos();
+    const accept = (d) => d.accept();
+    page.on('dialog', accept);
+    await btn('More options').click();
+    await page.getByText('Undo last exchange', { exact: true }).first().click();
+    for (let i = 0; i < 100 && (await undos()) === undone; i++) await page.waitForTimeout(100);
+    page.off('dialog', accept);
+    assert.equal(await undos(), undone + 1, 'Undo last exchange sent /undo after confirming');
+    // Pause from the menu, the bar and status say so, Resume zephyr clears it
+    await btn('More options').click();
+    await page.getByText('Pause zephyr', { exact: true }).first().click();
+    await sent('/pause');
+    await page.getByText('zephyr is paused').waitFor();
+    await page.locator('[aria-label^="status:"][aria-label*="paused"]').first().waitFor();
+    await btn('Resume zephyr').click();
+    await sent('/resume');
+    await page.getByText('zephyr is paused').waitFor({ state: 'hidden' });
     step('model sheet picks other-model (/model sent, status shows it); more menu sends /compact; Copy reply copies; Retry sends /retry');
     step('chat: newline on Enter, send, streamed markdown reply (code, bold, link, Korean), Stop shown while busy, status working -> idle');
 
@@ -140,6 +174,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
     await page.getByText('what: echo "안녕" > /tmp/x', { exact: false }).waitFor();
     await page.waitForTimeout(500);
     await shot('08-approval-sheet');
+    await get('/__test/propose', { id: 6, summary: 'also waiting', card: 'run #6: exec\nwhat: true' });
     const before = (await get('/__test/state')).keys[0].count;
     await btn('Approve').click();
     await page.getByText('approved #7').waitFor();
@@ -147,6 +182,11 @@ fs.mkdirSync(SHOTS, { recursive: true });
     assert.deepEqual(s.decided, [{ id: 7, verb: 'ok', signed: true }]);
     assert.ok(s.keys[0].count > before, 'sign counter grew');
     await shot('09-approved');
+    // another card still waits: Next opens it (then deny it, so nothing waits below)
+    await btn('Next: #6').click();
+    await page.getByText('#6 ·', { exact: false }).first().waitFor();
+    await btn('Deny').click();
+    await page.getByText('denied #6').waitFor();
     await btn('Close').click();
     await page.getByText('nothing waits for you').waitFor();
     step('approve: web_challenge -> signed assertion verified by the stub -> card resolved, counter grew');
@@ -157,7 +197,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
     await btn('Deny').click();
     await page.getByText('denied #8').waitFor();
     s = await get('/__test/state');
-    assert.deepEqual(s.decided[1], { id: 8, verb: 'no', signed: false });
+    assert.deepEqual(s.decided[2], { id: 8, verb: 'no', signed: false });
     await btn('Close').click();
     step('deny: sent unsigned, card resolved');
 
@@ -167,12 +207,19 @@ fs.mkdirSync(SHOTS, { recursive: true });
     await page.evaluate(() => { window.__denyBiometric = true; });
     await btn('Approve').click();
     await page.getByText('cancelled').waitFor();
-    assert.equal((await get('/__test/state')).decided.length, 2);
+    assert.equal((await get('/__test/state')).decided.length, 3);
     await page.evaluate(() => { window.__denyBiometric = false; });
     await shot('10-cancelled-prompt');
     await btn('Deny').click();
     await btn('Close').click();
     step('cancelled prompt: nothing approved');
+
+    // ---- a scheduled card sits under its own heading ----
+    await get('/__test/propose', { id: 20, summary: 'later', card: 'run #20: exec\nwhat: date', status: 'scheduled' });
+    await go('Approvals');
+    await page.getByText('Scheduled', { exact: true }).first().waitFor();
+    await go('Chat');
+    step('approvals: Next: #N opens the other waiting card; scheduled card under Scheduled');
 
     // ---- a draft survives a visit to another screen ----
     await go('Chat');
@@ -253,6 +300,22 @@ fs.mkdirSync(SHOTS, { recursive: true });
         return el ? el.scrollHeight - el.scrollTop - el.clientHeight : -1;
       });
       assert.ok(gap >= 0 && gap < 80, `${label}: transcript followed to the end after a send (gap ${gap}px)`);
+      assert.ok((await p2.getByRole('textbox', { name: 'message' }).boundingBox()).height < 70, `${label}: composer back to one line after a send`);
+      if (label === 'tall') { // scroll up: Jump to latest appears, and brings the end back
+        await p2.evaluate(() => {
+          const el = [...document.querySelectorAll('div')].filter((d) => d.scrollHeight > d.clientHeight + 10 && getComputedStyle(d).overflowY !== 'visible').sort((a, b) => b.scrollHeight - a.scrollHeight)[0];
+          el.scrollTop = 0;
+        });
+        const jump = p2.getByRole('button', { name: 'Jump to latest', exact: true });
+        await jump.waitFor();
+        await jump.click();
+        await p2.waitForTimeout(500);
+        const gap2 = await p2.evaluate(() => {
+          const el = [...document.querySelectorAll('div')].filter((d) => d.scrollHeight > d.clientHeight + 10 && getComputedStyle(d).overflowY !== 'visible').sort((a, b) => b.scrollHeight - a.scrollHeight)[0];
+          return el.scrollHeight - el.scrollTop - el.clientHeight;
+        });
+        assert.ok(gap2 >= 0 && gap2 < 80, `Jump to latest brings the end into view (gap ${gap2}px)`);
+      }
       await p2.screenshot({ path: path.join(SHOTS, `15-${label}-chat-long-history.png`) });
       await p2.getByRole('button', { name: 'Open menu', exact: true }).click();
       await p2.getByRole('button', { name: 'Close menu', exact: true }).waitFor();
