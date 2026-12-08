@@ -66,23 +66,23 @@ export type IconVariant = 'filled' | 'plain' | 'accent' | 'glass';
 /**
  * A round icon button. filled: the top bar's (panel with a lit rim); plain: bare icon; accent: the send button.
  * Glyph by default: filled 44+ `icon.bar` (26), other 44+ `icon.row` (22), smaller 20.
- * role `tab` with `selected` for a screen switch (the drawer's gear); `ref` to move focus to it.
+ * `selected` and `current` for a screen switch (the drawer's gear: aria-current="page"); `ref` to move focus to it.
  */
-export function IconButton({ name, label, onPress, variant = 'plain', size = 44, iconSize, color, disabled, selected, hint, style, role = 'button', ref }: {
+export function IconButton({ name, label, onPress, variant = 'plain', size = 44, iconSize, color, disabled, selected, current, hint, style, ref }: {
   name: IconName; label: string; onPress: () => void; variant?: IconVariant; size?: number; iconSize?: number; color?: string;
-  disabled?: boolean; selected?: boolean; hint?: string; style?: ViewStyle; role?: 'button' | 'tab'; ref?: React.Ref<View>;
+  disabled?: boolean; selected?: boolean; current?: boolean; hint?: string; style?: ViewStyle; ref?: React.Ref<View>;
 }) {
   const accent = variant === 'accent' && !disabled;
   const ink = color ?? (accent ? c.onAccent : selected ? c.accent : disabled ? c.faint : c.text);
   return (
     <Pressable
       ref={ref}
-      accessibilityRole={role}
+      accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityHint={hint}
       accessibilityState={{ disabled: !!disabled, selected }}
-      // react-native-web drops accessibilityState: say the tab's selection itself.
-      aria-selected={role === 'tab' ? !!selected : undefined}
+      // react-native-web drops accessibilityState: say the current screen itself.
+      aria-current={current ? 'page' : undefined}
       disabled={disabled}
       onPress={onPress}
       style={(st) => [
@@ -139,7 +139,7 @@ export const TEXT_INSET = 54;
 /** A list row: leading icon, title, muted subtitle, trailing node or chevron. Put rows in a <Group>. */
 export const Row = ({ children, onPress, label, icon, iconColor, titleColor, title, subtitle, subtitleColor, trailing, chevron, disabled, selected, hint }: {
   children?: React.ReactNode; onPress?: () => void; label?: string; icon?: IconName; iconColor?: string; titleColor?: string;
-  title?: string; subtitle?: string; subtitleColor?: string; trailing?: React.ReactNode; chevron?: boolean; disabled?: boolean; selected?: boolean; hint?: string;
+  title?: React.ReactNode; subtitle?: string; subtitleColor?: string; trailing?: React.ReactNode; chevron?: boolean; disabled?: boolean; selected?: boolean; hint?: string;
 }) => {
   const g = useContext(InGroup);
   return (
@@ -176,11 +176,9 @@ export const Group = ({ children, style, dim }: { children: React.ReactNode; sty
     </View>
   );
 };
-export const ListGroup = Group;
 
 /** A section heading over a group: muted, medium, aligned with the rows' text inset. */
 export const Heading = ({ children, style }: { children: string; style?: TextStyle }) => <Text accessibilityRole="header" aria-level={2} style={[s.h, style]}>{children}</Text>;
-export const SectionHeading = Heading;
 
 export type Tone = 'neutral' | 'accent' | 'warn' | 'danger';
 const TONE: Record<Tone, [string, string]> = {
@@ -276,7 +274,7 @@ export const SheetRow = ({ title, onPress, selected, role = 'button', label }: {
 );
 
 /** A 1 dp line, inset on the left to the text column: `icon` for rows with a leading icon (TEXT_INSET), else `inset`. */
-export const Divider = ({ inset = 16, icon }: { inset?: number; icon?: boolean }) => <View style={[s.divider, { marginLeft: icon ? TEXT_INSET : inset }]} />;
+const Divider = ({ inset = 16, icon }: { inset?: number; icon?: boolean }) => <View style={[s.divider, { marginLeft: icon ? TEXT_INSET : inset }]} />;
 
 export const s = StyleSheet.create({
   btn: { minHeight: 48, minWidth: 48, paddingHorizontal: 22, flexDirection: 'row', gap: 8, justifyContent: 'center', alignItems: 'center', borderRadius: radius.pill },

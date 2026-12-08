@@ -83,6 +83,7 @@ export function useModal(box: React.RefObject<View | null>, on: boolean, initial
 /**
  * The menu and radio group keys (web): Up/Down (and Left/Right for radios) move between the `role`
  * items inside `box`, wrapping; Home and End jump. Moves focus only: a radio is checked by Enter or Space.
+ * Radios rove: the one last focused (at first the checked one useModal focuses) is the group's one Tab stop.
  */
 export function useArrows(on: boolean, box: React.RefObject<View | null>, role: 'menuitem' | 'radio') {
   useEffect(() => {
@@ -101,8 +102,18 @@ export function useArrows(on: boolean, box: React.RefObject<View | null>, role: 
       e.preventDefault();
       items[to]?.focus();
     };
+    const rove = (e: FocusEvent) => {
+      const el = box.current as unknown as HTMLElement | null;
+      const at = e.target as HTMLElement;
+      if (role !== 'radio' || !el?.contains(at) || at.getAttribute('role') !== 'radio') return;
+      el.querySelectorAll<HTMLElement>('[role="radio"]').forEach((r) => { r.tabIndex = r === at ? 0 : -1; });
+    };
     document.addEventListener('keydown', keys);
-    return () => document.removeEventListener('keydown', keys);
+    document.addEventListener('focusin', rove);
+    return () => {
+      document.removeEventListener('keydown', keys);
+      document.removeEventListener('focusin', rove);
+    };
   }, [on, box, role]);
 }
 

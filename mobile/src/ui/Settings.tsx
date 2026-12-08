@@ -28,16 +28,13 @@ export function source(s: unknown): string {
   return sentence(t);
 }
 
-/** A value at the right of a row, muted and right-aligned in its own column (at most 45%, wrapping on narrow screens); a caption under it. `stacked`: under the row's text instead, left-aligned (under 300 wide). */
-const Value = ({ children, color = c.muted, under, stacked }: { children: string; color?: string; under?: string; stacked?: boolean }) => {
-  const align = stacked ? 'left' : 'right';
-  return (
-    <View style={stacked ? { gap: space.xxs, marginTop: space.xxs } : { flexShrink: 1, maxWidth: '45%', alignItems: 'flex-end', gap: space.xxs }}>
-      <Text numberOfLines={3} style={[type.small, { color, textAlign: align }]}>{children}</Text>
-      {under ? <Text style={[type.caption, { color: c.muted, textAlign: align }]}>{under}</Text> : null}
-    </View>
-  );
-};
+/** A row's one value: muted, right-aligned in its own column (at most 45%). `stacked`: under the row's text instead, left-aligned (under 300 wide). */
+const Value = ({ children, color = c.muted, stacked }: { children: string; color?: string; stacked?: boolean }) => (
+  <Text numberOfLines={2} style={[type.small, { color, textAlign: stacked ? 'left' : 'right' }, stacked ? { marginTop: space.xxs } : { flexShrink: 1, maxWidth: '45%' }]}>{children}</Text>
+);
+
+/** Where a daemon setting's value came from, a caption under its help: the row keeps one value at the right. */
+const From = ({ children }: { children: string }) => <Text style={[type.caption, { color: c.muted }]}>{children}</Text>;
 
 /** A setting's value as words: a choice or a flag in sentence case ("Balanced", "On"); anything else (a model, a text, a list) as the daemon wrote it. */
 export function shown(row: { value: unknown; kind?: { type?: string; inner?: any } }): string {
@@ -72,15 +69,18 @@ export function Settings({ v }: { v: V }) {
   return (
     <ScrollView onLayout={(e) => setWidth(e.nativeEvent.layout.width)} refreshControl={<RefreshControl refreshing={refreshing} tintColor={c.accent} onRefresh={() => { setRefreshing(true); void load().finally(() => setRefreshing(false)); }} />} contentContainerStyle={{ paddingHorizontal: space.gutter, paddingBottom: space.x3 }}>
       {/* No icons on these rows, as in the drawer's Upcoming: every text starts on the headings' line. */}
-      <Heading style={{ marginTop: space.md }}>This phone</Heading>
+      <Heading style={{ marginTop: space.md }}>Connection</Heading>
       <Group>
         <Row title="zephyr" subtitle={v.host} {...at(<Value color={v.linked ? c.muted : c.warn}>{v.linked ? 'Connected' : 'Not connected'}</Value>)} />
+      </Group>
+      <Heading>This phone</Heading>
+      <Group>
         <Row title="Passkey" subtitle="Kept in this phone's secure hardware" {...at(<Value color={lock === 'ready' ? c.muted : c.warn}>{LOCK[lock]}</Value>)} />
         <Row
           title="Notifications"
           subtitle={built ? (v.pushOn ? 'On' : 'Off') : 'This build has no notifications'}
           trailing={
-            !built ? <Value>Off</Value>
+            !built ? undefined
             : v.pushOn ? <Button size="sm" variant="onPanel" title="Turn off" label="Turn notifications off" onPress={() => void session.disablePush()} />
             : <Button size="sm" variant="onPanel" title="Turn on" label="Turn notifications on" onPress={() => void session.enablePush().then(setPushNote)} />
           }
@@ -93,7 +93,7 @@ export function Settings({ v }: { v: V }) {
           <Row titleColor={c.danger} title="Forget this phone" label="Forget this phone" onPress={forget} />
         </Group>
       </View>
-      <Muted style={{ marginTop: space.sm, marginHorizontal: space.lg }}>Signing out turns notifications off until you sign in again.</Muted>
+      {built && v.pushOn ? <Muted style={{ marginTop: space.sm, marginHorizontal: space.lg }}>Signing out turns notifications off until you sign in again.</Muted> : null}
       <Note>{sentence(note)}</Note>
       {(settings?.sections || []).map((sec: any) => (
         <View key={sec.name}>
@@ -101,11 +101,13 @@ export function Settings({ v }: { v: V }) {
           <Group>
             {(sec.settings || []).map((row: any) => {
               const value = row.value === null || row.value === undefined || row.value === '' ? 'Not set' : shown(row);
+              const src = clean(source(row.source));
+              const from = src ? <From>{src}</From> : null;
               // A row named like its section ("Model" under "Model") shows its value as the title instead.
               return String(row.label) === String(sec.name)
-                ? <Row key={row.key} title={value} subtitle={[row.help, source(row.source)].filter(Boolean).map((t) => clean(String(t))).join(' · ')} />
+                ? <Row key={row.key} title={value} subtitle={row.help ? clean(String(row.help)) : undefined}>{from}</Row>
                 : <Row key={row.key} title={clean(String(row.label))} subtitle={row.help ? clean(String(row.help)) : undefined}
-                    {...at(<Value under={clean(source(row.source))}>{value}</Value>)} />;
+                    {...(stacked ? { children: <>{from}<Value stacked>{value}</Value></> } : { children: from, trailing: <Value>{value}</Value> })} />;
             })}
           </Group>
         </View>

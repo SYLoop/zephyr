@@ -135,10 +135,3 @@ export const Badge = ({ n }: { n: number }) =>
       <Text style={[type.micro, { color: c.onAccent }]}>{n > 99 ? '99+' : String(n)}</Text>
     </View>
   ) : null;
-
-// The first pass's names, kept so screens not yet moved to <Icon> still build.
-export const MenuIcon = ({ color = c.text }: { color?: string }) => <Icon name="menu" color={color} />;
-export const PlusIcon = ({ color = c.text, size = 18 }: { color?: string; size?: number }) => <Icon name="plus" color={color} size={size} />;
-export const CloseIcon = ({ color = c.text, size = 18 }: { color?: string; size?: number }) => <Icon name="close" color={color} size={size} />;
-export const StopIcon = ({ color = c.onAccent }: { color?: string }) => <Icon name="stop" color={color} size={16} />;
-export const SendIcon = ({ color = c.onAccent }: { color?: string }) => <Icon name="send" color={color} size={22} />;

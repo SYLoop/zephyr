@@ -6,7 +6,7 @@ import { BAR, c, font, icon, radius, space, type } from '../theme';
 import { when } from '../time';
 import { Activity } from './Activity';
 import { Approvals, waiting } from './Approvals';
-import { Chat, statusText } from './Chat';
+import { Chat, shortModel, statusText } from './Chat';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { Badge, Icon, IconName, Mark } from './icons';
 import { IconButton, Pill, ring } from './kit';
@@ -129,14 +129,13 @@ export function Shell({ v }: { v: V }) {
     void session.newChat();
     go('chat');
   };
-  // A dated id (`claude-sonnet-4-5-20250929`) shows without its date: the bar has no room for it.
-  const undate = (m: string) => m.replace(/-\d{8}$/, '');
-  const model = undate(clean(String(v.snapshot?.model || '')));
+  // `anthropic/claude-sonnet-4-5-20250929` shows as `claude-sonnet-4-5`: the bar has no room for the rest.
+  const model = shortModel(clean(String(v.snapshot?.model || '')));
   const snap = v.snapshot;
-  const full = linked ? undate(clean(statusText(snap))) : 'not connected';
+  const full = linked ? clean(statusText(snap)) : 'not connected';
   // Under 400 (layout units, so 150% text counts) the current tool stays out of the visible line.
   const narrow = barW > 0 && barW < 400;
-  const seen = linked ? undate(clean(statusText(narrow && snap?.run ? { ...snap, run: { ...snap.run, current_tool: undefined } } : snap))) : full;
+  const seen = linked ? clean(statusText(narrow && snap?.run ? { ...snap, run: { ...snap.run, current_tool: undefined } } : snap)) : full;
   // The model is in the title; the visible line is the run state alone.
   const status = model && seen.endsWith(' · ' + model) ? seen.slice(0, -(model.length + 3)) : seen;
   const paused = !!v.snapshot?.paused;
@@ -209,6 +208,8 @@ export function Shell({ v }: { v: V }) {
         <View onLayout={(e) => setTitleW(e.nativeEvent.layout.width)} style={{ flex: 1, minWidth: 0, paddingLeft: pad, justifyContent: 'center' }}>
           {screen === 'chat' ? (
             <>
+              {/* The screen's heading for readers (the bar shows the model instead); it takes focus on arrival, without a ring. */}
+              <Text ref={head} accessibilityRole="header" style={unseen}>Chat</Text>
               {/* The whole title's width, unclipped, to decide whether `zephyr` fits beside the model. */}
               <View pointerEvents="none" aria-hidden importantForAccessibility="no-hide-descendants" accessibilityElementsHidden style={{ position: 'absolute', width: 0, height: 0, overflow: 'hidden' }}>
                 <View style={{ width: 9999, flexDirection: 'row' }}>
@@ -218,7 +219,6 @@ export function Shell({ v }: { v: V }) {
                 </View>
               </View>
               <Pressable
-                ref={head}
                 accessibilityRole="button"
                 accessibilityLabel={shownTitle + ', choose model'}
                 hitSlop={{ top: 10, bottom: 10 }}
@@ -364,7 +364,8 @@ export function Shell({ v }: { v: V }) {
                 {(ip || !linked) && <Text numberOfLines={1} style={[type.caption, { color: c.muted, flexShrink: 1 }]}>{linked ? 'Connected' : 'Not connected'}</Text>}
               </View>
             </View>
-            <IconButton role="tab" name="settings" label="Settings" selected={screen === 'settings'} onPress={() => go('settings')} />
+            {/* A screen switch like the tabs above, so it says where you are; a button, as it sits outside their tablist. */}
+            <IconButton name="settings" label="Settings" selected={screen === 'settings'} current={screen === 'settings'} onPress={() => go('settings')} />
           </View>
         </Animated.View>
       )}

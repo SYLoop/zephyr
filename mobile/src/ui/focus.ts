@@ -6,8 +6,15 @@ import { c } from '../theme';
 let keys = false;
 const NAV = new Set(['Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End']);
 if (Platform.OS === 'web' && typeof window !== 'undefined') {
-  window.addEventListener('keydown', (e) => { if (NAV.has(e.key)) keys = true; }, true);
-  window.addEventListener('pointerdown', () => { keys = false; }, true);
+  const mark = (on: boolean) => { keys = on; document.documentElement.toggleAttribute('data-keys', on); };
+  window.addEventListener('keydown', (e) => { if (NAV.has(e.key)) mark(true); }, true);
+  window.addEventListener('pointerdown', () => mark(false), true);
+  // No browser outline anywhere: Chrome draws one on script focus (cold start, a sheet's first row, the
+  // opener after Escape). Controls draw `ring` themselves; any that does not gets the same ring after a
+  // navigation key. :where() keeps both rules under every style of react-native-web's.
+  const css = document.createElement('style');
+  css.textContent = `:where(:focus){outline:none}:where(html[data-keys]) :where(:focus-visible){outline:2px solid ${c.focus};outline-offset:2px}`;
+  document.head.appendChild(css);
 }
 type St = { pressed: boolean; focused?: boolean; hovered?: boolean };
 /**

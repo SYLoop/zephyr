@@ -5,14 +5,16 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { clean, notice } from '../markdown';
 import { Item, session, View as V } from '../session';
 import { c, elevation, icon, radius, type } from '../theme';
-import { Markdown } from './Markdown';
+import { hangul, Markdown, unbroken, wraps } from './Markdown';
 import { Glow, Icon, IconName, Mark } from './icons';
 import { Chip, glassFocus, IconButton, ring } from './kit';
 
+/** A model id as shown: without its `provider/` prefix or its date (`anthropic/claude-x-20250514` → `claude-x`). */
+export const shortModel = (m: string): string => String(m).replace(/^.*\//, '').replace(/-\d{8}(?=-|$)/, '');
+
 export function statusText(snap: any, now = Date.now()): string {
   const run = (snap && snap.run) || {};
-  // A dated model id (`claude-x-20250514`) shows without its date.
-  if (!run.busy) return snap && snap.model ? 'idle · ' + String(snap.model).replace(/-\d{8}$/, '') : 'idle';
+  if (!run.busy) return snap && snap.model ? 'idle · ' + shortModel(snap.model) : 'idle';
   const secs = run.since_unix_ms ? Math.max(0, Math.floor((now - run.since_unix_ms) / 1000)) : 0;
   const parts = ['working', Math.floor(secs / 60) + ':' + String(secs % 60).padStart(2, '0')];
   if (run.current_tool) parts.push(run.current_tool);
@@ -102,6 +104,13 @@ function rows(items: Item[], empty: boolean): Row[] {
     if (i.kind !== 'notice') { out.push(i); continue; }
     if (empty && notice(i.text, i.band).kind === 'new') continue;
     const prev = out[out.length - 1];
+    // A pause and then its resume, with nothing between: together they changed nothing, so neither shows.
+    const said = (x: Said) => notice(x.text, x.band).text;
+    if (prev && prev.kind === 'notices' && said(i) === 'Resumed' && said(prev.parts[prev.parts.length - 1]) === 'Paused') {
+      prev.parts.pop();
+      if (!prev.parts.length) out.pop();
+      continue;
+    }
     if (prev && prev.kind === 'notices') prev.parts.push(i);
     else out.push({ key: i.key, kind: 'notices', parts: [i] });
   }
@@ -118,7 +127,7 @@ function Notices({ parts }: { parts: Said[] }) {
           return (
             <View key={p.key}>
               <Who who="zephyr notice" />
-              <Text selectable accessibilityLabel={spoken('zephyr notice', n.text)} style={[type.caption, { color: c.muted, textAlign: 'center', paddingHorizontal: 12 }]}>{n.text}</Text>
+              <Text selectable {...hangul} accessibilityLabel={spoken('zephyr notice', n.text)} style={[type.caption, { color: c.muted, textAlign: 'center', paddingHorizontal: 12 }, wraps]}>{unbroken(n.text)}</Text>
             </View>
           );
         }
@@ -126,7 +135,7 @@ function Notices({ parts }: { parts: Said[] }) {
           <View key={p.key} style={{ backgroundColor: c.sunken, borderRadius: radius.md, paddingVertical: 12, paddingHorizontal: 16, gap: 4 }}>
             {p.band ? <Text style={[type.caption, { color: c.muted }]}>{clean(p.band)}</Text> : null}
             <Who who="zephyr notice" />
-            <Text selectable accessibilityLabel={spoken('zephyr notice', n.text)} style={[type.small, { color: c.text }]}>{n.text}</Text>
+            <Text selectable {...hangul} accessibilityLabel={spoken('zephyr notice', n.text)} style={[type.small, { color: c.text }, wraps]}>{unbroken(n.text)}</Text>
           </View>
         );
       })}
@@ -145,7 +154,7 @@ function Bubble({ item, last, busy, onEdit }: { item: Row; last?: boolean; busy?
         {band ? <Text style={[type.caption, { color: c.muted, marginBottom: 6 }]}>{band}</Text> : null}
         <View style={{ maxWidth: '85%', backgroundColor: c.panel, borderRadius: radius.bubble, borderTopRightRadius: 6, paddingVertical: 11, paddingHorizontal: 18 }}>
           <Who who="You" />
-          <Text selectable accessibilityLabel={spoken('You', text)} style={[type.body, { color: c.text }]}>{text}</Text>
+          <Text selectable {...hangul} accessibilityLabel={spoken('You', text)} style={[type.body, { color: c.text }, wraps]}>{unbroken(text)}</Text>
         </View>
         {onEdit && <UserActions text={text} onEdit={onEdit} />}
       </View>
@@ -232,6 +241,8 @@ export function Chat({ v }: { v: V }) {
     const animated = Platform.OS !== 'web';
     toEnd(animated);
     if (!animated) requestAnimationFrame(() => toEnd(false));
+    // The button goes once at the end: keep focus in the composer, not lost to the page (web; native would raise the keyboard).
+    if (Platform.OS === 'web') input.current?.focus();
   };
   // A frame later as well: a virtualised list can still be laying out rows it just measured.
   const follow = () => {
@@ -260,7 +271,8 @@ export function Chat({ v }: { v: V }) {
   if (empty) atEnd.current = true; // a new conversation follows its replies again
   const shown = rows(v.items, empty);
   const W = { width: '100%' as const, maxWidth: 760, alignSelf: 'center' as const };
-  const placeholder = !v.linked ? 'Not connected; your draft is kept' : busy ? 'Queued after this reply' : 'Ask zephyr';
+  // Offline is said by the chip and the bar; Send disabled is enough here.
+  const placeholder = v.linked && busy ? 'Queued after this reply' : 'Ask zephyr';
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={top + 56}>
       {empty && <Glow />}
@@ -280,7 +292,8 @@ export function Chat({ v }: { v: V }) {
           )}
           <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', gap: 16, paddingHorizontal: 28, paddingBottom: 40 }}>
             <Mark size={40} />
-            <Text accessibilityRole="header" style={[type.display, { color: c.text, textAlign: 'center' }]}>What should zephyr do?</Text>
+            {/* Two even lines when narrow, never "do?" alone. */}
+            <Text accessibilityRole="header" style={[type.display, { color: c.text, textAlign: 'center' }]}>{narrow ? 'What should\nzephyr do?' : 'What should zephyr do?'}</Text>
           </View>
           <View style={{ paddingLeft: 28, paddingRight: 20, paddingBottom: 16 }}>
             {SUGGESTIONS.map(({ text, icon: name }) => (

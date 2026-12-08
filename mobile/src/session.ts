@@ -320,23 +320,24 @@ export class Session {
    * (BiometricPrompt per approval); deny and cancel only take away, so the cookie is enough.
    * Resolves to the daemon's reply text, and whether it was done.
    */
-  async decide(p: Proposal, verb: 'ok' | 'once' | 'no' | 'cancel'): Promise<{ ok: boolean; text: string }> {
+  async decide(p: Proposal, verb: 'ok' | 'once' | 'no' | 'cancel'): Promise<{ ok: boolean; text: string; signing?: true }> {
+    // Set while the passkey signs: a failure there is the device's, not the daemon's or the link's.
+    let signing = false;
     try {
       let params: any = { id: p.id, verb };
       if (verb === 'ok' || verb === 'once') {
-        const signed = await passkey.signOp(
-          this.client!,
-          { op: 'decide', id: p.id, verb, card_sha256: cardHash(p) },
-          `Approve #${p.id}`,
-        );
-        params = { ...params, ...signed };
+        const made = await this.client!.rpc('zephyr.web_challenge', { op: 'decide', id: p.id, verb, card_sha256: cardHash(p) });
+        signing = true;
+        const assertion = await passkey.assert(this.client!, made.publicKey.challenge, `Approve #${p.id}`);
+        signing = false;
+        params = { ...params, challengeId: made.challengeId, assertion };
       }
       const done = await this.rpc('zephyr.decide', params);
       void this.loadProposals();
       return { ok: !!done.ok, text: clean(String(done.text || (done.ok ? 'done' : ''))) };
     } catch (e: any) {
       void this.loadProposals();
-      return { ok: false, text: e?.cancelled ? 'cancelled' : clean(said(e)) };
+      return { ok: false, text: e?.cancelled ? 'cancelled' : clean(said(e)), ...(signing && { signing: true as const }) };
     }
   }
 

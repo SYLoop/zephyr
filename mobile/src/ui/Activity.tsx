@@ -8,6 +8,7 @@ import { when } from '../time';
 import { c, space, type } from '../theme';
 import { IconName } from './icons';
 import { Button, Group, Heading, Muted, Note, Row } from './kit';
+import { unbroken } from './Markdown';
 
 type Entry = { line: string; kind?: string; at?: number; subject?: string };
 
@@ -89,7 +90,7 @@ export function Activity({ v }: { v: V }) {
           {entries.map((item, i) => {
             const e = parts(item);
             return (
-              <Row key={i} icon={KINDS[item.kind ?? '']?.[1] ?? 'activity'} iconColor={item.kind === 'tool' ? c.muted : c.text} title={clean(e.text)}
+              <Row key={i} icon={KINDS[item.kind ?? '']?.[1] ?? 'activity'} iconColor={item.kind === 'tool' ? c.muted : c.text} title={unbroken(sentence(clean(e.text)))}
                 subtitle={e.what ? clean(e.what) : undefined} {...(e.time ? at(e.time) : {})} />
             );
           })}

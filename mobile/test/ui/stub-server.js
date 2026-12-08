@@ -5,7 +5,7 @@
 // Test-only surface: /__test/state (everything recorded: prompts, decided, keys, model, failures),
 // /__test/drop|allow|expire (socket and cookie faults), /__test/history?n=K (long transcript),
 // /__test/propose (a waiting approval; age_secs, expires_in_secs and once override 5, 86000 and
-// true; signed, class and kind default to the card, 'run' and none; status and due_at pass through). Slash commands (/new /model X /compact /retry /undo /pause /resume) are recorded in
+// true; signed, class and kind default to the card, 'run' and none; status and due_at pass through), /__test/unpropose {id}. Slash commands (/new /model X /compact /retry /undo /pause /resume) are recorded in
 // `prompts` and answered with a zephyr_reply, no run, like the daemon; `/model X` also sets
 // st.model, which the next snapshot carries; /undo drops the last exchange from the history and
 // /retry drops it and runs it again. Prompts are kept in the history (with a bash tool call), and
@@ -98,6 +98,12 @@ function createStub({ dist, port = 0 }) {
         st.history = [];
         for (let i = 0; i < n; i++) st.history.push({ role: 'user', content: `question ${i} ${long}`, origin: { channel: 'chat' } }, { role: 'assistant', content: [{ type: 'text', text: `answer ${i} ${long}\n\n\`https://example.com/${'x'.repeat(80)}\` ${'W'.repeat(60)}` }] });
         if (!n) st.history = [];
+        return send(res, 200, {});
+      }
+      if (p === '/__test/unpropose') { // a card handled elsewhere: gone from the list
+        const b = await readBody(req);
+        st.proposals = st.proposals.filter((x) => x.id !== b.id);
+        status();
         return send(res, 200, {});
       }
       if (p === '/__test/propose') {

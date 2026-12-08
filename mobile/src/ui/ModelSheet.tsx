@@ -4,7 +4,7 @@ import { clean } from '../markdown';
 import { said } from '../api';
 import { session } from '../session';
 import { c, type } from '../theme';
-import { Sheet, SheetRow } from './kit';
+import { Note, Sheet, SheetRow } from './kit';
 import { useArrows } from './Menu';
 
 type Account = { name: string | null; model: string | null; models: string[] };
@@ -41,13 +41,16 @@ export function ModelSheet({ open, current, busy, onClose }: { open: boolean; cu
       fail,
     );
   };
+  const listed = accounts?.some((a) => a.models.includes(current || ''));
   return (
     <Sheet open={open} onClose={onClose} title="Model" closeLabel="Close model sheet" sub={busy ? 'Applies after the current reply.' : undefined}>
       {!accounts && !err && <ActivityIndicator accessibilityLabel="loading models" color={c.muted} style={{ height: 52 }} />}
-      {!!err && <Text style={[type.small, { color: c.muted, paddingHorizontal: 24, paddingVertical: 12 }]}>{err}</Text>}
+      <Note style={{ paddingHorizontal: 24, marginVertical: 12 }}>{err}</Note>
       {/* One radio group over every account's models; arrows move between them (useArrows). */}
       {accounts && (
         <View ref={group} accessibilityRole="radiogroup" aria-label="Model">
+          {/* The current model when no account lists it (set by hand, or a list that changed): first, checked. */}
+          {!!current && !listed && <SheetRow role="radio" title={clean(current)} selected={!chosen || chosen === current} onPress={() => pick(current)} />}
           {accounts.map((a, i) => (
             <View key={i}>
               {accounts.length > 1 && !!a.name && <Text style={[type.section, { color: c.muted, paddingHorizontal: 24, paddingTop: 16, paddingBottom: 4 }]}>{clean(a.name)}</Text>}

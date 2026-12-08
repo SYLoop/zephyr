@@ -27,9 +27,11 @@ export const firstLine = (card?: string): string => String(card || '').split('\n
 /**
  * The sheet's body: every line of the signed card, in order, none dropped. A line the daemon
  * starts with a label (`to: …`, `command: …`) splits into label and value for styling only;
- * the rest stays one text, its `[zephyr] approve #N: …` head and `/ok N · /no N` foot tagged `meta`.
+ * the rest stays one text, its `[zephyr] approve #N: …` (or `run #N: …`) head and `/ok N · /no N`
+ * foot tagged `meta` by position.
  */
-export type CardLine = { label?: string; value: string; code: boolean; meta?: true };
+export type CardLine = { label?: string; value: string; code: boolean; meta?: 'head' | 'foot' };
+const HEAD = /^(\[zephyr\] )?[a-z]+ #\d+: /i;
 const LABEL = /^([a-z][a-z ()'’]{0,39}): (.+)$/i;
 const CODE = new Set(['command', 'tool', 'what']);
 export function cardLines(p: Proposal): CardLine[] {
@@ -39,8 +41,8 @@ export function cardLines(p: Proposal): CardLine[] {
   return lines.map((line, i) => {
     const m = whole ? null : LABEL.exec(line);
     if (m) return { label: m[1], value: m[2], code: CODE.has(m[1].toLowerCase()) };
-    const meta = !whole && ((i === 0 && /^\[zephyr\] /.test(line)) || (i === lines.length - 1 && /\/(ok|no|cancel) \d+/.test(line)));
-    return meta ? { value: line, code: false, meta: true } : { value: line, code: whole };
+    const meta = whole ? undefined : i === 0 && HEAD.test(line) ? 'head' : i > 0 && i === lines.length - 1 && /\/(ok|no|cancel) \d+/.test(line) ? 'foot' : undefined;
+    return meta ? { value: line, code: false, meta } : { value: line, code: whole };
   });
 }
 

@@ -76,9 +76,3 @@ export async function login(client: Client): Promise<string> {
   return done.body.name;
 }
 
-/** `zephyr.web_challenge` for `op`, signed: what app.js's sign() returns. */
-export async function signOp(client: Client, op: object, title: string) {
-  const made = await client.rpc('zephyr.web_challenge', op);
-  const a = await assert(client, made.publicKey.challenge, title);
-  return { challengeId: made.challengeId, assertion: a };
-}

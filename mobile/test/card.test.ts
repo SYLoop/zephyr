@@ -20,7 +20,12 @@ describe('approval card', () => {
 
   it('a delayed card\'s foot is meta too; a label line never is', () => {
     const lines = cardLines({ id: 4, card: '[zephyr] approve #4: post\nwhere: x\nsending at 9:05 unless /cancel 4' });
-    expect(lines.map((l) => !!l.meta)).toEqual([true, false, true]);
+    expect(lines.map((l) => l.meta)).toEqual(['head', undefined, 'foot']);
+  });
+
+  it('a `run #N: …` head is the daemon\'s head too; a one-line card has no foot', () => {
+    expect(cardLines({ id: 9, card: 'run #9: exec\nwhat: ls' }).map((l) => l.meta)).toEqual(['head', undefined]);
+    expect(cardLines({ id: 9, card: '/ok 9' }).map((l) => l.meta)).toEqual([undefined]);
   });
 
   it('the time left counts down from when the list was read', () => {

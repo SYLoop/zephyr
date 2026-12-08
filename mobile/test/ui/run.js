@@ -33,7 +33,8 @@ fs.mkdirSync(SHOTS, { recursive: true });
   const go = async (name) => {
     await btn('Open menu').click();
     await btn('Close menu').waitFor();
-    await page.getByRole('tab', { name, exact: true }).click();
+    // Settings is the footer's gear (a button marked current), the others the drawer's tabs.
+    await page.getByRole(name === 'Settings' ? 'button' : 'tab', { name, exact: true }).click();
     await btn('Close menu').waitFor({ state: 'hidden' });
   };
   const prompts = async () => (await get('/__test/state')).prompts;
@@ -66,6 +67,8 @@ fs.mkdirSync(SHOTS, { recursive: true });
     await page.getByLabel('One-time code').fill('WRONG-CODE');
     await btn('Add this phone').click();
     await page.getByText('wrong enrolment code').waitFor();
+    // The refused field takes the keyboard once the attempt ends.
+    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'One-time code');
     await shot('01-enrol-wrong-code');
     await page.getByLabel('One-time code').fill('ABCD-1234');
     await page.getByLabel('Name for this phone').fill('testphone');
@@ -119,6 +122,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
     await copy.click();
     await page.getByText('Copied').or(page.getByLabel('Copied')).first().waitFor();
     assert.ok((await page.evaluate(() => navigator.clipboard.readText())).includes('안녕하세요'), 'clipboard holds the reply');
+    assert.equal(await page.getByText('안녕하세요', { exact: false }).last().evaluate((el) => getComputedStyle(el).wordBreak), 'keep-all', 'Korean wraps between words');
     await shot('05b-reply-actions');
     // model sheet
     await page.getByRole('button', { name: /choose model/i }).click();
@@ -211,6 +215,8 @@ fs.mkdirSync(SHOTS, { recursive: true });
     await btn('Resume zephyr').click();
     await sent('/resume');
     await page.getByText('zephyr is paused').waitFor({ state: 'hidden' });
+    await page.getByText('Paused', { exact: true }).waitFor({ state: 'hidden' }); // a pause and its resume show nothing
+    assert.equal(await page.getByText('Resumed', { exact: true }).count(), 0, 'no Resumed notice right after Paused');
     step('model sheet picks other-model (/model sent, status shows it); more menu sends /compact; Copy reply copies; Retry sends /retry');
     step('chat: newline on Enter, send, streamed markdown reply (code, bold, link, Korean), Stop shown while busy, status working -> idle');
 
@@ -238,6 +244,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
     const sheet = page.getByRole('dialog', { name: 'Approval 7' });
     await sheet.getByRole('heading', { name: 'echo to file' }).waitFor();
     await page.waitForTimeout(500);
+    assert.ok(await page.evaluate(() => !!document.querySelector('[aria-label="Open menu"]')?.closest('[inert]')), 'the page behind the sheet is inert');
     // A card opens on its subject, not on Close.
     assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'echo to file', 'the sheet opens with focus on the subject');
     // Every line of the signed card, in order, label and value apart; no countdown in the card.
@@ -250,6 +257,10 @@ fs.mkdirSync(SHOTS, { recursive: true });
     }
     assert.ok(!text.includes('expires in 24 h') && text.includes('#7 · expires in 23h'), 'the time left is said once, in the header');
     assert.ok(!text.includes('recipient'), 'a command card does not explain Approve once by a recipient');
+    // What the buttons do sits right under the card, not pushed down onto them.
+    const footLine = await sheet.getByText('/ok 7 · /ok 7 once · /no 7', { exact: true }).boundingBox();
+    const hint = await sheet.getByText(/^Approving asks for your fingerprint/).boundingBox();
+    assert.ok(hint.y - (footLine.y + footLine.height) < 60, `the hint is directly under the card (gap ${hint.y - (footLine.y + footLine.height)})`);
     await shot('08-approval-sheet');
     await get('/__test/propose', { id: 6, summary: 'also waiting', card: 'run #6: exec\nwhat: true' });
     const before = (await get('/__test/state')).keys[0].count;
@@ -261,12 +272,20 @@ fs.mkdirSync(SHOTS, { recursive: true });
     let s = await get('/__test/state');
     assert.deepEqual(s.decided, [{ id: 7, verb: 'ok', signed: true }]);
     assert.ok(s.keys[0].count > before, 'sign counter grew');
+    // One way on: Next while another card waits, no Back beside it; focus goes to it; the card's /ok foot is gone.
+    await page.waitForFunction(() => (document.activeElement?.getAttribute('aria-label') || '').startsWith('Next approval: '));
+    assert.equal(await btn('Back to approvals').count(), 0, 'the done state offers Next or Back, never both');
+    assert.equal(await sheet.getByText('/ok 7 · /ok 7 once · /no 7', { exact: true }).count(), 0, 'a decided card drops its stale /ok foot');
     await shot('09-approved');
     // another card still waits: Next opens it (then deny it, so nothing waits below)
     await btn('Next approval: also waiting').click();
     await page.getByText('#6 ·', { exact: false }).first().waitFor();
     await btn('Deny').click();
     await page.getByText('The agent was told no.', { exact: true }).waitFor();
+    // The last card: Back to approvals is the one way out, and has focus.
+    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Back to approvals');
+    assert.equal(await page.getByRole('button', { name: /^Next approval/ }).count(), 0, 'no Next once nothing waits');
+    await shot('09b-denied-last');
     await btn('Close').click();
     await page.getByText('nothing waits for you').waitFor();
     step('approve: web_challenge -> signed assertion verified by the stub -> card resolved, counter grew');
@@ -290,6 +309,13 @@ fs.mkdirSync(SHOTS, { recursive: true });
     assert.equal((await get('/__test/state')).decided.length, 3);
     await page.evaluate(() => { window.__denyBiometric = false; });
     await shot('10-cancelled-prompt');
+    // A signing failure shows a sentence, never the platform's raw error text.
+    await page.evaluate(() => { window.__sign = crypto.subtle.sign; crypto.subtle.sign = () => Promise.reject(new DOMException('Invalid keyData: JWK raw', 'DataError')); });
+    await btn('Approve').click();
+    await page.getByText("Couldn't sign this approval. Try again.", { exact: true }).waitFor();
+    assert.equal(await page.getByText('Invalid keyData', { exact: false }).count(), 0, 'the raw signing error is not shown');
+    await page.evaluate(() => { crypto.subtle.sign = window.__sign; });
+    assert.equal((await get('/__test/state')).decided.length, 3);
     await btn('Deny').click();
     await btn('Close').click();
     step('cancelled prompt: nothing approved');
@@ -323,6 +349,24 @@ fs.mkdirSync(SHOTS, { recursive: true });
     await page.waitForFunction(() => document.activeElement?.getAttribute('role') === 'heading' && document.activeElement.textContent === 'Approvals');
     step('approvals: a card expiring in 120 s shows expires soon in its row');
 
+    // ---- an expired card cannot be decided; a card handled elsewhere only offers a way out ----
+    await get('/__test/propose', { id: 31, summary: 'too late', card: 'run #31: exec\nwhat: true', expires_in_secs: 0 });
+    await page.getByRole('button', { name: /^Approval 31, / }).click();
+    await page.getByText('Expired. zephyr no longer takes an answer to this card.', { exact: true }).waitFor();
+    assert.equal(await btn('Approve').isDisabled(), true, 'an expired card cannot be approved');
+    assert.equal(await btn('Deny').isDisabled(), true, 'nor denied');
+    await page.waitForTimeout(500); // the sheet's slide
+    await shot('10e-approval-expired');
+    await get('/__test/unpropose', { id: 31 });
+    await page.getByText('Handled elsewhere', { exact: true }).waitFor();
+    assert.equal(await btn('Approve').count() + await btn('Deny').count(), 0, 'a card handled elsewhere has no dead buttons');
+    assert.equal(await page.getByText(/^Approving asks/).count(), 0, 'nor hints');
+    await page.waitForTimeout(500); // the sheet's slide
+    await shot('10f-approval-handled-elsewhere');
+    await btn('Back to approvals').click();
+    await page.getByText('nothing waits for you').waitFor();
+    step('approvals: an expired card is disabled; one handled elsewhere says so with Back to approvals');
+
     // ---- a scheduled card sits under its own heading ----
     await get('/__test/propose', { id: 20, summary: 'later', card: 'run #20: exec\nwhat: date', status: 'scheduled', due_at: Math.floor(Date.now() / 1000) + 3600 });
     await go('Approvals');
@@ -349,7 +393,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
 
     // ---- activity + settings render ----
     await go('Activity');
-    await page.getByText('bash ls ran').waitFor();
+    await page.getByText('Bash ls ran', { exact: true }).waitFor(); // the daemon's phrase, sentence-cased for display
     await page.getByText('Tool · main chat', { exact: true }).waitFor(); // the daemon's line, split into what (in words) and text
     await page.getByText('Setting changed', { exact: true }).waitFor();
     await page.getByText('daily review').waitFor();
@@ -359,6 +403,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
     await page.getByText('Set by you', { exact: true }).waitFor(); // the daemon's source in plain words
     await page.getByText('Balanced', { exact: true }).waitFor(); // a choice in sentence case
     await page.getByText('Change these by asking zephyr in chat.', { exact: true }).waitFor();
+    assert.equal(await page.getByText('Signing out turns notifications off', { exact: false }).count(), 0, 'no sign-out note about notifications this build lacks');
     await shot('12-settings');
     // Forget this phone asks first; dismissing it keeps the phone signed in.
     let asked = 0;
@@ -442,6 +487,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
         const jump = p2.getByRole('button', { name: 'Jump to latest', exact: true });
         await jump.waitFor();
         await jump.click();
+        assert.equal(await p2.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'message', 'Jump to latest leaves focus in the composer');
         await p2.waitForTimeout(500);
         const gap2 = await p2.evaluate(() => {
           const el = [...document.querySelectorAll('div')].filter((d) => d.scrollHeight > d.clientHeight + 10 && getComputedStyle(d).overflowY !== 'visible').sort((a, b) => b.scrollHeight - a.scrollHeight)[0];

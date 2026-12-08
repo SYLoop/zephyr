@@ -7,11 +7,24 @@ import { Icon } from './icons';
 import { ring } from './kit';
 
 const host = (url: string) => url.replace(/^https?:\/\//, '').split(/[/?#]/)[0];
-const body = { ...type.reply, color: c.text };
+
+/** Line breaking for shown text: Korean breaks between words, not inside one (web keep-all, iOS hangul-word); a long unbroken run still wraps. */
+export const wraps = Platform.OS === 'web' ? ({ wordBreak: 'keep-all', overflowWrap: 'anywhere' } as object) : null;
+export const hangul = { lineBreakStrategyIOS: 'hangul-word' as const };
+const HYPHENED = /(\S*\w-\w\S*)/;
+/** A short hyphenated token (`INV-2207`, `test-model`) never splits at its hyphen: kept on one line (web), or a no-break hyphen (native). */
+export function unbroken(text: string): React.ReactNode {
+  if (!text.includes('-')) return text;
+  return text.split(HYPHENED).map((part, i) => {
+    if (i % 2 === 0 || part.length > 24) return part;
+    return Platform.OS === 'web' ? <Text key={i} style={{ whiteSpace: 'nowrap' } as object}>{part}</Text> : part.replace(/-/g, '\u2011');
+  });
+}
+const body = { ...type.reply, color: c.text, ...wraps };
 
 function Spans({ spans, style }: { spans: Span[]; style?: object }) {
   return (
-    <Text style={[body, style]} selectable>
+    <Text style={[body, style]} selectable {...hangul}>
       {spans.map((sp, i) => {
         if (sp.t === 'code') {
           // Short spans use no-break spaces so a span never splits across lines (no padding spaces).
@@ -22,9 +35,9 @@ function Spans({ spans, style }: { spans: Span[]; style?: object }) {
             </Text>
           );
         }
-        if (sp.t === 'bold') return <Text key={i} style={[font('600'), { color: c.strong }]}>{sp.text}</Text>;
-        if (sp.t === 'italic') return <Text key={i} style={{ fontStyle: 'italic' }}>{sp.text}</Text>;
-        if (sp.t === 'strike') return <Text key={i} style={{ textDecorationLine: 'line-through' }}>{sp.text}</Text>;
+        if (sp.t === 'bold') return <Text key={i} style={[font('600'), { color: c.strong }]}>{unbroken(sp.text)}</Text>;
+        if (sp.t === 'italic') return <Text key={i} style={{ fontStyle: 'italic' }}>{unbroken(sp.text)}</Text>;
+        if (sp.t === 'strike') return <Text key={i} style={{ textDecorationLine: 'line-through' }}>{unbroken(sp.text)}</Text>;
         if (sp.t === 'link') {
           return (
             <React.Fragment key={i}>
@@ -40,7 +53,7 @@ function Spans({ spans, style }: { spans: Span[]; style?: object }) {
             </React.Fragment>
           );
         }
-        return <Text key={i}>{sp.text}</Text>;
+        return <Text key={i}>{unbroken(sp.text)}</Text>;
       })}
     </Text>
   );

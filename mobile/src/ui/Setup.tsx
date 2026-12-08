@@ -1,6 +1,6 @@
 import * as Linking from 'expo-linking';
-import React, { useEffect, useState } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, Text, View, useWindowDimensions } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { Keyboard, KeyboardAvoidingView, Platform, ScrollView, Text, View } from 'react-native';
 import { checkHost, cleanHost, sentence } from '../api';
 import { availability } from '../keystore';
 import { session, View as V } from '../session';
@@ -74,14 +74,30 @@ export function Setup({ v }: { v: V }) {
     return () => sub.remove();
   }, []);
   const lock = availability();
-  // A short window (320x640) cannot pin the button and still show the fields: it follows them instead.
-  const pinned = useWindowDimensions().height >= 700;
+  // The button follows the fields; only while the keyboard is up (native) is it pinned above it, so it stays in reach.
+  const [pinned, setPinned] = useState(false);
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    const up = Keyboard.addListener('keyboardDidShow', () => setPinned(true));
+    const down = Keyboard.addListener('keyboardDidHide', () => setPinned(false));
+    return () => { up.remove(); down.remove(); };
+  }, []);
   const note = v.note === past ? '' : sentence(v.note);
   const at = note ? fieldOf(note) : null;
   const err = { host: mine.host || (at === 'host' ? note : undefined), code: mine.code || (at === 'code' ? note : undefined) };
   const general = at ? '' : note;
   const shown = err.host || err.code || general;
   useEffect(() => announce(shown), [shown]);
+  // Web: a refused field takes the keyboard once the attempt ends (TextField takes no ref; found by its label as SignIn's button is).
+  const busy = useRef(v.busy);
+  const focusErr = (e: Partial<Record<Field, string>>) => {
+    const f = e.host ? 'Address of your zephyr' : e.code ? 'One-time code' : null;
+    if (Platform.OS === 'web' && f) document.querySelector<HTMLElement>(`[aria-label="${f}"]`)?.focus();
+  };
+  useEffect(() => {
+    if (busy.current && !v.busy) focusErr(err);
+    busy.current = v.busy;
+  });
   // Editing a field clears what was said about it.
   const edit = (f: Field, set: (t: string) => void) => (t: string) => {
     if (!(f === 'host' && t.startsWith('zephyr://') && apply(t.trim()))) set(t);
@@ -91,7 +107,7 @@ export function Setup({ v }: { v: V }) {
   const go = () => {
     const found = { host: checkHost(host) ?? undefined, code: code.trim() ? undefined : 'Enter the code from zephyr.' };
     setMine(found);
-    if (found.host || found.code) return setPast(v.note);
+    if (found.host || found.code) { focusErr(found); return setPast(v.note); }
     setPast('');
     void session.enrol(host, code, name);
   };
@@ -106,7 +122,7 @@ export function Setup({ v }: { v: V }) {
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <ScrollView contentContainerStyle={[column, { paddingTop: space.x3, paddingBottom: space.xxl }]} keyboardShouldPersistTaps="handled">
         <Brand>
-          <Lead>Add this phone as a passkey. Its key stays in this phone's secure hardware and asks for your fingerprint, face or screen lock each time it signs.</Lead>
+          <Lead>Add this phone as a passkey.</Lead>
         </Brand>
         <Group>
           <Step n={1}>In zephyr chat run <Cmd>/web enrol phone</Cmd></Step>
