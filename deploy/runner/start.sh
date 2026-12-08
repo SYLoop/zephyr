@@ -95,6 +95,8 @@ serve() {
     exit 1
   }
   docker rm -f "$name" >/dev/null 2>&1 || true
+  # The last job's container (--rm) may still be going away; its name is free only once it has.
+  for _ in $(seq 60); do exists "$name" || break; sleep 1; done
   t=$(token registration-token) || failed "no registration token (is gh logged in? see this script's header)"
   # Root only to remove /.dockerenv, which Docker makes at each start (without it the zephyr tests
   # see a host, as on GitHub's runners: host::in_container), then the runner user for good, with no

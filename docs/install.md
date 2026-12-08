@@ -112,7 +112,10 @@ wrong](troubleshooting.md#when-something-goes-wrong) and `zephyr uninstall [--ke
 | `PLUGINS_REPO`, `PLUGINS_REF` | `deploy/Dockerfile` build args | `yansigit/rpi-provider-plugins` at a pinned commit; an empty repo leaves it out |
 | `ZEPHYR_BUILD_REPO` | `deploy/Dockerfile` build arg, baked into the image's CLI | unset: the CLI's default (image.yml sets `ghcr.io/<repository>`) |
 | `RPI_BIN` | `deploy/release.sh` and the ignored real-rpi tests | the pinned rpi path in `release.sh` |
-| `ZEPHYR_GH_REPO` | `deploy/runner/start.sh` | `yansigit/zephyr` |
+| `ZEPHYR_GH_REPO` | `deploy/runner/start.sh` | `SYProds/zephyr` |
+| `ZEPHYR_GH_ORG` | `deploy/runner/start.sh` | `SYProds` |
+| `ZEPHYR_RUNNER_GROUP` | `deploy/runner/start.sh` | `syprods-local` |
+| `ZEPHYR_RUNNER_REPOS` | `deploy/runner/start.sh` | `zephyr agent-governance platform-labs gsd-codex-plugin pyblock` |
 
 ## Claude subscription
 
