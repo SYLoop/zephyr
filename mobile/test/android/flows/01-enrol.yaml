@@ -1,0 +1,18 @@
+# Enrol against the stub through adb reverse (run.sh). Clears the app first.
+appId: io.github.yansigit.zephyr
+---
+- launchApp:
+    clearState: true
+- assertVisible: "Add this phone as a passkey."
+- tapOn: "Address of your zephyr"
+- inputText: "127.0.0.1:8790"
+- tapOn: "One-time code"
+- inputText: "ABCD-1234"
+- tapOn: "Name for this phone (optional)"
+- inputText: "maestro"
+- hideKeyboard
+- scrollUntilVisible:
+    element: "Add this phone"
+- tapOn: "Add this phone"
+- assertVisible: "earlier answer"
+- assertVisible: "Open menu"

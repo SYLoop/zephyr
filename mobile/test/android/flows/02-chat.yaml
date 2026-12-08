@@ -1,0 +1,19 @@
+# Send a message; the stub answers in Korean and markdown. The composer must stay above the keyboard.
+appId: io.github.yansigit.zephyr
+---
+- launchApp
+- tapOn: "message"
+- inputText: "hello android"
+- assertVisible: "Send message"
+- takeScreenshot: chat-keyboard
+- tapOn: "Send message"
+- assertVisible:
+    text: ".*안녕하세요!.*"
+- assertVisible: "ls -la"
+- back
+- takeScreenshot: chat-reply
+# The drawer opens and back closes it.
+- tapOn: "Open menu"
+- assertVisible: "Upcoming"
+- back
+- assertVisible: "message"

@@ -1,0 +1,14 @@
+# A waiting card; Approve shows the system prompt. run.sh touches the fingerprint, then runs 04.
+appId: io.github.yansigit.zephyr
+---
+- launchApp
+- runScript:
+    file: propose.js
+    env:
+      ID: "7"
+- tapOn: "Approvals, 1 waiting"
+- tapOn:
+    text: "Approval 7, .*"
+- assertVisible: "Approve"
+- tapOn: "Approve"
+- assertVisible: "Approve #7"

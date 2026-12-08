@@ -1,0 +1,30 @@
+# After the fingerprint: #7 approved. Then Deny #8 (no prompt) and an expired #9 with no buttons.
+appId: io.github.yansigit.zephyr
+---
+- assertVisible: "#7 · approved"
+- tapOn: "Close"
+- runScript:
+    file: propose.js
+    env:
+      ID: "8"
+- runScript:
+    file: propose.js
+    env:
+      ID: "9"
+      EXPIRES: "3"
+- extendedWaitUntil:
+    visible: "Expired approval 9, .*"
+    timeout: 15000
+- tapOn:
+    text: "Approval 8, .*"
+- tapOn: "Deny"
+- assertVisible: "#8 · denied"
+- tapOn: "Close"
+- tapOn:
+    text: "Expired approval 9, .*"
+- assertVisible: "#9 · expired"
+- assertNotVisible: "Approve"
+- back
+# Back on Approvals goes to Chat, not out of the app.
+- back
+- assertVisible: "message"
