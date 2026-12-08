@@ -29,9 +29,9 @@ export const Muted = ({ children, style }: { children: React.ReactNode; style?: 
   <Text style={[{ color: c.muted, fontSize: 13 }, style]}>{children}</Text>
 );
 
-export const Note = ({ children }: { children?: string }) =>
+export const Note = ({ children, style }: { children?: string; style?: TextStyle }) =>
   children ? (
-    <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={{ color: c.warn, marginVertical: 6 }}>{children}</Text>
+    <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={[type.small, { color: c.warn, marginVertical: 6 }, style]}>{children}</Text>
   ) : null;
 
 /** A list row: leading icon, title, muted subtitle, trailing node or chevron. Put rows in a <Group>. */
@@ -59,7 +59,7 @@ export const Group = ({ children }: { children: React.ReactNode }) => {
     <View style={s.group}>
       {kids.map((k, i) => (
         <View key={i}>
-          {i > 0 && <View style={{ height: 1, backgroundColor: c.line, marginLeft: 16 }} />}
+          {i > 0 && <View style={{ height: 1, backgroundColor: c.line, marginHorizontal: 16 }} />}
           {k}
         </View>
       ))}
@@ -77,6 +77,6 @@ export const s = StyleSheet.create({
   row: { minHeight: 56, paddingVertical: 12, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 14 },
   group: { backgroundColor: c.panel, borderRadius: radius.card, overflow: 'hidden' },
   input: { height: 52, backgroundColor: c.panel, borderRadius: 14, paddingHorizontal: 16, color: c.text, fontSize: 16 },
-  h: { color: c.muted, fontSize: 13, lineHeight: 18, fontWeight: '500', marginTop: 24, marginBottom: 8, marginLeft: 16 },
+  h: { color: c.muted, fontSize: 13, lineHeight: 18, fontWeight: '500', marginTop: 28, marginBottom: 8, marginLeft: 16 },
   text: { color: c.text, fontSize: 16, lineHeight: 23 },
 });

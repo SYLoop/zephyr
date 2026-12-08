@@ -34,6 +34,7 @@ export function Setup({ v }: { v: V }) {
     return () => sub.remove();
   }, []);
   const lock = availability();
+  const codeErr = /code/.test(v.note);
   const step = (n: number, text: string) => (
     <View style={{ flexDirection: 'row', gap: 14, alignItems: 'center', paddingVertical: 14, paddingHorizontal: 16 }}>
       <View style={{ width: 28, height: 28, borderRadius: 14, backgroundColor: c.raised, justifyContent: 'center', alignItems: 'center' }}>
@@ -42,7 +43,7 @@ export function Setup({ v }: { v: V }) {
       <Text style={[type.body, { color: c.text, flex: 1 }]}>{text}</Text>
     </View>
   );
-  const label = (t: string) => <Text style={[type.caption, { color: c.muted, marginTop: 4, marginLeft: 4 }]}>{t}</Text>;
+  const label = (t: string) => <Text style={[type.caption, { color: c.muted, marginTop: 4, marginLeft: 16 }]}>{t}</Text>;
   return (
     <ScrollView contentContainerStyle={{ padding: 20, paddingBottom: 40, gap: 8 }} keyboardShouldPersistTaps="handled">
       <View style={{ marginTop: 16, marginBottom: 8, gap: 12 }}>
@@ -60,11 +61,12 @@ export function Setup({ v }: { v: V }) {
       {label('Address of your zephyr')}
       <TextInput accessibilityLabel="zephyr address" style={s.input} value={host} onChangeText={setHost} placeholder="e.g. zephyr.your-tailnet.ts.net" placeholderTextColor={c.muted} autoCapitalize="none" autoCorrect={false} keyboardType="url" />
       {label('One-time code')}
-      <TextInput accessibilityLabel="enrolment code" style={s.input} value={code} onChangeText={setCode} placeholder="e.g. ABCD-1234" placeholderTextColor={c.muted} autoCapitalize="characters" autoCorrect={false} />
+      <TextInput accessibilityLabel="enrolment code" style={[s.input, codeErr && { borderWidth: 1, borderColor: c.warn }]} value={code} onChangeText={setCode} placeholder="e.g. ABCD-1234" placeholderTextColor={c.muted} autoCapitalize="characters" autoCorrect={false} />
+      {codeErr && <Note style={{ marginLeft: 16 }}>{v.note}</Note>}
+      {codeErr && <Muted style={{ marginLeft: 16 }}>A code works once and expires: run /web enrol phone in zephyr chat for a new one.</Muted>}
       {label('Name for this phone (optional)')}
       <TextInput accessibilityLabel="device name" style={s.input} value={name} onChangeText={setName} placeholder="e.g. phone" placeholderTextColor={c.muted} autoCapitalize="none" autoCorrect={false} />
-      <Note>{v.note}</Note>
-      {/code/.test(v.note) && <Muted>A code works once and expires: run /web enrol phone in zephyr chat for a new one.</Muted>}
+      {!codeErr && <Note>{v.note}</Note>}
       <View style={{ marginTop: 8 }}>
         <Button primary title={v.busy ? 'Adding…' : 'Add this phone'} disabled={v.busy || lock === 'none'} onPress={() => void session.enrol(host, code, name)} />
       </View>
@@ -76,10 +78,10 @@ export function Setup({ v }: { v: V }) {
 export function SignIn({ v }: { v: V }) {
   return (
     <ScrollView contentContainerStyle={{ padding: 20, paddingBottom: 40, gap: 12 }}>
-      <View style={{ marginTop: 32, gap: 12 }}>
+      <View style={{ marginTop: 16, marginBottom: 8, gap: 12 }}>
         <Mark size={64} />
         <Text accessibilityRole="header" style={{ color: c.text, fontSize: 30, fontWeight: '300', letterSpacing: -0.3 }}>zephyr</Text>
-        <Muted style={type.body}>{v.host}</Muted>
+        <Text style={[type.body, { color: c.muted }]}>{v.host}</Text>
         <Text style={[type.body, { color: c.muted }]}>Your session ended. Sign in with this phone's passkey.</Text>
       </View>
       <Note>{v.note}</Note>

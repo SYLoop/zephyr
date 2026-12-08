@@ -6,7 +6,7 @@ import { session, View as V } from '../session';
 import { c, mono, radius, TARGET } from '../theme';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Icon } from './icons';
-import { Button, Group, Muted, Note, Row, s } from './kit';
+import { Button, Group, Heading, Muted, Note, Row, s } from './kit';
 
 export const waiting = (list: Proposal[]) => list.filter((p) => p.status !== 'scheduled');
 
@@ -18,6 +18,7 @@ function CardSheet({ p, onClose }: { p: Proposal; onClose: () => void }) {
   const [done, setDone] = useState(false);
   const [busy, setBusy] = useState(false);
   const [reason, setReason] = useState(false);
+  const [approved, setApproved] = useState(false);
   const v = session.getView();
   const now = v.proposals.find((x) => x.id === p.id);
   const changed = !now || cardHash(now) !== shown.hash;
@@ -31,6 +32,7 @@ function CardSheet({ p, onClose }: { p: Proposal; onClose: () => void }) {
     setBusy(false);
     if (r.ok) setStale(true);
     setDone(r.ok);
+    setApproved(r.ok && verb !== 'no' && verb !== 'cancel');
     setNote(r.text);
     (closeRef.current as unknown as HTMLElement | null)?.focus?.();
   };
@@ -57,20 +59,29 @@ function CardSheet({ p, onClose }: { p: Proposal; onClose: () => void }) {
             </View>
           )}
           {changed && !stale && <Note>this card changed or was handled; close and look again</Note>}
-          {done ? (
-            <Text accessibilityRole="alert" style={{ color: c.accent, fontSize: 16, fontWeight: '600' }}>{'✓ ' + note}</Text>
-          ) : (
-            <Note>{note}</Note>
-          )}
+          {!done && <Note>{note}</Note>}
         </ScrollView>
         <View style={{ gap: 8, padding: 16, borderTopWidth: 1, borderTopColor: c.line, backgroundColor: c.bg }}>
-          <Muted>Approving asks for your fingerprint, face or screen lock. Denying needs none and tells the agent no.</Muted>
-          <Button primary icon="check" title="Approve" disabled={off} onPress={() => void act('ok')} label="Approve" hint="Asks for your fingerprint, face or screen lock" />
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-            <Button title="Approve once" style={{ flex: 1 }} hidden={!p.once} disabled={off} onPress={() => void act('once')} />
-            <Button danger title="Deny" style={{ flex: 1 }} disabled={off} onPress={() => void act('no')} />
-            <Button title="Cancel it" style={{ flex: 1 }} hidden={p.status !== 'scheduled'} disabled={off} onPress={() => void act('cancel')} />
-          </View>
+          {done ? (
+            <>
+              <View style={{ backgroundColor: c.panel, borderRadius: radius.card, padding: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                <Icon name={approved ? 'check' : 'close'} size={22} color={approved ? c.accent : c.muted} />
+                <Text accessibilityRole="alert" style={{ color: c.text, fontSize: 16, fontWeight: '600', flex: 1 }}>{'✓ ' + note}</Text>
+              </View>
+              <Button title="Back to approvals" onPress={onClose} />
+            </>
+          ) : (
+            <>
+              <Muted>Approving asks for your fingerprint, face or screen lock. Denying needs none and tells the agent no.</Muted>
+              {p.once && <Muted>Approve once runs it but keeps asking before the next message to the same recipient.</Muted>}
+              <Button primary icon="check" title="Approve" disabled={off} onPress={() => void act('ok')} label="Approve" hint="Asks for your fingerprint, face or screen lock" />
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                <Button title="Approve once" style={{ flex: 1 }} hidden={!p.once} disabled={off} onPress={() => void act('once')} hint="Runs it, but zephyr still asks before the next one to the same recipient" />
+                <Button danger title="Deny" style={{ flex: 1 }} disabled={off} onPress={() => void act('no')} />
+                <Button title="Cancel it" style={{ flex: 1 }} hidden={p.status !== 'scheduled'} disabled={off} onPress={() => void act('cancel')} />
+              </View>
+            </>
+          )}
         </View>
       </SafeAreaView>
     </Modal>
@@ -98,7 +109,8 @@ export function Approvals({ v }: { v: V }) {
           <Muted style={{ textAlign: 'center' }}>Cards appear here when the agent asks before sending, posting or paying.</Muted>
         </View>
       ) : (
-        <ScrollView contentContainerStyle={{ padding: 16 }}>
+        <ScrollView contentContainerStyle={{ padding: 16, paddingTop: 0 }}>
+          <Heading>Waiting</Heading>
           <Group>
             {list.map((p) => (
               <Row

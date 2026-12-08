@@ -30,15 +30,15 @@ export function Settings({ v }: { v: V }) {
   }, [v.linked]);
   const built = pushBuilt();
   return (
-    <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 32 }}>
+    <ScrollView contentContainerStyle={{ padding: 16, paddingTop: 0, paddingBottom: 32 }}>
       <Heading>This phone</Heading>
       <Group>
-        <Row icon="phone" title={v.host} subtitle={v.linked ? 'connected' : 'not connected'} />
+        <Row icon="phone" title="zephyr" subtitle={`${v.host} · ${v.linked ? 'connected' : 'not connected'}`} />
         <Row icon="key" title="Passkey" subtitle={`hardware-backed key; screen lock check: ${availability()}`} />
         <Row
           icon="bell"
           title="Notifications"
-          subtitle={built ? (v.pushOn ? 'on' : 'off') : 'off: this copy of the app was built without push (mobile/README.md, "Enable push", says how to add it)'}
+          subtitle={built ? (v.pushOn ? 'on' : 'off') : 'off: built without push (see "Enable push" in mobile/README.md)'}
           trailing={
             <>
               {built && !v.pushOn && <Button title="Turn notifications on" style={small} onPress={() => void session.enablePush().then(setPushNote)} />}

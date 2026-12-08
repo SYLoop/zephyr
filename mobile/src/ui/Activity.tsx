@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ScrollView, Text, View } from 'react-native';
+import { ScrollView, View } from 'react-native';
 import { Proposal, firstLine } from '../card';
 import { clean } from '../markdown';
 import { said } from '../api';
 import { session, View as V } from '../session';
-import { c, type } from '../theme';
+import { c } from '../theme';
 import { Button, Group, Heading, Muted, Note, Row } from './kit';
 
 const clock = (unix: number) => new Date(unix * 1000).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
@@ -32,7 +32,7 @@ export function Activity({ v }: { v: V }) {
   const scheduled = v.proposals.filter((p: Proposal) => p.status === 'scheduled');
   const jobs: any[] = v.snapshot?.jobs || [];
   return (
-    <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 32 }}>
+    <ScrollView contentContainerStyle={{ padding: 16, paddingTop: 0, paddingBottom: 32 }}>
       <Heading>Upcoming</Heading>
       {scheduled.length + jobs.length === 0 ? (
         <Muted style={{ marginLeft: 16 }}>nothing is scheduled</Muted>
@@ -53,10 +53,11 @@ export function Activity({ v }: { v: V }) {
         <Group>
           {entries.map((item, i) => {
             const tool = item.kind === 'tool';
+            // The daemon's line starts with its time ("14:02 " or "05-01 14:02 "): show that at the right.
+            const m = /^((?:\d\d-\d\d )?\d\d:\d\d) (.*)$/s.exec(item.line);
             return (
-              <Row key={i} icon="activity" iconColor={tool ? c.muted : c.text}>
-                <Text style={[type.body, { color: c.text }, tool && { color: c.muted, fontSize: 14, lineHeight: 20 }]}>{clean(item.line)}</Text>
-              </Row>
+              <Row key={i} icon="activity" iconColor={tool ? c.muted : c.text} title={clean(m ? m[2] : item.line)} titleColor={tool ? c.muted : c.text}
+                trailing={m ? <Muted>{m[1]}</Muted> : undefined} />
             );
           })}
         </Group>
