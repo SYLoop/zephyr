@@ -7,10 +7,13 @@ appId: io.github.yansigit.zephyr
 - assertVisible: "Send message"
 - takeScreenshot: chat-keyboard
 - tapOn: "Send message"
+- assertVisible: "See https://example.com/x."
+# Back closes the keyboard (it is up: the composer has focus); then the whole reply fits.
+- back
 - assertVisible:
     text: ".*안녕하세요!.*"
 - assertVisible: "ls -la"
-- back
+- assertVisible: "message"
 - takeScreenshot: chat-reply
 # The drawer opens and back closes it.
 - tapOn: "Open menu"

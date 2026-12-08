@@ -4,15 +4,19 @@ appId: io.github.yansigit.zephyr
 - launchApp:
     clearState: true
 - assertVisible: "Add this phone as a passkey."
-- tapOn: "Address of your zephyr"
+# By placeholder: a tap on the caption above a field does not focus it on Android.
+- tapOn: "e.g. zephyr.your-tailnet.ts.net"
 - inputText: "127.0.0.1:8790"
-- tapOn: "One-time code"
+# The keyboard's Next moves to the following field.
+- pressKey: Enter
 - inputText: "ABCD-1234"
-- tapOn: "Name for this phone (optional)"
+- pressKey: Enter
 - inputText: "maestro"
-- hideKeyboard
-- scrollUntilVisible:
-    element: "Add this phone"
+- assertVisible: "127.0.0.1:8790"
+- assertVisible: "ABCD-1234"
+- assertVisible: "maestro"
+# With the keyboard up the button rides above it (Setup.tsx `pinned`); no hideKeyboard, which
+# sends back on redroid and leaves the app.
 - tapOn: "Add this phone"
 - assertVisible: "earlier answer"
 - assertVisible: "Open menu"

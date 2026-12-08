@@ -1,11 +1,15 @@
-# Android checks (proposal)
+# Android checks
 
 Black-box checks of the release APK on x86_64 Android, driven over adb, against
 `test/ui/stub-server.js` (the same fake daemon as `npm run test:ui`). They repeat by script what
 was checked by hand on the owner's GPU server on 2026-12-08 (results below).
 
-**Status:** the Maestro flows here have not been run yet; Maestro was not installed on that
-machine. Every step in them was done by hand over adb with the same APK and stub.
+**Status:** all four flows pass on the SDK emulator, and 01–02 on redroid (Maestro 2.13.0,
+2026-12-08). The CI job below is still only a proposal.
+
+Tools: `mobile/mise.toml` pins Node, JDK 17, the SDK's cmdline-tools and Maestro (`mise install`
+in `mobile/`). Set `ANDROID_HOME` to the SDK root holding the packages; mise's `sdkmanager` needs
+`--sdk_root="$ANDROID_HOME"`.
 
 ## Devices
 
@@ -66,7 +70,8 @@ owner.
 
 Found and fixed: the primary button's gradient stopped 44 dp short of its right edge (an Svg
 `width="100%"` resolved against the padded content box on Android); back on Approvals, Activity
-or Settings left the app.
+or Settings left the app; the setup form's keyboard Next only closed the keyboard instead of
+moving to the next field (found by flow 01).
 
 Noted, not changed:
 - The composer's `TextInput` is 42 dp tall at font scale 1.0 (its 64 dp pill is not itself a
