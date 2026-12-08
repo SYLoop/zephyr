@@ -1,6 +1,8 @@
 # The self-hosted CI runner (deploy/runner/start.sh builds it as zephyr-runner:local): GitHub's
-# runner image with everything .github/workflows needs baked in, so a job on zephyr-local installs
-# nothing. The tests' tools are the ones GitHub's ubuntu runners have (tmux, python3, node, script),
+# runner image with everything zephyr's .github/workflows needs baked in, so a job on zephyr-local
+# installs nothing. The other SYProds repos' jobs (label syprods-local) get Go, Python, Node, Bun and
+# Java from their setup-* actions, into the runner's tool cache with no sudo; unzip, jq, xz and venv
+# are here for them. The tests' tools are the ones GitHub's ubuntu runners have (tmux, python3, node, script),
 # so no test skips here that runs there.
 FROM rust:1.95-bookworm AS rust
 
@@ -9,6 +11,7 @@ USER root
 RUN apt-get update \
     && apt-get install -y --no-install-recommends build-essential pkg-config libssl-dev python3 tmux \
        git shellcheck curl ca-certificates nodejs procps \
+       unzip zip jq xz-utils file rsync python3-venv python3-pip \
     && rm -rf /var/lib/apt/lists/*
 # The toolchain deploy/Dockerfile builds with (bookworm's glibc is older than 24.04's, so it runs here).
 COPY --from=rust --chown=runner:runner /usr/local/rustup /usr/local/rustup
@@ -36,6 +39,9 @@ RUN chmod 755 /home/runner
 # No sudo for jobs: the base image's runner is in group sudo with no password. start.sh also runs
 # the container with no-new-privileges, under which sudo cannot work at all.
 RUN gpasswd -d runner sudo
+# Tool installers (trivy, tofu, ...) write to /usr/local/bin. Each container serves one job and is
+# removed, so letting the runner user write there reaches nothing beyond that job; it is not root.
+RUN chown root:runner /usr/local/bin && chmod 775 /usr/local/bin
 USER runner
 # Each container serves one job and is removed (start.sh): the target dir, the cargo registry and
 # everything else a job writes go with it.
