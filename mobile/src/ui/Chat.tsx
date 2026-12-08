@@ -104,7 +104,7 @@ function Bubble({ item, last, busy, onEdit }: { item: Item; last?: boolean; busy
   if (item.kind === 'notice') {
     return (
       <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8, marginVertical: 6 }}>
-        {item.band ? <Text style={[type.caption, { color: c.muted, backgroundColor: c.panel, borderRadius: 8, paddingVertical: 2, paddingHorizontal: 8, overflow: 'hidden' }]}>{clean(item.band)}</Text> : null}
+        {item.band ? <Text style={[type.caption, { color: c.muted, backgroundColor: c.panel, borderRadius: 8, paddingVertical: 2, paddingHorizontal: 8, overflow: 'hidden', flexShrink: 0 }]}>{clean(item.band)}</Text> : null}
         <Text selectable style={[type.small, { color: c.muted, flexShrink: 1 }]}>{clean(item.text).replace(/^\[zephyr\] /, '')}</Text>
       </View>
     );
@@ -169,7 +169,11 @@ export function Chat({ v }: { v: V }) {
   const jump = () => {
     atEnd.current = true;
     setAway(false);
-    list.current?.scrollToEnd({ animated: true });
+    // Instant on the web, and again a frame later, as follow() does: a smooth scroll across a
+    // virtualised list that is still measuring rows can stop short of the end there.
+    const animated = Platform.OS !== 'web';
+    list.current?.scrollToEnd({ animated });
+    if (!animated) requestAnimationFrame(() => list.current?.scrollToEnd({ animated }));
   };
   // A frame later as well: a virtualised list can still be laying out rows it just measured.
   const follow = () => {
