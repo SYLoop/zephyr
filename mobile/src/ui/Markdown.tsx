@@ -1,7 +1,9 @@
-import React from 'react';
-import { Linking, Platform, ScrollView, Text, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { Linking, Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import * as Clipboard from 'expo-clipboard';
 import { blocks, Block, Span } from '../markdown';
 import { c, mono, type } from '../theme';
+import { Icon } from './icons';
 
 const host = (url: string) => url.replace(/^https?:\/\//, '').split(/[/?#]/)[0];
 const body = { ...type.body, color: c.text };
@@ -98,12 +100,43 @@ function Item({ b, i, last }: { b: Block; i: number; last: boolean }) {
     case 'table':
       return <Table head={b.head} rows={b.rows} />;
     case 'code':
-      return (
-        <ScrollView horizontal style={{ backgroundColor: c.panel, borderRadius: 12 }} contentContainerStyle={{ padding: 12 }}>
-          <Text selectable style={{ color: c.text, fontFamily: mono, fontSize: 14 }}>{b.text}</Text>
-        </ScrollView>
-      );
+      return <CodeBlock text={b.text} />;
   }
+}
+
+/** A fenced block: the code scrolls sideways, the copy button stays in the corner. */
+function CodeBlock({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+  const copy = async () => {
+    try {
+      await Clipboard.setStringAsync(text);
+    } catch {
+      return; // nothing was copied, so nothing to confirm
+    }
+    setCopied(true);
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => setCopied(false), 1500);
+  };
+  return (
+    <View style={{ backgroundColor: c.panel, borderRadius: 12, overflow: 'hidden' }}>
+      <ScrollView horizontal contentContainerStyle={{ padding: 12, paddingRight: 40 }}>
+        <Text selectable style={{ color: c.text, fontFamily: mono, fontSize: 14 }}>{text}</Text>
+      </ScrollView>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Copy code"
+        onPress={copy}
+        style={{ position: 'absolute', top: 6, right: 6, width: 32, height: 32, borderRadius: 16, backgroundColor: `${c.raised}e6`, alignItems: 'center', justifyContent: 'center' }}
+      >
+        <Icon name={copied ? 'check' : 'copy'} size={16} color={c.muted} />
+      </Pressable>
+      {copied ? (
+        <Text accessibilityLiveRegion="polite" style={{ position: 'absolute', width: 1, height: 1, opacity: 0, overflow: 'hidden' }}>Copied</Text>
+      ) : null}
+    </View>
+  );
 }
 
 /** Agent text: headings, lists, quotes, rules, tables, code and inline styles. Never HTML. */
