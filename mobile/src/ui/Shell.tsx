@@ -114,6 +114,12 @@ export function Shell({ v }: { v: V }) {
       if (Platform.OS === 'web') window.removeEventListener('keydown', esc);
     };
   }, [open]);
+  // Android back on Approvals, Activity or Settings goes to Chat, the start screen, rather than leaving the app.
+  useEffect(() => {
+    if (open || screen === 'chat') return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => (setScreen('chat'), true));
+    return () => sub.remove();
+  }, [open, screen]);
   // Web: the drawer is modal (focus starts on New chat, stays inside, returns to Open menu).
   useModal(drawer, shown, first);
   // A new screen: focus its title, once the drawer (and its focus return) is gone.
