@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, FlatList, KeyboardAvoidingView, Platform, Pressable, ScrollView, Share, Text, TextInput, View } from 'react-native';
+import { AccessibilityInfo, Animated, FlatList, KeyboardAvoidingView, Platform, Pressable, ScrollView, Share, Text, TextInput, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { clean } from '../markdown';
@@ -26,13 +26,13 @@ const SUGGESTIONS: { text: string; icon: IconName }[] = [
 
 const round = (bg: string, size: number) => ({ width: size, height: size, borderRadius: size / 2, backgroundColor: bg, justifyContent: 'center' as const, alignItems: 'center' as const });
 
-const iconButton = (label: string, name: IconName, onPress: () => void) => (
-  <Pressable key={label} accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={({ pressed }) => ({ ...round('transparent', 40), opacity: pressed ? 0.6 : 1 })}>
+const iconButton = (label: string, name: IconName, onPress: () => void, size = 40) => (
+  <Pressable key={label} accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={({ pressed }) => ({ ...round('transparent', size), opacity: pressed ? 0.6 : 1 })}>
     <Icon name={name} size={20} color="#c4c7c5" />
   </Pressable>
 );
 
-function Actions({ text, last, busy }: { text: string; last: boolean; busy: boolean }) {
+function useCopy(text: string) {
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -42,6 +42,21 @@ function Actions({ text, last, busy }: { text: string; last: boolean; busy: bool
     clearTimeout(timer.current);
     timer.current = setTimeout(() => setCopied(false), 1500);
   };
+  return { copied, copy };
+}
+
+function UserActions({ text, onEdit }: { text: string; onEdit: (t: string) => void }) {
+  const { copied, copy } = useCopy(text);
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 2 }}>
+      {iconButton('Edit last message', 'edit', () => onEdit(text), 36)}
+      {iconButton('Copy message', copied ? 'check' : 'copy', () => void copy(), 36)}
+    </View>
+  );
+}
+
+function Actions({ text, last, busy }: { text: string; last: boolean; busy: boolean }) {
+  const { copied, copy } = useCopy(text);
   const share = async () => {
     if (Platform.OS === 'web' && !(globalThis as any).navigator?.share) return copy();
     try { await Share.share({ message: text }); } catch { /* dismissed */ }
@@ -73,7 +88,7 @@ function Typing() {
   );
 }
 
-function Bubble({ item, last, busy }: { item: Item; last?: boolean; busy?: boolean }) {
+function Bubble({ item, last, busy, onEdit }: { item: Item; last?: boolean; busy?: boolean; onEdit?: (t: string) => void }) {
   if (item.kind === 'user') {
     const band = item.band && item.band !== 'web' && item.band !== 'you' ? item.band : '';
     return (
@@ -82,6 +97,7 @@ function Bubble({ item, last, busy }: { item: Item; last?: boolean; busy?: boole
         <View style={{ maxWidth: '85%', backgroundColor: c.raised, borderRadius: radius.bubble, paddingVertical: 12, paddingHorizontal: 18 }}>
           <Text selectable style={[type.body, { color: c.text }]}>{clean(item.text)}</Text>
         </View>
+        {onEdit && <UserActions text={clean(item.text)} onEdit={onEdit} />}
       </View>
     );
   }
@@ -124,7 +140,16 @@ export function Chat({ v }: { v: V }) {
   const list = useRef<FlatList<Item>>(null);
   const input = useRef<TextInput>(null);
   const atEnd = useRef(true);
+  const [away, setAway] = useState(false);
+  const [stopping, setStopping] = useState(false);
   const busy = !!v.snapshot?.run?.busy;
+  useEffect(() => { if (!busy) setStopping(false); }, [busy]);
+  const wasBusy = useRef(busy);
+  const hasAgent = v.items.some((i) => i.kind === 'agent');
+  useEffect(() => {
+    if (wasBusy.current && !busy && hasAgent) AccessibilityInfo.announceForAccessibility('zephyr replied');
+    wasBusy.current = busy;
+  }, [busy, hasAgent]);
   const top = useSafeAreaInsets().top;
   const mine = (v.snapshot?.queue || []).filter((q: any) => q.channel === 'web');
   const canSend = v.linked && !!draft.trim();
@@ -134,6 +159,17 @@ export function Chat({ v }: { v: V }) {
     setDraft('');
     atEnd.current = true; // your own message is followed to the end
     if (!(await session.send(text)) && !kept) setDraft(text);
+  };
+  const lastUser = [...v.items].reverse().find((i) => i.kind === 'user')?.key;
+  const edit = async (text: string) => {
+    if (!(await session.send('/undo'))) return;
+    setDraft(text);
+    input.current?.focus();
+  };
+  const jump = () => {
+    atEnd.current = true;
+    setAway(false);
+    list.current?.scrollToEnd({ animated: true });
   };
   // A frame later as well: a virtualised list can still be laying out rows it just measured.
   const follow = () => {
@@ -171,7 +207,7 @@ export function Chat({ v }: { v: V }) {
                 accessibilityRole="button"
                 accessibilityLabel={text}
                 onPress={() => { setDraft(text); input.current?.focus(); }}
-                style={({ pressed }) => ({ height: 48, flexDirection: 'row', alignItems: 'center', opacity: pressed ? 0.6 : 1 })}
+                style={({ pressed }) => ({ minHeight: 48, flexDirection: 'row', alignItems: 'center', opacity: pressed ? 0.6 : 1 })}
               >
                 <View style={{ width: 28, height: 28, marginRight: 16, alignItems: 'center', justifyContent: 'center' }}><Icon name={icon} size={22} color={c.text} /></View>
                 <Text style={{ color: c.text, fontSize: 17, flexShrink: 1 }}>{text}</Text>
@@ -185,7 +221,7 @@ export function Chat({ v }: { v: V }) {
           style={{ flex: 1 }}
           data={v.items}
           keyExtractor={(i) => String(i.key)}
-          renderItem={({ item }) => <Bubble item={item} last={item.key === lastAgent} busy={busy} />}
+          renderItem={({ item }) => <Bubble item={item} last={item.key === lastAgent} busy={busy} onEdit={item.key === lastUser && !busy ? edit : undefined} />}
           contentContainerStyle={{ padding: 16, width: '100%', maxWidth: 760, alignSelf: 'center' }}
           scrollEventThrottle={100}
           onScroll={(e) => {
@@ -193,6 +229,7 @@ export function Chat({ v }: { v: V }) {
             if (z.height - o.y - l.height < 80) atEnd.current = true;
             else if (o.y < lastY.current - 4) atEnd.current = false;
             lastY.current = o.y;
+            setAway(!atEnd.current);
           }}
           onContentSizeChange={follow}
           onLayout={follow}
@@ -200,6 +237,21 @@ export function Chat({ v }: { v: V }) {
         />
       )}
       {mine.length > 0 && <Text style={[type.caption, { color: c.muted, paddingHorizontal: 20, width: '100%', maxWidth: 760, alignSelf: 'center' }]}>{clean(mine.length + ' queued: ' + (mine[0]?.preview ?? ''))}</Text>}
+      {!empty && away && (
+        <View style={{ height: 0, zIndex: 1 }}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Jump to latest" onPress={jump} style={({ pressed }) => ({ ...round(c.raised, 40), position: 'absolute', right: 16, bottom: 8, opacity: pressed ? 0.6 : 1, shadowColor: '#000', shadowOpacity: 0.4, shadowRadius: 8, shadowOffset: { width: 0, height: 2 }, elevation: 6 })}>
+            <Icon name="chevronDown" size={22} color={c.text} />
+          </Pressable>
+        </View>
+      )}
+      {v.snapshot?.paused && (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: 'rgba(255,184,107,0.14)', paddingVertical: 8, paddingHorizontal: 16 }}>
+          <Text style={[type.small, { color: c.warn, flex: 1 }]}>zephyr is paused; messages wait until you resume.</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel="Resume zephyr" onPress={() => void session.send('/resume')} style={({ pressed }) => ({ borderRadius: radius.pill, borderWidth: 1, borderColor: c.warn, paddingVertical: 6, paddingHorizontal: 14, minHeight: 32, justifyContent: 'center', opacity: pressed ? 0.6 : 1 })}>
+            <Text style={[type.small, { color: c.warn }]}>Resume</Text>
+          </Pressable>
+        </View>
+      )}
       <View style={{ paddingHorizontal: 12, paddingTop: 8, paddingBottom: 8 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: c.panel, borderRadius: radius.pill, minHeight: 56, paddingVertical: 6, paddingLeft: 20, paddingRight: 6, borderWidth: 1, borderColor: focused ? 'rgba(124,196,255,0.45)' : 'transparent', maxWidth: 760, width: '100%', alignSelf: 'center' }}>
         <TextInput
@@ -212,12 +264,16 @@ export function Chat({ v }: { v: V }) {
           value={draft}
           onChangeText={setDraft}
           multiline
-          placeholder="Ask zephyr"
+          placeholder={v.linked ? 'Ask zephyr' : 'Not connected; your draft is kept'}
+          onKeyPress={(e: any) => {
+            const n = e.nativeEvent;
+            if (Platform.OS === 'web' && n.key === 'Enter' && (n.ctrlKey || n.metaKey) && !n.isComposing) { e.preventDefault?.(); void send(); }
+          }}
           placeholderTextColor={c.muted}
         />
         <View style={{ alignSelf: inputH > 56 ? 'flex-end' : 'center', flexDirection: 'row', gap: 8 }}>
         {busy && (
-          <Pressable accessibilityRole="button" accessibilityLabel="Stop the agent" onPress={() => session.stop()} style={round(c.text, 44)}>
+          <Pressable accessibilityRole="button" accessibilityLabel={stopping ? 'Stopping' : 'Stop the agent'} disabled={stopping} onPress={() => { setStopping(true); session.stop(); }} style={{ ...round(c.text, 44), opacity: stopping ? 0.5 : 1 }}>
             <Icon name="stop" size={14} color={c.bg} />
           </Pressable>
         )}
