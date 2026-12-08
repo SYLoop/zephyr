@@ -1,4 +1,4 @@
-import { cardLines, kindOf, kindWord, secsLeft, span, subject } from '../src/card';
+import { cardLines, kindOf, kindWord, lapsed, secsLeft, span, subject } from '../src/card';
 
 describe('approval card', () => {
   const signed = [
@@ -32,6 +32,12 @@ describe('approval card', () => {
     expect(secsLeft({ id: 1, expires_in_secs: 120, receivedAt: 1_000_000 }, 1_030_000)).toBe(90);
     expect(secsLeft({ id: 1, expires_in_secs: 10, receivedAt: 0 }, 60_000)).toBe(0);
     expect(secsLeft({ id: 1, expires_in_secs: 50 })).toBe(50);
+  });
+
+  it('a card lapses at 0 left; one with no countdown never does', () => {
+    expect(lapsed({ id: 1, expires_in_secs: 10, receivedAt: 0 }, 10_000)).toBe(true);
+    expect(lapsed({ id: 1, expires_in_secs: 10, receivedAt: 0 }, 9_000)).toBe(false);
+    expect(lapsed({ id: 1 })).toBe(false);
   });
 
   it('a proposed command is one code text, never split', () => {

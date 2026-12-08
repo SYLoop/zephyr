@@ -168,7 +168,8 @@ test:ui`). Measure screenshots in CSS px (= dp): divide image px by 2.
     `chevronDown` 16 `c.muted` 2 after; its name is the visible words then `, choose model`
     (`zephyr test-model, choose model`, WCAG 2.5.3). When the whole title does not fit (measured,
     so it holds at 150% text), `zephyr` gives way and the model alone shows in `title` `c.strong`;
-    the model ellipsises only after that. Never narrower than 44. A model id shows without its
+    the model ellipsises only after that. Never narrower than 44, and 44 tall to the touch (laid out as
+    its 24 line, the target reaching 10 above and below). A model id shows without its
     `provider/` and its date (`Chat.tsx` `shortModel`: `anthropic/claude-sonnet-4-5-20250929` →
     `claude-sonnet-4-5`), here and in the status.
   - Under it the status line (18), drawn only when there is a run state to tell: a 6 dot
@@ -187,8 +188,9 @@ test:ui`). Measure screenshots in CSS px (= dp): divide image px by 2.
   - The screen's title takes focus on each new screen and on the first mount (after enrolment); on Chat
     that is a visually hidden level-1 heading `Chat` (the bar shows the model picker instead).
 - Right: when approvals wait and the approvals screen is not shown, a compact count: a 28 tall
-  `c.warnSoft` pill with the count in `label` 600 `c.warn`, in a 44 tall target (44 wide with its
-  slop), label `Approvals, N waiting`. On chat a `Pill` (New chat `edit` 26 | More options `more`
+  `c.warnSoft` pill with the count in `label` 600 `c.warn`, in a 44 square target laid out as the pill
+  alone (it reaches into the gaps beside it, so `zephyr test-model` keeps its room at 412), label
+  `Approvals, N waiting`. On chat a `Pill` (New chat `edit` 26 | More options `more`
   26), each half 48 wide (44 under 360) with its outer corners rounded and an inset focus ring.
 - Narrow (the bar's measured width, divided by the font scale on native): under 300, or under 360
   with the count shown, New chat leaves the bar for the top of More options (a filled 44 `more`
@@ -290,6 +292,9 @@ code block radius 14 with its copy glyph inside the top-right; no row touches th
 
 ### 4.4 Composer and its states
 
+- Over the transcript's bottom edge, just above the composer (and the queued line or paused bar), a 20 tall fade
+  from transparent to `c.bg` (the bar's stops), so text going under is never cut sharp; no touches, hidden from
+  screen readers; not on the empty state.
 - Wrapper: 20 side padding, 6 top, 8 bottom. Field: min 64, radius 32, 1 rim (`c.rim`, top
   `c.rimTop`), `c.panel`, `elevation.float`; padding 10 vertical, 22 left, 10 right; gap 8.
 - Textbox `message`: `body`, grows to 160 then scrolls; placeholder `Ask zephyr` (while busy:
@@ -313,7 +318,8 @@ edge; placeholder starts 23 in; focused rim visible; stop and send side by side 
 
 - Offline: a warn `Chip` with the `warn` icon, 32 tall, centred, 4 under the top bar and 4 above
   the transcript, in the flow (it pushes the transcript down, never covers it; role `alert`,
-  label `Not connected; trying again`). Send and Stop disabled; the typing dots stop (the
+  label `Not connected; trying again`). The bar's fade falls on the chip, so the transcript's top edge under it gets a 20
+  fade of its own (`c.bg` to transparent). Send and Stop disabled; the typing dots stop (the
   snapshot's `busy` is stale while offline).
 - Paused: above the composer, 20 in, `c.warnSoft`, radius 20, padding 6/6/6/16: `pause` 18
   `c.warn`, `small` `c.warn` `zephyr is paused; messages wait until you resume.`, then a 44 tall
@@ -356,7 +362,9 @@ no icons; footer avatar 36 with a blue ring and a bare gear, no filled circle ar
 
 `Sheet` titled `Model` (close label `Close model sheet`), `Applies after the current reply.` as
 `sub` while busy; a spinner (52) while loading; errors as a `Note` (announced); per account (when more than
-one) a `section` heading 24 in; each model a `SheetRow` role `radio`, all inside one `radiogroup` named `Model`; arrow keys (all
+one) a `section` heading 24 in; each model a `SheetRow` role `radio` titled by its short name
+(`shortModel`, two lines at most) with the whole id under it in `caption` muted when they differ
+(`anthropic/claude-sonnet-4-5-20250929-thinking`: the end tells variants apart), named by the whole id, all inside one `radiogroup` named `Model`; arrow keys (all
 four), Home and End move focus between them (`useArrows`, shared with the menu); the group is one Tab stop (roving
 tabindex: the radio last focused, at first the checked one). When no account lists the current model it is listed first, checked. A tap sends `/model M`,
 shows the check at once and closes after 600 ms.
@@ -398,7 +406,9 @@ before Undo; no row taller than 48; the focus ring sits inside the popover's cur
   `#ID · goes by itself at TIME` (`when`). Pull to refresh tinted accent. The time left counts
   down: `loadProposals` stamps each card `receivedAt`, `secsLeft` takes the time since from
   `expires_in_secs`, and the screen re-renders every 15 s, every second while a card has under
-  2 minutes; at 0 it reads `expired`.
+  2 minutes; at 0 (`lapsed`) the card leaves `Waiting` (and the top bar's count, `waiting`) for a
+  last `Expired` heading: a dimmed `Group`, rows with `clock` and muted title, subtitle `#ID ·
+  expired`, label `Expired approval ID, KIND: SUBJECT`; the daemon drops it from its list soon after.
 - **Empty**: centred: `approvals` 40 `c.faint` in a 72 `c.panel` circle, 16 gap, `Nothing waits
   for you` in `title` `c.text`, 6 gap, `small` muted explanation, max 280 wide, centred.
 - **Sheet** (full screen, slides up; web: the Modal's dialog is named `Approval ID`, and `useModal`
@@ -429,14 +439,17 @@ before Undo; no row taller than 48; the focus ring sits inside the popover's cur
   it, … the next payment to the same payee` (payment), `issues it, … the next card for the same
   site` (card request), else `runs it, … to the same place`: `/ok N once` approves without
   remembering the targets, actions.rs).
-  Footer always pinned, only the content above it scrolls, so the card's end is never under it (no
-  rule; a 20 fade from `c.bg` over the content above it; 20 in, 12 top, 16 bottom, gap 10; when
+  Footer: right under the hints while the content and it fit the sheet; pinned only once they
+  don't (measured with `onLayout`: content + footer against the area under the header), the
+  content then scrolling above it, never under it (no rule; a 20 fade from `c.bg` over the
+  content above it). A sheet under 560 tall (over `fontScale`: 360×780 at 150% zoom) never pins:
+  the footer scrolls after the card and hints, so the card is read before Approve shows. 20 in,
+  12 top, 16 bottom, gap 10; when
   the sheet measures (`onLayout`, over `fontScale`) under 700 tall: 8 top, 12 bottom, gap 8,
   buttons 48): the warn note of a failed or cancelled decision (centred, just above the buttons;
   a dismissed lock screen reads `Approval cancelled at the lock screen. Nothing was signed.`, a
   signing failure `Couldn't sign this approval. Try again.` (its raw text only to `console.warn`),
-  the daemon's refusal or a link error through `sentence`), of a changed card, or `Expired. zephyr
-  no longer takes an answer to this card.` (every button disabled); offline, `Waiting for the
+  the daemon's refusal or a link error through `sentence`), or of a changed card; offline, `Waiting for the
   connection` and every button disabled (any note of a failed decision clears when the link is
   back); `Approve` primary full width, `check` icon, 52 tall; then
   `Approve once` (secondary, when the card allows it) and `Deny` (danger, `close` icon), side by
@@ -453,7 +466,9 @@ before Undo; no row taller than 48; the focus ring sits inside the popover's cur
   primary: `Next: SUBJECT` (one line, cut; label `Next approval: SUBJECT`) when another waits, else
   `Back to approvals`; never both (Close stays in the header). A card gone from the list while
   open (handled elsewhere) shows the same footer: `approvals` badge, `Handled elsewhere` over
-  `It was decided or expired somewhere else; nothing is left to answer.`, no hints or buttons.
+  `It was decided or expired somewhere else; nothing is left to answer.`, no hints or buttons. An
+  expired card (at 0, listed or since dropped) the same: `clock` badge, `Expired` over `zephyr no
+  longer takes an answer to this card.`, the header's ` · expired` in warn, its `/ok` foot dropped.
 
 Checklist: list rows 64 tall with subtitles, the subject first; sheet subject 22 semibold; no card
 line missing or out of order; nothing truncated at 320 wide or 150% text; Approve is the only
@@ -498,9 +513,11 @@ approval preset`, `Set by you`, `Set by the agent (#N)`, `Until 14:00`), and at 
 sentence case, `Balanced`, a `bool` `On`/`Off`, anything else as the daemon wrote it), never two
 stacked right values. A row named like its section (`Model` under `Model`) shows its value as the
 title and its help and source under it, so nothing reads `Model` twice. Under the last group a `small`
-muted foot: `Change these by asking zephyr in chat.` Under 300 wide (as in Activity) values go
-under the row's text, left-aligned. No chevrons: nothing here opens another screen yet; a row that
-does gets one.
+muted foot: `Change the others by asking zephyr in chat.` (`Change these …` when the daemon lists no
+model). The model row (`model`) is a button with a `chevronRight`, named `Model, VALUE`: it opens the
+model sheet (the same one as the top bar's), and the settings are read again when the model changes.
+Under 300 wide (as in Activity) values go under the row's text, left-aligned. No other chevrons:
+nothing else here opens another screen yet; a row that does gets one.
 
 Checklist: groups with 20 radius; titles at x 36, on the headings' line; the danger row red; footnote
 14/20 muted; no row shorter than 56; no developer words (README paths, `config`).
@@ -511,7 +528,9 @@ Checklist: groups with 20 radius; titles at x 36, on the headings' line; the dan
   `zephyr` in `display` `c.strong`, 12 apart; 12 gap; one line `body` `c.muted`: `Add this phone
   as a passkey.` (the steps say the rest).
 - Steps: a `Group` of three rows (52 tall), each a 28 `c.accentSoft` circle with the number in
-  `small` 600 `c.accent`, 14 gap, `row` text.
+  `small` 600 `c.accent`, 14 gap, `row` text. Step 1's command `/web enrol phone` takes its own line under
+  its text (`In zephyr chat, run`), 4 below: mono 15/22 `c.strong` on white 8%, radius 4, 6 in; it wraps only
+  at its spaces and is never clipped by the panel (large text, 320 wide).
 - Fields: `TextField`s labelled, visibly and for assistive tech alike, `Address of your zephyr`,
   `One-time code`, `Name for this phone (optional)`; 16 apart. The Tailscale note `small` muted
   16 below them.
@@ -621,7 +640,7 @@ Chat
 - this channel's queued messages: one muted line above the composer `N queued: …`
 - footer under the composer: `zephyr can make mistakes; it asks before sending or paying.`
 
-Model sheet: a dialog named by its header `Model`; models as radio rows by name; `Close model sheet`; `loading models`.
+Model sheet: a dialog named by its header `Model`; models as radio rows named by the whole id; `Close model sheet`; `loading models`.
 
 Approvals: rows `SUBJECT` over `#ID · expires in T`, labelled `Approval ID, KIND: SUBJECT, expires
 in T`; empty `Nothing waits for you`; headings `Waiting`, `Scheduled`; the sheet (dialog `Approval
@@ -634,6 +653,7 @@ connection`; a scheduled card `Goes by itself at TIME. …` and `Cancel it` for 
 Activity: headings `Upcoming`, `Recent`; `Nothing is scheduled`; `Older`.
 Settings: `Connection` and `This phone` sections, then the daemon's sections; push explained when off (`This
 build has no notifications`), else a button showing `Turn on` / `Turn off`, labelled `Turn notifications on` /
-`Turn notifications off`; `Sign out`, `Forget this phone` (asks first).
+`Turn notifications off`; `Sign out`, `Forget this phone` (asks first); the model row a button `Model, VALUE`
+that opens the model sheet.
 Setup and sign-in: textboxes `Address of your zephyr`, `One-time code`, `Name for this phone`; buttons
 `Add this phone`, `Sign in`, `Use another address or code`.

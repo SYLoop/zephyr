@@ -163,7 +163,7 @@ export function Shell({ v }: { v: V }) {
   // Under 260 (a small phone at large text) the count rides on the menu button instead.
   const ultra = eff > 0 && eff < 260;
   const pad = tight ? 4 : 8;
-  const brand = !model || !fullW || !titleW || fullW <= titleW - pad - 20;
+  const brand = !model || !fullW || !titleW || fullW <= titleW - pad - 18; // 18: the chevron and its gap
   const shownTitle = brand ? ('zephyr ' + model).trim() : model;
   const cramped = titleW > 0 && titleW < 90;
 
@@ -221,9 +221,9 @@ export function Shell({ v }: { v: V }) {
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={shownTitle + ', choose model'}
-                hitSlop={{ top: 10, bottom: 10 }}
                 onPress={() => setSheet(true)}
-                style={(p) => [{ flexDirection: 'row', alignItems: 'center', gap: 2, alignSelf: 'flex-start', maxWidth: '100%', minWidth: 44, borderRadius: 8 }, dim(p), ring(p)]}
+                // 44 tall to the touch (hitSlop does nothing on the web), laid out as the 24 of its line.
+                style={(p) => [{ flexDirection: 'row', alignItems: 'center', gap: 2, alignSelf: 'flex-start', maxWidth: '100%', minWidth: 44, minHeight: 44, marginVertical: -10, borderRadius: 8 }, dim(p), ring(p)]}
               >
                 <Text numberOfLines={1} style={[type.title, { color: c.strong, flexShrink: 1, minWidth: 0 }]}>
                   {brand ? 'zephyr' : model}
@@ -251,13 +251,12 @@ export function Shell({ v }: { v: V }) {
           )}
         </View>
         {n > 0 && screen !== 'approvals' && !ultra && (
-          // A compact count, so it never takes the title's room; 44 tall, and 44 wide with its slop.
+          // A compact count, so it never takes the title's room: a 44 square target laid out as its 28 pill (it reaches into the gaps).
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={`Approvals, ${n} waiting`}
-            hitSlop={{ left: 4, right: 4 }}
             onPress={() => setScreen('approvals')}
-            style={(p) => [{ height: 44, minWidth: 36, paddingHorizontal: 4, justifyContent: 'center', alignItems: 'center', borderRadius: 18, flexShrink: 0 }, dim(p), ring(p)]}
+            style={(p) => [{ height: 44, minWidth: 44, paddingHorizontal: 8, marginHorizontal: -8, justifyContent: 'center', alignItems: 'center', borderRadius: 22, flexShrink: 0 }, dim(p), ring(p)]}
           >
             <View style={{ minWidth: 28, height: 28, borderRadius: 14, paddingHorizontal: 8, backgroundColor: c.warnSoft, justifyContent: 'center', alignItems: 'center' }}>
               <Text style={[type.label, font('600'), { color: c.warn, fontVariant: ['tabular-nums'] }]}>{n > 99 ? '99+' : n}</Text>
@@ -281,7 +280,7 @@ export function Shell({ v }: { v: V }) {
         {screen === 'chat' && <Chat v={v} />}
         {screen === 'approvals' && <Approvals v={v} />}
         {screen === 'activity' && <Activity v={v} />}
-        {screen === 'settings' && <Settings v={v} />}
+        {screen === 'settings' && <Settings v={v} onModel={() => setSheet(true)} />}
       </View>
       <ModelSheet open={sheet} busy={busy} current={v.snapshot?.model} onClose={() => setSheet(false)} />
       <Menu open={menu} paused={paused} onClose={() => setMenu(false)} fresh={lean ? () => void session.newChat() : undefined} />

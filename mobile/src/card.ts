@@ -50,6 +50,9 @@ export function cardLines(p: Proposal): CardLine[] {
 export const secsLeft = (p: Proposal, now = Date.now()): number =>
   Math.max(0, (p.expires_in_secs ?? 0) - Math.max(0, now - (p.receivedAt ?? now)) / 1000);
 
+/** Past its time: the daemon no longer takes an answer (a card with no countdown never lapses). */
+export const lapsed = (p: Proposal, now = Date.now()): boolean => p.expires_in_secs != null && secsLeft(p, now) <= 0;
+
 /** What a card is about, in one word for its icon and its accessible name. */
 export type Kind = 'message' | 'post' | 'payment' | 'command' | 'call' | 'browser' | 'connector' | 'other';
 export function kindOf(p: Proposal): Kind {

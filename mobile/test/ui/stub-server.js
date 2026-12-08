@@ -9,7 +9,7 @@
 // `prompts` and answered with a zephyr_reply, no run, like the daemon; `/model X` also sets
 // st.model, which the next snapshot carries; /undo drops the last exchange from the history and
 // /retry drops it and runs it again. Prompts are kept in the history (with a bash tool call), and
-// `tall reply` answers with 15 paragraphs. zephyr.models lists test-model and other-model.
+// `tall reply` answers with 15 paragraphs. zephyr.models lists test-model, other-model and a long provider/dated id.
 'use strict';
 const http = require('node:http');
 const fs = require('node:fs');
@@ -235,7 +235,7 @@ function createStub({ dist, port = 0 }) {
       if (c.type === 'prompt') { st.prompts.push(c.content); reply(ws, id, { ok: true }); void runPrompt(c.content); return; }
       if (c.type === 'abort') { st.stopped++; st.stopRequested = true; return reply(ws, id, { ok: true }); }
     }
-    if (method === 'zephyr.models') return reply(ws, id, { accounts: [{ name: 'a', model: st.model, models: ['test-model', 'other-model'] }] });
+    if (method === 'zephyr.models') return reply(ws, id, { accounts: [{ name: 'a', model: st.model, models: ['test-model', 'other-model', 'anthropic/claude-sonnet-4-5-20250929-thinking'] }] });
     if (method === 'zephyr.proposals') return reply(ws, id, { proposals: st.proposals.map(proposalView) });
     if (method === 'zephyr.settings') return reply(ws, id, { sections: [
       { name: 'Model', settings: [{ key: 'model', label: 'Model', kind: { type: 'model' }, value: 'test-model', source: 'you', access: 'read-only' }] },

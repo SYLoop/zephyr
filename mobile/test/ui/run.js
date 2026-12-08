@@ -124,10 +124,16 @@ fs.mkdirSync(SHOTS, { recursive: true });
     assert.ok((await page.evaluate(() => navigator.clipboard.readText())).includes('안녕하세요'), 'clipboard holds the reply');
     assert.equal(await page.getByText('안녕하세요', { exact: false }).last().evaluate((el) => getComputedStyle(el).wordBreak), 'keep-all', 'Korean wraps between words');
     await shot('05b-reply-actions');
-    // model sheet
-    await page.getByRole('button', { name: /choose model/i }).click();
+    // model sheet; its button is 44 tall to the touch, though drawn as one 24 line
+    const pickModel = page.getByRole('button', { name: /choose model/i });
+    assert.ok((await pickModel.boundingBox()).height >= 44, 'the model button is a 44 tall target');
+    await pickModel.click();
     await page.getByText('Model', { exact: true }).first().waitFor();
     await page.getByText('other-model', { exact: true }).first().waitFor();
+    // A long id: its short name as the title, the whole id under it (what tells variants apart), named by the whole id.
+    const long = page.getByRole('radio', { name: 'anthropic/claude-sonnet-4-5-20250929-thinking', exact: true });
+    await long.getByText('claude-sonnet-4-5-thinking', { exact: true }).waitFor();
+    await long.getByText('anthropic/claude-sonnet-4-5-20250929-thinking', { exact: true }).waitFor();
     await page.waitForTimeout(400); // let the fade and slide finish so the shot shows the sheet
     await shot('05c-model-sheet');
     await page.getByText('other-model', { exact: true }).first().click();
@@ -224,6 +230,13 @@ fs.mkdirSync(SHOTS, { recursive: true });
     await get('/__test/drop');
     await page.getByText('not connected; trying again').waitFor();
     assert.equal(await btn('Send message').isDisabled(), true);
+    // The chip is in the flow: the transcript's scroller starts under it, never behind it.
+    const under = await page.evaluate(() => {
+      const chip = document.querySelector('[role="alert"][aria-label="Not connected; trying again"]').getBoundingClientRect();
+      const el = [...document.querySelectorAll('div')].filter((d) => d.scrollHeight > d.clientHeight + 10 && getComputedStyle(d).overflowY !== 'visible').sort((a, b) => b.scrollHeight - a.scrollHeight)[0];
+      return el.getBoundingClientRect().top - chip.bottom;
+    });
+    assert.ok(under >= 0, `the offline chip pushes the transcript down (${under}px)`);
     await shot('06-offline-banner');
     await get('/__test/allow');
     await page.getByText('not connected; trying again').waitFor({ state: 'hidden', timeout: 15000 });
@@ -236,6 +249,8 @@ fs.mkdirSync(SHOTS, { recursive: true });
     const signed = '[zephyr] approve #7: outgoing command\ncommand: "echo \\"안녕\\" > /tmp/x"\nthe agent says: "needed for the report"\n/ok 7 · /ok 7 once · /no 7';
     await get('/__test/propose', { id: 7, summary: 'echo to file', card: signed + ' · expires in 24 h', signed, class: 'outbound', kind: 'run' });
     await btn('Approvals, 1 waiting').waitFor();
+    // At 412 the compact count leaves `zephyr` its room.
+    await btn('zephyr other-model, choose model').waitFor();
     await shot('07-approvals-badge');
     await btn('Approvals, 1 waiting').click();
     await btn('Approvals, 1 waiting').waitFor({ state: 'hidden' });
@@ -263,6 +278,11 @@ fs.mkdirSync(SHOTS, { recursive: true });
     const footLine = await sheet.getByText('/ok 7 · /ok 7 once · /no 7', { exact: true }).boundingBox();
     const hint = await sheet.getByText(/^Approving asks for your fingerprint/).boundingBox();
     assert.ok(hint.y - (footLine.y + footLine.height) < 60, `the hint is directly under the card (gap ${hint.y - (footLine.y + footLine.height)})`);
+    // While it all fits, the buttons follow the hints instead of waiting at the bottom of the screen.
+    const lastHint = await sheet.getByText(/^Approve once: /).boundingBox();
+    const approveBox = await btn('Approve').boundingBox();
+    const toButtons = approveBox.y - (lastHint.y + lastHint.height);
+    assert.ok(toButtons >= 0 && toButtons < 48, `the buttons sit right under the hints (gap ${toButtons})`);
     await shot('08-approval-sheet');
     await get('/__test/propose', { id: 6, summary: 'also waiting', card: 'run #6: exec\nwhat: true' });
     const before = (await get('/__test/state')).keys[0].count;
@@ -353,13 +373,27 @@ fs.mkdirSync(SHOTS, { recursive: true });
 
     // ---- an expired card cannot be decided; a card handled elsewhere only offers a way out ----
     await get('/__test/propose', { id: 31, summary: 'too late', card: 'run #31: exec\nwhat: true', expires_in_secs: 0 });
-    await page.getByRole('button', { name: /^Approval 31, / }).click();
-    await page.getByText('Expired. zephyr no longer takes an answer to this card.', { exact: true }).waitFor();
-    assert.equal(await btn('Approve').isDisabled(), true, 'an expired card cannot be approved');
-    assert.equal(await btn('Deny').isDisabled(), true, 'nor denied');
+    await page.getByRole('button', { name: /^Expired approval 31, / }).click();
+    // An expired card is settled: no dead buttons, one way out.
+    await page.getByText('zephyr no longer takes an answer to this card.', { exact: true }).waitFor();
+    await page.getByRole('dialog', { name: 'Approval 31' }).getByText('Expired', { exact: true }).waitFor();
+    assert.equal(await btn('Approve').count() + await btn('Deny').count(), 0, 'an expired card has no dead buttons');
+    assert.equal(await page.getByText(/^Approving asks/).count(), 0, 'nor hints');
     await page.waitForTimeout(500); // the sheet's slide
     await shot('10e-approval-expired');
+    await btn('Back to approvals').click();
+    // In the list it no longer waits: it sits under Expired.
+    await page.getByRole('dialog').waitFor({ state: 'hidden' });
+    await page.getByRole('heading', { name: 'Expired', exact: true }).waitFor();
+    assert.equal(await page.getByText('Waiting', { exact: true }).count(), 0, 'an expired card is not under Waiting');
+    await shot('10e2-approvals-expired-list');
     await get('/__test/unpropose', { id: 31 });
+    await page.getByText('nothing waits for you').waitFor();
+    // A card gone from the list while open was handled elsewhere.
+    await get('/__test/propose', { id: 32, summary: 'elsewhere', card: 'run #32: exec\nwhat: true' });
+    await page.getByRole('button', { name: /^Approval 32, / }).click();
+    await btn('Approve').waitFor();
+    await get('/__test/unpropose', { id: 32 });
     await page.getByText('Handled elsewhere', { exact: true }).waitFor();
     assert.equal(await btn('Approve').count() + await btn('Deny').count(), 0, 'a card handled elsewhere has no dead buttons');
     assert.equal(await page.getByText(/^Approving asks/).count(), 0, 'nor hints');
@@ -367,7 +401,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
     await shot('10f-approval-handled-elsewhere');
     await btn('Back to approvals').click();
     await page.getByText('nothing waits for you').waitFor();
-    step('approvals: an expired card is disabled; one handled elsewhere says so with Back to approvals');
+    step('approvals: an expired card is settled and listed under Expired; one handled elsewhere says so with Back to approvals');
 
     // ---- a scheduled card sits under its own heading ----
     await get('/__test/propose', { id: 20, summary: 'later', card: 'run #20: exec\nwhat: date', status: 'scheduled', due_at: Math.floor(Date.now() / 1000) + 3600 });
@@ -404,7 +438,12 @@ fs.mkdirSync(SHOTS, { recursive: true });
     await page.getByText('This build has no notifications', { exact: true }).waitFor();
     await page.getByText('Set by you', { exact: true }).waitFor(); // the daemon's source in plain words
     await page.getByText('Balanced', { exact: true }).waitFor(); // a choice in sentence case
-    await page.getByText('Change these by asking zephyr in chat.', { exact: true }).waitFor();
+    await page.getByText('Change the others by asking zephyr in chat.', { exact: true }).waitFor();
+    // The Model row opens the model sheet, which changes it.
+    await page.getByRole('button', { name: /^Model, / }).click();
+    await page.getByRole('radiogroup', { name: 'Model' }).waitFor();
+    await page.keyboard.press('Escape');
+    await page.getByRole('radiogroup', { name: 'Model' }).waitFor({ state: 'hidden' });
     assert.equal(await page.getByText('Signing out turns notifications off', { exact: false }).count(), 0, 'no sign-out note about notifications this build lacks');
     await shot('12-settings');
     // Forget this phone asks first; dismissing it keeps the phone signed in.
@@ -454,6 +493,16 @@ fs.mkdirSync(SHOTS, { recursive: true });
       const name = await p3.getByLabel('Name for this phone').boundingBox();
       const add = await p3.getByRole('button', { name: 'Add this phone', exact: true }).boundingBox();
       assert.ok(name && add && add.y > name.y + name.height, `320x640: Add this phone sits after the fields (${name && name.y}, ${add && add.y})`);
+      // Large text: the command has its own line and stays inside its panel, whole.
+      await p3.evaluate(() => { document.body.style.zoom = '1.5'; });
+      const fits = await p3.evaluate(() => {
+        const cmd = [...document.querySelectorAll('div')].find((d) => d.textContent === '/web enrol phone' && !d.children.length);
+        let panel = cmd.parentElement; while (panel && getComputedStyle(panel).overflow !== 'hidden') panel = panel.parentElement;
+        const a = cmd.getBoundingClientRect(), b = (panel || document.body).getBoundingClientRect();
+        return a.right <= b.right + 0.5 && a.left >= b.left && cmd.scrollWidth <= cmd.clientWidth + 1;
+      });
+      assert.ok(fits, '320x640 at zoom 1.5: /web enrol phone is inside its panel, not clipped');
+      await p3.screenshot({ path: path.join(SHOTS, '14b-setup-320-zoom15.png') });
       await c3.close();
       step('setup at 320x640: the button scrolls after the fields');
     }

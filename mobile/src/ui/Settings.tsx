@@ -46,8 +46,8 @@ export function shown(row: { value: unknown; kind?: { type?: string; inner?: any
 
 const LOCK = { ready: 'Ready', none_enrolled: 'No screen lock', none: 'Unavailable' } as const;
 
-/** Read-only for now: this phone, then the daemon's settings as `zephyr.settings` lists them. */
-export function Settings({ v }: { v: V }) {
+/** This phone, then the daemon's settings as `zephyr.settings` lists them: read-only but the model (`onModel`, the model sheet). */
+export function Settings({ v, onModel }: { v: V; onModel?: () => void }) {
   const [settings, setSettings] = useState<any>(null);
   const [note, setNote] = useState('');
   const [pushNote, setPushNote] = useState('');
@@ -56,9 +56,11 @@ export function Settings({ v }: { v: V }) {
     [],
   );
   const [refreshing, setRefreshing] = useState(false);
+  // Again when the model changes (the model sheet), so its row is never stale.
+  const model = v.snapshot?.model;
   useEffect(() => {
     if (v.linked) void load();
-  }, [v.linked, load]);
+  }, [v.linked, load, model]);
   // Under 300 (a small phone at large text) a value goes under its row's text: a right column would leave it a word wide.
   const { fontScale } = useWindowDimensions();
   const [width, setWidth] = useState(0);
@@ -103,16 +105,18 @@ export function Settings({ v }: { v: V }) {
               const value = row.value === null || row.value === undefined || row.value === '' ? 'Not set' : shown(row);
               const src = clean(source(row.source));
               const from = src ? <From>{src}</From> : null;
+              // The model opens the model sheet, which changes it.
+              const pick = row.key === 'model' && onModel ? { onPress: onModel, chevron: true, label: `Model, ${value}`, hint: 'Opens the model list' } : {};
               // A row named like its section ("Model" under "Model") shows its value as the title instead.
               return String(row.label) === String(sec.name)
-                ? <Row key={row.key} title={value} subtitle={row.help ? clean(String(row.help)) : undefined}>{from}</Row>
-                : <Row key={row.key} title={clean(String(row.label))} subtitle={row.help ? clean(String(row.help)) : undefined}
+                ? <Row key={row.key} title={value} subtitle={row.help ? clean(String(row.help)) : undefined} {...pick}>{from}</Row>
+                : <Row key={row.key} title={clean(String(row.label))} subtitle={row.help ? clean(String(row.help)) : undefined} {...pick}
                     {...(stacked ? { children: <>{from}<Value stacked>{value}</Value></> } : { children: from, trailing: <Value>{value}</Value> })} />;
             })}
           </Group>
         </View>
       ))}
-      {settings?.sections?.length ? <Muted style={{ marginTop: space.sm, marginHorizontal: space.lg }}>Change these by asking zephyr in chat.</Muted> : null}
+      {settings?.sections?.length ? <Muted style={{ marginTop: space.sm, marginHorizontal: space.lg }}>{onModel && settings.sections.some((sec: any) => sec.settings?.some((r: any) => r.key === 'model')) ? 'Change the others by asking zephyr in chat.' : 'Change these by asking zephyr in chat.'}</Muted> : null}
     </ScrollView>
   );
 }

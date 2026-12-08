@@ -5,7 +5,15 @@ import { said } from '../api';
 import { session } from '../session';
 import { c, type } from '../theme';
 import { Note, Sheet, SheetRow } from './kit';
+import { shortModel } from './Chat';
 import { useArrows } from './Menu';
+
+/** A model's row: its short name as the title, the whole id under it when they differ; named by the whole id. */
+const props = (m: string) => {
+  const id = clean(m);
+  const short = shortModel(id);
+  return { title: short, sub: short === id ? undefined : id, label: id };
+};
 
 type Account = { name: string | null; model: string | null; models: string[] };
 
@@ -50,12 +58,12 @@ export function ModelSheet({ open, current, busy, onClose }: { open: boolean; cu
       {accounts && (
         <View ref={group} accessibilityRole="radiogroup" aria-label="Model">
           {/* The current model when no account lists it (set by hand, or a list that changed): first, checked. */}
-          {!!current && !listed && <SheetRow role="radio" title={clean(current)} selected={!chosen || chosen === current} onPress={() => pick(current)} />}
+          {!!current && !listed && <SheetRow role="radio" {...props(current)} selected={!chosen || chosen === current} onPress={() => pick(current)} />}
           {accounts.map((a, i) => (
             <View key={i}>
               {accounts.length > 1 && !!a.name && <Text style={[type.section, { color: c.muted, paddingHorizontal: 24, paddingTop: 16, paddingBottom: 4 }]}>{clean(a.name)}</Text>}
               {a.models.map((m) => (
-                <SheetRow key={m} role="radio" title={clean(m)} selected={chosen ? m === chosen : m === current} onPress={() => pick(m)} />
+                <SheetRow key={m} role="radio" {...props(m)} selected={chosen ? m === chosen : m === current} onPress={() => pick(m)} />
               ))}
             </View>
           ))}

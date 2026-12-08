@@ -36,17 +36,16 @@ function Brand({ children }: { children: React.ReactNode }) {
   );
 }
 const Lead = ({ children }: { children: React.ReactNode }) => <Text style={[type.body, { color: c.muted }]}>{children}</Text>;
-const Cmd = ({ children }: { children: string }) => (
-  // No-break spaces: the command wraps as one piece, never inside its chip.
-  <Text style={{ fontFamily: mono, fontSize: 15, color: c.strong, backgroundColor: 'rgba(255,255,255,0.08)', borderRadius: 4 }}>{` ${children} `.replace(/ /g, '\u00a0')}</Text>
-);
-
-const Step = ({ n, children }: { n: number; children: React.ReactNode }) => (
+// A command takes its own line under the step's text, so it is never clipped by the panel; it wraps only at its spaces.
+const Step = ({ n, children, cmd }: { n: number; children: React.ReactNode; cmd?: string }) => (
   <View style={{ flexDirection: 'row', gap: 14, alignItems: 'center', minHeight: 52, paddingVertical: space.md, paddingHorizontal: space.lg }}>
     <View style={{ width: 28, height: 28, borderRadius: radius.pill, backgroundColor: c.accentSoft, justifyContent: 'center', alignItems: 'center' }}>
       <Text style={[type.small, font('600'), { color: c.accent }]}>{n}</Text>
     </View>
-    <Text style={[type.row, { color: c.text, flex: 1 }]}>{children}</Text>
+    <View style={{ flex: 1, gap: space.xs }}>
+      <Text style={[type.row, { color: c.text }]}>{children}</Text>
+      {cmd && <Text selectable style={{ alignSelf: 'flex-start', fontFamily: mono, fontSize: 15, lineHeight: 22, color: c.strong, backgroundColor: 'rgba(255,255,255,0.08)', borderRadius: 4, paddingHorizontal: 6 }}>{cmd}</Text>}
+    </View>
   </View>
 );
 
@@ -125,7 +124,7 @@ export function Setup({ v }: { v: V }) {
           <Lead>Add this phone as a passkey.</Lead>
         </Brand>
         <Group>
-          <Step n={1}>In zephyr chat run <Cmd>/web enrol phone</Cmd></Step>
+          <Step n={1} cmd="/web enrol phone">In zephyr chat, run</Step>
           <Step n={2}>Type the address and code below</Step>
           <Step n={3}>Confirm with your fingerprint or face</Step>
         </Group>

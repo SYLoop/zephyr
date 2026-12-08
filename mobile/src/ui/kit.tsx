@@ -265,10 +265,14 @@ export function Sheet({ open, onClose, title, closeLabel, sub, children }: {
 }
 
 /** A row of a sheet or menu list: 52 tall, 24 inset, check at the right when selected; the ring drawn inside (the sheet clips). */
-export const SheetRow = ({ title, onPress, selected, role = 'button', label }: { title: string; onPress: () => void; selected?: boolean; role?: 'button' | 'radio'; label?: string }) => (
+export const SheetRow = ({ title, sub, onPress, selected, role = 'button', label }: { title: string; sub?: string; onPress: () => void; selected?: boolean; role?: 'button' | 'radio'; label?: string }) => (
   <Pressable accessibilityRole={role} accessibilityLabel={label ?? title} accessibilityState={{ selected, checked: role === 'radio' ? !!selected : undefined }} aria-checked={role === 'radio' ? !!selected : undefined} onPress={onPress}
-    style={(st) => [{ minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 16, paddingHorizontal: 24 }, st.pressed && { backgroundColor: c.raised }, ring(st, true)]}>
-    <Text numberOfLines={1} style={[type.row, { flex: 1, color: c.text }, selected && font('500')]}>{title}</Text>
+    style={(st) => [{ minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 16, paddingHorizontal: 24, paddingVertical: 8 }, st.pressed && { backgroundColor: c.raised }, ring(st, true)]}>
+    {/* Two lines of title, then `sub` (muted, whole): a long id's end is what tells it apart. */}
+    <View style={{ flex: 1, minWidth: 0 }}>
+      <Text numberOfLines={2} style={[type.row, { color: c.text }, selected && font('500'), wraps]}>{title}</Text>
+      {!!sub && <Text style={[type.caption, { color: c.muted }, wraps]}>{sub}</Text>}
+    </View>
     <View style={{ width: 22 }}>{selected && <Icon name="check" size={22} color={c.accent} />}</View>
   </Pressable>
 );

@@ -1,7 +1,8 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { AccessibilityInfo, Animated, FlatList, KeyboardAvoidingView, Platform, Pressable, ScrollView, Share, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { clean, notice } from '../markdown';
 import { Item, session, View as V } from '../session';
 import { c, elevation, icon, radius, type } from '../theme';
@@ -185,6 +186,26 @@ function Bubble({ item, last, busy, onEdit }: { item: Row; last?: boolean; busy?
   );
 }
 
+/** 20 of `c.bg` fading to clear over the transcript's edge (the bar's fade, DESIGN-UI.md 4.3), so text going under is not cut sharp. */
+const FADE = 20;
+function Fade({ edge }: { edge: 'top' | 'bottom' }) {
+  const id = 'chatfade' + useId().replace(/[^a-zA-Z0-9]/g, '');
+  const stops: [number, number][] = [[0, 1], [0.35, 0.75], [1, 0]];
+  return (
+    // Height 0 in the flow: it draws over the list beside it and moves nothing.
+    <View pointerEvents="none" aria-hidden importantForAccessibility="no-hide-descendants" accessibilityElementsHidden style={{ height: 0, zIndex: 1 }}>
+      <Svg width="100%" height={FADE} style={{ position: 'absolute', left: 0, right: 0, [edge]: 0 }}>
+        <Defs>
+          <LinearGradient id={id} x1="0" y1={edge === 'top' ? '0' : '1'} x2="0" y2={edge === 'top' ? '1' : '0'}>
+            {stops.map(([o, a]) => <Stop key={o} offset={o} stopColor={c.bg} stopOpacity={a} />)}
+          </LinearGradient>
+        </Defs>
+        <Rect x="0" y="0" width="100%" height={FADE} fill={`url(#${id})`} />
+      </Svg>
+    </View>
+  );
+}
+
 // Kept outside the component: Chat unmounts while another screen is shown, and a draft must survive that.
 let kept = '';
 
@@ -282,6 +303,8 @@ export function Chat({ v }: { v: V }) {
           <Chip tone="warn" icon="warn" label="Not connected; trying again" style={{ height: 32, paddingHorizontal: 14, alignSelf: 'center' }} />
         </View>
       )}
+      {/* The bar's own fade falls on the chip: the list's first line, just under it, fades in instead of being cut. */}
+      {!v.linked && !empty && <Fade edge="top" />}
       {empty ? (
         // A short screen (or large text) scrolls the greeting and suggestions instead of overlapping them.
         <ScrollView style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1, ...W }} keyboardShouldPersistTaps="handled">
@@ -336,6 +359,7 @@ export function Chat({ v }: { v: V }) {
           ListFooterComponent={busy && v.linked && v.items[v.items.length - 1]?.kind !== 'agent' ? <Typing /> : null}
         />
       )}
+      {!empty && <Fade edge="bottom" />}
       {!empty && away && (
         <View style={{ height: 0, zIndex: 1, alignItems: 'center' }}>
           {fresh ? (
