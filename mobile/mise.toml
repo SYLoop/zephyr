@@ -1,0 +1,8 @@
+# Tools for building and checking the Android app (README.md "Build (Android)", test/android/).
+# The Android SDK packages (platform 35, build-tools 35.0.0, emulator, a system image) go into
+# $ANDROID_HOME with this sdkmanager: `sdkmanager --sdk_root="$ANDROID_HOME" ...`.
+[tools]
+node = "22"
+java = "temurin-17"
+android-sdk = "24.0"
+maestro = "cli-2.13.0"
