@@ -34,12 +34,12 @@ pub const USAGE: &str = "usage: zephyr <command>   (zephyr --version: this CLI's
   alert setup TOPIC [--server URL] | check | test | off
   web setup [--yes] | enrol [NAME]   (the web app behind tailscale serve, and a passkey for a device)
   uninstall [--keep-data] [--yes]
-env: ZEPHYR_CONTAINER (default zephyr), ZEPHYR_IMAGE, ZEPHYR_REPO (default ghcr.io/yansigit/zephyr),
+env: ZEPHYR_CONTAINER (default zephyr), ZEPHYR_IMAGE, ZEPHYR_REPO (default ghcr.io/syprods/zephyr),
   ZEPHYR_SRC (for --build); data in ~/.zephyr";
 
 /// The published image's repository; images are `<repo>:<version>` (and `latest`, the newest
 /// release).
-pub const DEFAULT_REPO: &str = "ghcr.io/yansigit/zephyr";
+pub const DEFAULT_REPO: &str = "ghcr.io/syprods/zephyr";
 
 /// The image repository: `ZEPHYR_REPO` from the environment, else `ZEPHYR_BUILD_REPO` as it was
 /// when this CLI was built (so a CLI copied out of an image upgrades from where it came), else
@@ -1692,13 +1692,13 @@ mod tests {
             assert!(!package_name(bad), "{bad}");
         }
         let list = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert_eq!(DEFAULT_REPO, "ghcr.io/yansigit/zephyr");
+        assert_eq!(DEFAULT_REPO, "ghcr.io/syprods/zephyr");
         assert!(USAGE.contains(&format!("ZEPHYR_REPO (default {DEFAULT_REPO})")));
         let base = format!("{DEFAULT_REPO}:0.4.0");
         assert_eq!(local_image(&base, &[]), None);
         let tag = local_image(&base, &list(&["jq", "ffmpeg"])).unwrap();
-        // Pinned: sha256("ghcr.io/yansigit/zephyr:0.4.0\nffmpeg\njq"), so it holds across builds.
-        assert_eq!(tag, "zephyr-local:0.4.0-90531f12");
+        // Pinned: sha256("ghcr.io/syprods/zephyr:0.4.0\nffmpeg\njq"), so it holds across builds.
+        assert_eq!(tag, "zephyr-local:0.4.0-73c03636");
         assert_eq!(
             local_image(&base, &list(&["ffmpeg", "jq"])),
             Some(tag.clone())

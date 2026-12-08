@@ -16,7 +16,7 @@ A smaller image leaves the owner's provider sources out: an empty repo arg skips
 
 ```sh
 docker build -f deploy/Dockerfile --build-arg RPI_PACKAGE_REPO= --build-arg PLUGINS_REPO= \
-  -t ghcr.io/yansigit/zephyr:$(zephyr --version | cut -d' ' -f2) .   # or your ZEPHYR_REPO
+  -t ghcr.io/syprods/zephyr:$(zephyr --version | cut -d' ' -f2) .   # or your ZEPHYR_REPO
 zephyr up    # finds the image locally and runs it
 ```
 
@@ -50,10 +50,10 @@ which `deploy/bump-rpi.sh` does not move: to take a tag's security fixes, read i
 with `docker buildx imagetools inspect ubuntu:24.04 --format '{{json .Manifest.Digest}}'` and
 replace it in `deploy/Dockerfile`.
 
-Pushing a `v*` tag publishes `ghcr.io/yansigit/zephyr:<version>` (`.github/workflows/image.yml`,
+Pushing a `v*` tag publishes `ghcr.io/syprods/zephyr:<version>` (`.github/workflows/image.yml`,
 which tags `ghcr.io/<the repository it runs in>`, so a fork publishes to its own).
 
-The CLI runs and upgrades from `ghcr.io/yansigit/zephyr` unless `ZEPHYR_REPO` names another
+The CLI runs and upgrades from `ghcr.io/syprods/zephyr` unless `ZEPHYR_REPO` names another
 repository: in the environment for one shell, or at build time under its own name
 (`ZEPHYR_BUILD_REPO=… cargo install …`, or `--build-arg ZEPHYR_BUILD_REPO=…` for the image's own
 CLI), which the CLI keeps; a `ZEPHYR_REPO` exported while you build is not baked in. `ZEPHYR_IMAGE`, one

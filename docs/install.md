@@ -15,7 +15,7 @@ web app and iMessage) and `gh` signed in.
 **Get the CLI.** From a clone, `deploy/install.sh` (see [Quick start](../README.md#quick-start)), or
 `cargo install --locked --path crates/zephyr`.
 
-`deploy/install.sh` copies the CLI out of `ghcr.io/yansigit/zephyr:latest` into `~/.local/bin/zephyr` (Linux
+`deploy/install.sh` copies the CLI out of `ghcr.io/syprods/zephyr:latest` into `~/.local/bin/zephyr` (Linux
 x86_64; a failed pull logs in to ghcr.io with your `gh` token), or builds it with
 `cargo install --locked --path crates/zephyr` when the pull fails and `cargo` (1.91 or newer) is
 there; `--from-image` or `--from-source` picks one, `--no-init` stops before the wizard, and
@@ -29,7 +29,7 @@ keep `ZEPHYR_REPO` set (install.sh says so) unless that image was built with `ZE
 
 ```sh
 # Without Rust (Linux x86_64, from the public image on ghcr.io)
-docker run --rm --entrypoint cat ghcr.io/yansigit/zephyr:latest /usr/local/bin/zephyr > ~/.local/bin/zephyr && chmod +x ~/.local/bin/zephyr
+docker run --rm --entrypoint cat ghcr.io/syprods/zephyr:latest /usr/local/bin/zephyr > ~/.local/bin/zephyr && chmod +x ~/.local/bin/zephyr
 ```
 
 **Get the image.** `zephyr init` pulls `<repo>:<CLI version>` if you can read the registry.
@@ -103,8 +103,8 @@ wrong](troubleshooting.md#when-something-goes-wrong) and `zephyr uninstall [--ke
 
 | Knob | Where | Default |
 |---|---|---|
-| `ZEPHYR_REPO` | environment, at run time | the build-time value, else `ghcr.io/yansigit/zephyr` |
-| `ZEPHYR_BUILD_REPO` | environment of `cargo install`, baked into the CLI | unset: `ghcr.io/yansigit/zephyr` |
+| `ZEPHYR_REPO` | environment, at run time | the build-time value, else `ghcr.io/syprods/zephyr` |
+| `ZEPHYR_BUILD_REPO` | environment of `cargo install`, baked into the CLI | unset: `ghcr.io/syprods/zephyr` |
 | `ZEPHYR_IMAGE` | environment | unset: `<repo>:<CLI version>`. Set, one exact image, with no versioned upgrades |
 | `ZEPHYR_CONTAINER` | environment | `zephyr` |
 | `ZEPHYR_SRC` | environment, for `zephyr up --build` | the source tree the CLI was built from |
