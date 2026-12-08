@@ -1,5 +1,5 @@
 // The ceremonies of app.js (enrol(), signIn(), sign()) with the Keystore key as authenticator.
-import { Client, said } from './api';
+import { Client, answered, said } from './api';
 import { fromB64, toB64 } from './bytes';
 import * as keystore from './keystore';
 import * as store from './storage';
@@ -18,6 +18,7 @@ export async function forget(): Promise<void> {
   const id = await loadIdentity();
   if (id) await keystore.deleteKey(alias(id.host));
   await store.remove(KEY);
+  await store.remove('approved'); // Approvals' first-approval hint shows again for the next owner
 }
 
 export type Randomness = (n: number) => Uint8Array;
@@ -25,7 +26,7 @@ export type Randomness = (n: number) => Uint8Array;
 /** Enrolment: the one-time code from `/web enrol phone`, then a new hardware key as the passkey. */
 export async function enrol(client: Client, code: string, name: string, random: Randomness): Promise<Identity> {
   const start = await client.http('POST', '/api/enrol/start', { code });
-  if (!start.ok) throw { message: start.body.error };
+  if (!start.ok) throw { message: start.body?.error || answered(client.host, start.status) };
   const o = start.body.publicKey;
   // The key is made before the daemon hears of it; a refusal leaves an unused key we replace next time.
   const { x, y } = await keystore.createKey(alias(client.host));
@@ -36,7 +37,7 @@ export async function enrol(client: Client, code: string, name: string, random: 
   const done = await client.http('POST', '/api/enrol/finish', body);
   if (!done.ok) {
     await keystore.deleteKey(alias(client.host));
-    throw { message: done.body.error };
+    throw { message: done.body?.error || answered(client.host, done.status) };
   }
   const id: Identity = { host: client.host, credId: toB64(credId), userHandle: o.user?.id ?? null, counter: 0, name: done.body.name };
   await saveIdentity(id);
@@ -69,16 +70,10 @@ export function assert(client: Client, challenge: string, title: string, challen
 /** Sign-in when the cookie has lapsed. */
 export async function login(client: Client): Promise<string> {
   const start = await client.http('POST', '/api/login/start', {});
-  if (!start.ok) throw { message: start.body.error };
+  if (!start.ok) throw { message: start.body?.error || answered(client.host, start.status) };
   const body = await assert(client, start.body.publicKey.challenge, 'Sign in to zephyr', start.body.challengeId);
   const done = await client.http('POST', '/api/login/finish', body);
-  if (!done.ok) throw { message: done.body.error };
+  if (!done.ok) throw { message: done.body?.error || answered(client.host, done.status) };
   return done.body.name;
 }
 
-/** `zephyr.web_challenge` for `op`, signed: what app.js's sign() returns. */
-export async function signOp(client: Client, op: object, title: string) {
-  const made = await client.rpc('zephyr.web_challenge', op);
-  const a = await assert(client, made.publicKey.challenge, title);
-  return { challengeId: made.challengeId, assertion: a };
-}

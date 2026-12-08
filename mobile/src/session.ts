@@ -8,7 +8,8 @@ import * as passkey from './passkey';
 import * as push from './push';
 
 export type Item =
-  | { key: number; kind: 'user' | 'agent' | 'notice'; text: string; band?: string }
+  // band: a user message's channel, a notice's command (`/model x`); stopped: a reply cut short by Stop
+  | { key: number; kind: 'user' | 'agent' | 'notice'; text: string; band?: string; stopped?: boolean }
   | { key: number; kind: 'tools'; text: string };
 
 export type Phase = 'loading' | 'setup' | 'signin' | 'app';
@@ -34,6 +35,19 @@ export const textOf = (m: any): string => {
 };
 const role = (m: any): string => (m && (m.kind || m.role)) || '';
 
+/** A run's tool line: `2 tools · bash ×2`, then ` · 1.2s` (` · failed · 1.2s`) once timed, or ` · failed` untimed. */
+export function toolText(names: string[], failed: boolean, secs?: number): string {
+  const counts = new Map<string, number>();
+  for (const n of names) counts.set(n, (counts.get(n) || 0) + 1);
+  const list = Array.from(counts, ([n, k]) => (k > 1 ? `${n} ×${k}` : n)).join(', ');
+  let line = `${names.length} ${names.length === 1 ? 'tool' : 'tools'} · ${list}`;
+  if (secs !== undefined) line += ` · ${failed ? 'failed · ' : ''}${secs.toFixed(1)}s`;
+  else if (failed) line += ' · failed';
+  return clean(line);
+}
+// Commands that change the session's messages: the transcript is read again after their reply.
+const REWRITES = /^\/(undo|retry|compact)\b/;
+
 export class Session {
   view: View = { phase: 'loading', host: '', note: '', linked: false, items: [], snapshot: null, proposals: [], held: null, busy: false, pushOn: false };
   private listeners = new Set<() => void>();
@@ -41,6 +55,8 @@ export class Session {
   private key = 1;
   private live: number | null = null;
   private turn: { key: number; names: string[]; started: number; failed: boolean } | null = null;
+  private clearAtSettle = false;
+  private ran: number | null = null; // this run's last reply, marked if the run is stopped
 
   subscribe = (fn: () => void) => {
     this.listeners.add(fn);
@@ -137,28 +153,50 @@ export class Session {
   private update(key: number, text: string) {
     this.set({ items: this.view.items.map((i) => (i.key === key ? ({ ...i, text } as Item) : i)) });
   }
+  private stopped(key: number | null) {
+    if (key !== null) this.set({ items: this.view.items.map((i) => (i.key === key && i.kind === 'agent' ? { ...i, stopped: true } : i)) });
+  }
 
+  /** The session's messages as the live stream draws them: one tool line per turn (at its first call), untimed. */
   private renderHistory(messages: any[]) {
     this.live = null;
     this.turn = null;
     const items: Item[] = [];
+    let tools: { at: number; names: string[]; failed: boolean } | null = null;
+    const line = () => tools && (items[tools.at] = { key: items[tools.at].key, kind: 'tools', text: toolText(tools.names, tools.failed) });
     for (const m of messages) {
       const text = textOf(m);
-      if (role(m) === 'user') items.push({ key: this.key++, kind: 'user', text, band: m.origin?.channel || 'you' });
-      else if (role(m) === 'assistant' && text.trim()) items.push({ key: this.key++, kind: 'agent', text });
+      if (role(m) === 'user') {
+        tools = null;
+        items.push({ key: this.key++, kind: 'user', text, band: m.origin?.channel || 'you' });
+      } else if (role(m) === 'assistant') {
+        if (text.trim()) items.push({ key: this.key++, kind: 'agent', text, ...(m.stopReason === 'aborted' ? { stopped: true } : {}) });
+        const calls = Array.isArray(m.content) ? m.content.filter((p: any) => p && p.type === 'toolCall') : [];
+        if (calls.length && !tools) tools = { at: items.push({ key: this.key++, kind: 'tools', text: '' }) - 1, names: [], failed: false };
+        for (const p of calls) tools!.names.push(String(p.name || 'tool'));
+        line();
+      } else if (role(m) === 'toolResult' && m.isError && tools) {
+        tools.failed = true;
+        line();
+      }
     }
     this.set({ items });
+  }
+
+  /** `zephyr.subscribe` again on the same socket: the daemon's history replaces the transcript, and the live stream goes on. */
+  private async reread() {
+    try {
+      const sub = await this.rpc('zephyr.subscribe');
+      this.renderHistory(sub.messages || []);
+    } catch {
+      // the next reconnect reads it again
+    }
   }
 
   private toolLine(done: boolean) {
     const t = this.turn;
     if (!t) return;
-    const counts = new Map<string, number>();
-    for (const n of t.names) counts.set(n, (counts.get(n) || 0) + 1);
-    const names = Array.from(counts, ([n, k]) => (k > 1 ? `${n} ×${k}` : n)).join(', ');
-    let line = `▸ ${t.names.length} ${t.names.length === 1 ? 'tool' : 'tools'}  ${names}`;
-    if (done) line += `${t.failed ? ' ✗ ' : ' ✓ '}${((Date.now() - t.started) / 1000).toFixed(1)}s`;
-    this.update(t.key, clean(line));
+    this.update(t.key, toolText(t.names, t.failed, done ? (Date.now() - t.started) / 1000 : undefined));
   }
 
   onEvent(e: any) {
@@ -169,13 +207,18 @@ export class Session {
         if ((e.snapshot?.proposals || 0) !== before) void this.loadProposals();
         break;
       }
-      case 'zephyr_reply':
-        this.add({ kind: 'notice', text: String(e.text || ''), band: e.command });
+      case 'zephyr_reply': {
+        const n = { kind: 'notice' as const, text: String(e.text || ''), band: e.command || undefined };
+        // After /undo, /retry or /compact the shown exchange may be gone: read the history again, then the reply.
+        if (REWRITES.test(String(e.command || ''))) void this.reread().then(() => this.add(n));
+        else this.add(n);
         void this.loadProposals();
         break;
+      }
       case 'agent_start':
         this.turn = null;
         this.live = null;
+        this.ran = null;
         break;
       case 'message_start':
       case 'message_update':
@@ -187,8 +230,9 @@ export class Session {
         }
         if (role(m) !== 'assistant') break;
         const text = textOf(m);
-        if (this.live === null && text.trim()) this.live = this.add({ kind: 'agent', text });
+        if (this.live === null && text.trim()) this.live = this.ran = this.add({ kind: 'agent', text });
         else if (this.live !== null) this.update(this.live, text);
+        if (e.type === 'message_end' && m.stopReason === 'aborted') this.stopped(this.live);
         if (e.type === 'message_end') this.live = null;
         break;
       }
@@ -202,9 +246,12 @@ export class Session {
         break;
       case 'agent_settled':
       case 'agent_end':
+        if (e.aborted || e.outcome === 'aborted') this.stopped(this.ran);
+        this.ran = null;
         this.toolLine(true);
         this.turn = null;
         this.live = null;
+        if (this.clearAtSettle) this.clear();
         break;
     }
   }
@@ -221,7 +268,31 @@ export class Session {
     }
   }
 
+  /** `/new`: the daemon starts a fresh conversation (memory and rules are kept); its reply follows. */
+  async newChat(): Promise<boolean> {
+    // An empty conversation is already new: another /new would only leave an empty session behind.
+    if (this.clearAtSettle || !this.view.items.some((i) => i.kind === 'user' || i.kind === 'agent')) return true;
+    try {
+      await this.rpc('send', { sessionId: 'main', command: { type: 'prompt', content: '/new' } });
+      // Mid-run the daemon switches after the current reply, which still streams: clear at its settle.
+      if (this.view.snapshot?.run?.busy) this.clearAtSettle = true;
+      else this.clear();
+      return true;
+    } catch (e) {
+      this.add({ kind: 'notice', text: said(e) });
+      return false;
+    }
+  }
+
+  private clear() {
+    this.clearAtSettle = false;
+    this.live = null;
+    this.turn = null;
+    this.set({ items: [] });
+  }
+
   stop() {
+    if (!this.view.linked) return; // Stop is disabled offline; the banner already says so
     this.rpc('send', { sessionId: 'main', command: { type: 'abort' } }).catch((e) => this.add({ kind: 'notice', text: said(e) }));
   }
 
@@ -230,7 +301,9 @@ export class Session {
   async loadProposals() {
     try {
       const r = await this.rpc('zephyr.proposals');
-      this.set({ proposals: r.proposals || [] });
+      // Stamped on arrival, so the time left can count down between reads.
+      const receivedAt = Date.now();
+      this.set({ proposals: (r.proposals || []).map((p: Proposal) => ({ ...p, receivedAt })) });
     } catch {
       // keep what we have
     }
@@ -247,23 +320,24 @@ export class Session {
    * (BiometricPrompt per approval); deny and cancel only take away, so the cookie is enough.
    * Resolves to the daemon's reply text, and whether it was done.
    */
-  async decide(p: Proposal, verb: 'ok' | 'once' | 'no' | 'cancel'): Promise<{ ok: boolean; text: string }> {
+  async decide(p: Proposal, verb: 'ok' | 'once' | 'no' | 'cancel'): Promise<{ ok: boolean; text: string; signing?: true }> {
+    // Set while the passkey signs: a failure there is the device's, not the daemon's or the link's.
+    let signing = false;
     try {
       let params: any = { id: p.id, verb };
       if (verb === 'ok' || verb === 'once') {
-        const signed = await passkey.signOp(
-          this.client!,
-          { op: 'decide', id: p.id, verb, card_sha256: cardHash(p) },
-          `Approve #${p.id}`,
-        );
-        params = { ...params, ...signed };
+        const made = await this.client!.rpc('zephyr.web_challenge', { op: 'decide', id: p.id, verb, card_sha256: cardHash(p) });
+        signing = true;
+        const assertion = await passkey.assert(this.client!, made.publicKey.challenge, `Approve #${p.id}`);
+        signing = false;
+        params = { ...params, challengeId: made.challengeId, assertion };
       }
       const done = await this.rpc('zephyr.decide', params);
       void this.loadProposals();
       return { ok: !!done.ok, text: clean(String(done.text || (done.ok ? 'done' : ''))) };
     } catch (e: any) {
       void this.loadProposals();
-      return { ok: false, text: e?.cancelled ? 'cancelled' : clean(said(e)) };
+      return { ok: false, text: e?.cancelled ? 'cancelled' : clean(said(e)), ...(signing && { signing: true as const }) };
     }
   }
 

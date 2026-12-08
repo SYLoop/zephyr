@@ -13,6 +13,23 @@ export function cleanHost(input: string): string {
   return input.trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '').toLowerCase();
 }
 
+// Dot-separated labels of letters, digits and inner hyphens (a tailnet name or an IP), or localhost; an optional port.
+const HOST = /^(localhost|[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+)(:\d{1,5})?$/;
+
+/** What is wrong with an address the owner typed, before anything is fetched; null when it looks like a host. */
+export function checkHost(input: string): string | null {
+  const host = cleanHost(input);
+  if (!host) return 'Enter the address of your zephyr.';
+  return HOST.test(host) ? null : "That isn't an address. It looks like name.tailnet.ts.net";
+}
+
+/** The words for a request that never reached the daemon (fetch's own "Failed to fetch" / "Network request failed"). */
+export const unreachable = (host: string) => `Can't reach ${host}. Check the address and that Tailscale is on.`;
+
+/** The words for a server that answered, but not as zephyr does (an HTML page, an empty refusal); a 5xx is a proxy (tailscale serve) with no zephyr behind it. */
+export const answered = (host: string, status: number) =>
+  status >= 500 ? `${host} answered ${status}. Is zephyr running there?` : `${host} answered but isn't zephyr. Check the address.`;
+
 export class Client {
   readonly base: string;
   readonly origin: string;
@@ -43,12 +60,21 @@ export class Client {
       headers['Content-Type'] = 'application/json';
       init.body = JSON.stringify(body);
     }
-    const res = await fetch(this.base + path, init);
-    let data: any = {};
+    let res: Response;
     try {
-      data = await res.json();
+      res = await fetch(this.base + path, init);
     } catch {
-      // no body
+      throw { message: unreachable(this.host) };
+    }
+    // zephyr answers JSON or nothing at all; any other body is another server.
+    const raw = await res.text().catch(() => '');
+    let data: any = {};
+    if (raw.trim()) {
+      try {
+        data = JSON.parse(raw);
+      } catch {
+        throw { message: answered(this.host, res.status) };
+      }
     }
     return { ok: res.ok, status: res.status, body: data };
   }
@@ -139,3 +165,6 @@ export class Client {
 }
 
 export const said = (e: any): string => (e && e.message) || 'that did not work; try again';
+
+/** A line that stands alone on a screen starts with a capital ("wrong enrolment code" -> "Wrong enrolment code"). */
+export const sentence = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
