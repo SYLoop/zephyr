@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, Modal, Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { clean } from '../markdown';
 import { said } from '../api';
 import { session } from '../session';
@@ -15,6 +16,7 @@ export function ModelSheet({ open, current, onClose }: { open: boolean; current?
   const [err, setErr] = useState('');
   const slide = useRef(new Animated.Value(0)).current;
   const { height } = useWindowDimensions();
+  const bottom = useSafeAreaInsets().bottom;
   useEscape(open, onClose);
   useEffect(() => {
     if (!open) return;
@@ -42,7 +44,7 @@ export function ModelSheet({ open, current, onClose }: { open: boolean; current?
         <Animated.View
           accessibilityViewIsModal
           onAccessibilityEscape={onClose}
-          style={{ maxHeight: height * 0.7, backgroundColor: c.panel, borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingBottom: 24, transform: [{ translateY: slide.interpolate({ inputRange: [0, 1], outputRange: [height, 0] }) }] }}
+          style={{ maxHeight: height * 0.7, backgroundColor: c.panel, borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingBottom: 24 + bottom, transform: [{ translateY: slide.interpolate({ inputRange: [0, 1], outputRange: [height, 0] }) }] }}
         >
           <View style={{ alignSelf: 'center', width: 32, height: 4, borderRadius: 2, backgroundColor: c.line, marginTop: 12 }} />
           <Text accessibilityRole="header" style={[type.title, { color: c.text, paddingHorizontal: 24, paddingTop: 16, paddingBottom: 8 }]}>Model</Text>

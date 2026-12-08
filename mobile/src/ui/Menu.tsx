@@ -28,7 +28,7 @@ export function Menu({ open, paused, onClose }: { open: boolean; paused: boolean
         <View
           accessibilityViewIsModal
           onAccessibilityEscape={onClose}
-          style={{ position: 'absolute', top: 72, right: 16, minWidth: 248, paddingVertical: 8, borderRadius: 20, backgroundColor: c.raised, borderWidth: 1, borderColor: c.line, elevation: 8 }}
+          style={{ position: 'absolute', top: 72, right: 16, minWidth: 248, paddingVertical: 8, borderRadius: 20, backgroundColor: c.raised, borderWidth: 1, borderColor: 'rgba(255,255,255,0.06)', shadowColor: '#000', shadowOpacity: 0.5, shadowRadius: 16, shadowOffset: { width: 0, height: 4 }, elevation: 8 }}
         >
           {rows.map(([icon, label, cmd]) => (
             <Pressable
