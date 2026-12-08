@@ -1,5 +1,5 @@
 import React from 'react';
-import { Linking, ScrollView, Text, View } from 'react-native';
+import { Linking, Platform, ScrollView, Text, View } from 'react-native';
 import { blocks, Block, Span } from '../markdown';
 import { c, mono, type } from '../theme';
 
@@ -10,8 +10,16 @@ function Spans({ spans, style }: { spans: Span[]; style?: object }) {
   return (
     <Text style={[body, style]} selectable>
       {spans.map((sp, i) => {
-        if (sp.t === 'code') return <Text key={i} style={{ fontFamily: mono, fontSize: 15, backgroundColor: c.panel }}>{` ${sp.text} `}</Text>;
-        if (sp.t === 'bold') return <Text key={i} style={{ fontWeight: '700' }}>{sp.text}</Text>;
+        if (sp.t === 'code') {
+          // Short spans use no-break spaces so a span never splits across lines (no padding spaces).
+          const text = sp.text.length <= 24 ? sp.text.replace(/ /g, ' ') : sp.text;
+          return (
+            <Text key={i} style={[{ fontFamily: mono, fontSize: 15, backgroundColor: 'rgba(255,255,255,0.08)', borderRadius: 4 }, Platform.OS === 'web' ? { paddingHorizontal: 3 } : null]}>
+              {text}
+            </Text>
+          );
+        }
+        if (sp.t === 'bold') return <Text key={i} style={{ fontWeight: '600' }}>{sp.text}</Text>;
         if (sp.t === 'italic') return <Text key={i} style={{ fontStyle: 'italic' }}>{sp.text}</Text>;
         if (sp.t === 'strike') return <Text key={i} style={{ textDecorationLine: 'line-through' }}>{sp.text}</Text>;
         if (sp.t === 'link') {
@@ -61,12 +69,13 @@ function Table({ head, rows }: { head: Span[][]; rows: Span[][][] }) {
   );
 }
 
-function Item({ b, i }: { b: Block; i: number }) {
+function Item({ b, i, last }: { b: Block; i: number; last: boolean }) {
   switch (b.t) {
     case 'prose':
       return <Spans spans={b.spans} />;
+    // Container gap is 12: 4 above makes 16 above the heading; -8 below makes 4 below it.
     case 'heading':
-      return <Spans spans={b.spans} style={{ ...(b.level === 1 ? type.h1 : type.h2), ...(b.level === 3 ? { fontSize: 17, lineHeight: 26 } : null), fontWeight: '700', marginTop: i === 0 ? 0 : 6 }} />;
+      return <Spans spans={b.spans} style={{ ...(b.level === 1 ? type.h1 : type.h2), ...(b.level === 3 ? { fontSize: 17, lineHeight: 26 } : null), fontWeight: '700', marginTop: i === 0 ? 0 : 4, marginBottom: last ? 0 : -8 }} />;
     case 'list':
       return (
         <View style={{ gap: 8 }}>
@@ -99,9 +108,10 @@ function Item({ b, i }: { b: Block; i: number }) {
 
 /** Agent text: headings, lists, quotes, rules, tables, code and inline styles. Never HTML. */
 export function Markdown({ text }: { text: string }) {
+  const bs = blocks(text);
   return (
     <View style={{ gap: 12 }}>
-      {blocks(text).map((b, i) => <Item key={i} b={b} i={i} />)}
+      {bs.map((b, i) => <Item key={i} b={b} i={i} last={i === bs.length - 1} />)}
     </View>
   );
 }
