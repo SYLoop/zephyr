@@ -1,7 +1,8 @@
-import React, { useEffect } from 'react';
-import { Alert, Modal, Platform, Pressable, Text, View } from 'react-native';
+import React, { useEffect, useRef } from 'react';
+import { Alert, Animated, Modal, Platform, Pressable, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { session } from '../session';
-import { c, elevation, TARGET, type } from '../theme';
+import { BAR, c, elevation, motion, type } from '../theme';
 import { Icon, IconName } from './icons';
 
 /** Escape closes it in the browser build, as back does on Android (Modal's onRequestClose). */
@@ -28,6 +29,15 @@ export function Layer({ open, onClose, children }: { open: boolean; onClose: () 
 /** The `More options` popover, anchored under the top bar's right edge. */
 export function Menu({ open, paused, onClose }: { open: boolean; paused: boolean; onClose: () => void }) {
   useEscape(open, onClose);
+  // shortcut: Android's non-translucent Modal already starts under the status bar; recheck if the app goes edge-to-edge.
+  const inset = useSafeAreaInsets().top;
+  const top = Platform.OS === 'android' ? 0 : inset;
+  const show = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    if (!open) return;
+    show.setValue(0);
+    Animated.timing(show, { toValue: 1, duration: motion.fast, useNativeDriver: Platform.OS !== 'web' }).start();
+  }, [open, show]);
   const rows: [IconName, string, string][] = [
     ['compact', 'Compact conversation', '/compact'],
     paused ? ['play', 'Resume zephyr', '/resume'] : ['pause', 'Pause zephyr', '/pause'],
@@ -45,14 +55,19 @@ export function Menu({ open, paused, onClose }: { open: boolean; paused: boolean
   return (
     <Layer open={open} onClose={onClose}>
       <Pressable accessibilityLabel="Close options" onPress={onClose} style={{ flex: 1 }}>
-        <View
+        <Animated.View
           accessibilityViewIsModal
           onAccessibilityEscape={onClose}
-          style={{ position: 'absolute', top: 72, right: 16, minWidth: 248, paddingVertical: 8, borderRadius: 20, backgroundColor: c.raised, borderWidth: 1, borderColor: c.rim, borderTopColor: c.rimTop, ...elevation.menu }}
+          style={{
+            position: 'absolute', top: top + BAR + 4, right: 16, minWidth: 240, paddingVertical: 6, borderRadius: 20,
+            backgroundColor: c.raised, borderWidth: 1, borderColor: c.rim, borderTopColor: c.rimTop, ...elevation.menu,
+            // grows out of the More options button: fade and scale from the top-right corner
+            opacity: show, transformOrigin: 'top right', transform: [{ scale: show.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1] }) }],
+          }}
         >
           {rows.map(([icon, label, cmd]) => (
             <React.Fragment key={cmd}>
-            {cmd === '/undo' && <View style={{ height: 1, backgroundColor: c.line, marginVertical: 4 }} />}
+            {cmd === '/undo' && <View style={{ height: 6, marginVertical: 6, backgroundColor: c.pressed }} />}
             <Pressable
               accessibilityRole="menuitem"
               accessibilityLabel={label}
@@ -61,14 +76,14 @@ export function Menu({ open, paused, onClose }: { open: boolean; paused: boolean
                 if (cmd === '/undo') undo();
                 else run(cmd);
               }}
-              style={({ pressed }) => ({ minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 18, backgroundColor: pressed ? c.pressed : 'transparent', minWidth: TARGET })}
+              style={({ pressed }) => ({ height: 48, flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 18, backgroundColor: pressed ? c.pressed : 'transparent' })}
             >
               <Icon name={icon} size={20} />
               <Text style={[type.row, { color: c.text }]}>{label}</Text>
             </Pressable>
             </React.Fragment>
           ))}
-        </View>
+        </Animated.View>
       </Pressable>
     </Layer>
   );

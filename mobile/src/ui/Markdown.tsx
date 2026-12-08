@@ -4,9 +4,11 @@ import * as Clipboard from 'expo-clipboard';
 import { blocks, Block, Span } from '../markdown';
 import { c, font, mono, radius, type } from '../theme';
 import { Icon } from './icons';
+import { ring } from './kit';
 
 const host = (url: string) => url.replace(/^https?:\/\//, '').split(/[/?#]/)[0];
-const body = { ...type.body, color: c.text };
+// Replies run at 17/24, not body's 26: measured against the reference's denser rhythm (Hangul and Latin alike).
+const body = { ...type.body, lineHeight: 24, color: c.text };
 
 function Spans({ spans, style }: { spans: Span[]; style?: object }) {
   return (
@@ -26,16 +28,17 @@ function Spans({ spans, style }: { spans: Span[]; style?: object }) {
         if (sp.t === 'strike') return <Text key={i} style={{ textDecorationLine: 'line-through' }}>{sp.text}</Text>;
         if (sp.t === 'link') {
           return (
-            <Text
-              key={i}
-              accessibilityRole="link"
-              style={{ color: c.accent, textDecorationLine: 'underline', textDecorationStyle: 'dotted', textDecorationColor: c.accent }}
-              onPress={() => void Linking.openURL(sp.href!)}
-            >
-              {sp.text}
-              {/* A label can name another site than its link opens: show where it goes. */}
-              {sp.text === sp.href ? null : <Text style={{ color: c.muted, textDecorationLine: 'none' }}>{` (${host(sp.href!)})`}</Text>}
-            </Text>
+            <React.Fragment key={i}>
+              <Text
+                accessibilityRole="link"
+                style={{ color: c.accent, textDecorationLine: 'underline', textDecorationStyle: 'dotted', textDecorationColor: c.accent }}
+                onPress={() => void Linking.openURL(sp.href!)}
+              >
+                {sp.text}
+              </Text>
+              {/* A label can name another site than its link opens: show where it goes (outside the link, so not underlined). */}
+              {sp.text === sp.href ? null : <Text style={{ color: c.muted }}>{` (${host(sp.href!)})`}</Text>}
+            </React.Fragment>
           );
         }
         return <Text key={i}>{sp.text}</Text>;
@@ -46,8 +49,8 @@ function Spans({ spans, style }: { spans: Span[]; style?: object }) {
 
 const IND = 28; // hanging indent: marker column width, dp
 
-function Bullet({ level, n }: { level: number; n?: number }) {
-  const box = { width: IND, height: body.lineHeight, justifyContent: 'center' as const, alignItems: 'flex-start' as const };
+function Bullet({ level, n, w = IND }: { level: number; n?: number; w?: number }) {
+  const box = { width: w, height: body.lineHeight, justifyContent: 'center' as const, alignItems: 'flex-start' as const };
   if (n !== undefined) return <View style={box}><Text style={[body, { color: c.muted, fontVariant: ['tabular-nums'] }]}>{`${n}.`}</Text></View>;
   // Level 0: a 7 dp ring; deeper: a 5 dp dot. Both 3 dp in from the text edge, centred on the first line.
   const ring = level === 0 ? { width: 7, height: 7, borderWidth: 1.5, borderColor: c.text } : { width: 5, height: 5, backgroundColor: c.text, marginLeft: 1 };
@@ -79,17 +82,20 @@ function Item({ b, i, last }: { b: Block; i: number; last: boolean }) {
     // Container gap is 14: +8 above makes 22 above a heading; -8 below makes 6 below it.
     case 'heading':
       return <Spans spans={b.spans} style={{ ...(b.level === 1 ? type.headline : b.level === 2 ? type.h2 : type.h3), color: c.strong, marginTop: i === 0 ? 0 : 8, marginBottom: last ? 0 : -8 }} />;
-    case 'list':
+    case 'list': {
+      // `10.` does not fit the 28 column: a list that counts past 9 gets a wider one.
+      const w = b.items.some((it) => (it.n ?? 0) >= 10) ? 36 : IND;
       return (
         <View style={{ gap: 8 }}>
           {b.items.map((it, k) => (
             <View key={k} style={{ flexDirection: 'row', paddingLeft: it.level * IND }}>
-              <Bullet level={it.level} n={it.n} />
+              <Bullet level={it.level} n={it.n} w={w} />
               <View style={{ flex: 1 }}><Spans spans={it.spans} /></View>
             </View>
           ))}
         </View>
       );
+    }
     case 'quote':
       return (
         <View style={{ borderLeftWidth: 3, borderLeftColor: c.raised, paddingLeft: 14 }}>
@@ -125,14 +131,17 @@ function CodeBlock({ text }: { text: string }) {
       <ScrollView horizontal contentContainerStyle={{ paddingVertical: 14, paddingLeft: 16, paddingRight: 48 }}>
         <Text selectable style={{ color: c.text, fontFamily: mono, fontSize: 14, lineHeight: 21 }}>{text}</Text>
       </ScrollView>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Copy code"
-        onPress={copy}
-        style={({ pressed }) => ({ position: 'absolute', top: 4, right: 4, width: 40, height: 40, borderRadius: 20, backgroundColor: pressed ? c.pressed : 'transparent', alignItems: 'center', justifyContent: 'center' })}
-      >
-        <Icon name={copied ? 'check' : 'copy'} size={16} color={c.muted} />
-      </Pressable>
+      {/* The right 48 is the block's own fill, so code scrolled sideways passes under the button. */}
+      <View style={{ position: 'absolute', top: 0, right: 0, bottom: 0, width: 48, backgroundColor: c.panel }}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Copy code"
+          onPress={copy}
+          style={(st) => [{ position: 'absolute', top: 4, right: 4, width: 40, height: 40, borderRadius: 20, backgroundColor: st.pressed ? c.pressed : 'transparent', alignItems: 'center', justifyContent: 'center' }, ring(st)]}
+        >
+          <Icon name={copied ? 'check' : 'copy'} size={16} color={c.muted} />
+        </Pressable>
+      </View>
       {copied ? (
         <Text accessibilityLiveRegion="polite" style={{ position: 'absolute', width: 1, height: 1, opacity: 0, overflow: 'hidden' }}>Copied</Text>
       ) : null}

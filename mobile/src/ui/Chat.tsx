@@ -7,7 +7,7 @@ import { Item, session, View as V } from '../session';
 import { c, elevation, radius, type } from '../theme';
 import { Markdown } from './Markdown';
 import { Glow, Icon, IconName, Mark } from './icons';
-import { Chip, IconButton } from './kit';
+import { Chip, IconButton, ring } from './kit';
 
 export function statusText(snap: any, now = Date.now()): string {
   const run = (snap && snap.run) || {};
@@ -46,7 +46,7 @@ function useCopy(text: string) {
 function UserActions({ text, onEdit }: { text: string; onEdit: (t: string) => void }) {
   const { copied, copy } = useCopy(text);
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 2, marginRight: -12 }}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 2, marginRight: -15 }}>
       {iconButton('Edit last message', 'edit', () => onEdit(text), c.muted)}
       {iconButton('Copy message', copied ? 'check' : 'copy', () => void copy(), c.muted)}
     </View>
@@ -60,7 +60,8 @@ function Actions({ text, last, busy }: { text: string; last: boolean; busy: bool
     try { await Share.share({ message: text }); } catch { /* dismissed */ }
   };
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 6, marginBottom: 12, marginLeft: -12 }}>
+    // −15, not −12: the glyphs' ink starts 3 inside their 20 box, and the ink is what lines up with the text.
+    <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 8, marginBottom: 12, marginLeft: -15 }}>
       {iconButton('Copy reply', copied ? 'check' : 'copy', () => void copy())}
       {iconButton('Share reply', 'share', () => void share())}
       {last && !busy && iconButton('Retry', 'retry', () => void session.send('/retry'))}
@@ -86,6 +87,17 @@ function Typing() {
   );
 }
 
+// session.ts writes `▸ 2 tools  bash ×2 ✓ 1.2s`; the icon replaces the glyph and dots replace the marks.
+const toolText = (t: string) =>
+  t.replace(/^▸\s*/, '').replace(/ {2,}/, ' · ').replace(/ ✓ /, ' · ').replace(/ ✗ /, ' · failed · ');
+
+// `/undo done` beside a `/undo` chip reads `done`: the chip already names the command.
+const noticeText = (item: { text: string; band?: string }) => {
+  const t = clean(item.text).replace(/^\[zephyr\] /, '');
+  const band = item.band ? clean(item.band) : '';
+  return band && t.startsWith(band + ' ') ? t.slice(band.length + 1) : t;
+};
+
 function Bubble({ item, last, busy, onEdit }: { item: Item; last?: boolean; busy?: boolean; onEdit?: (t: string) => void }) {
   if (item.kind === 'user') {
     const band = item.band && item.band !== 'web' && item.band !== 'you' ? item.band : '';
@@ -103,7 +115,7 @@ function Bubble({ item, last, busy, onEdit }: { item: Item; last?: boolean; busy
     return (
       <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10, marginVertical: 8 }}>
         {item.band ? <Chip label={clean(item.band)} style={{ marginTop: -2 }} /> : null}
-        <Text selectable style={[type.small, { color: c.muted, flexShrink: 1 }]}>{clean(item.text).replace(/^\[zephyr\] /, '')}</Text>
+        <Text selectable style={[type.small, { color: c.muted, flexShrink: 1 }]}>{noticeText(item)}</Text>
       </View>
     );
   }
@@ -111,7 +123,7 @@ function Bubble({ item, last, busy, onEdit }: { item: Item; last?: boolean; busy
     return (
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 14 }}>
         <Icon name="activity" size={14} color={c.muted} />
-        <Text style={[type.caption, { color: c.muted, flexShrink: 1 }]}>{clean(item.text)}</Text>
+        <Text style={[type.caption, { color: c.muted, flexShrink: 1 }]}>{toolText(clean(item.text))}</Text>
       </View>
     );
   }
@@ -210,7 +222,7 @@ export function Chat({ v }: { v: V }) {
                 accessibilityRole="button"
                 accessibilityLabel={text}
                 onPress={() => { setDraft(text); input.current?.focus(); }}
-                style={({ pressed }) => ({ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 16, opacity: pressed ? 0.6 : 1 })}
+                style={(st) => [{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 16, opacity: st.pressed ? 0.6 : 1 }, ring(st)]}
               >
                 <Icon name={icon} size={22} color={c.text} />
                 <Text style={[type.row, { color: c.text, flexShrink: 1 }]}>{text}</Text>
@@ -249,7 +261,7 @@ export function Chat({ v }: { v: V }) {
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: c.warnSoft, borderRadius: radius.card, paddingVertical: 6, paddingLeft: 16, paddingRight: 6, marginHorizontal: 20, marginBottom: 4, ...W, width: undefined }}>
           <Icon name="pause" size={18} color={c.warn} />
           <Text style={[type.small, { color: c.warn, flex: 1 }]}>zephyr is paused; messages wait until you resume.</Text>
-          <Pressable accessibilityRole="button" accessibilityLabel="Resume zephyr" onPress={() => void session.send('/resume')} style={({ pressed }) => ({ minHeight: 44, paddingHorizontal: 14, borderRadius: radius.pill, justifyContent: 'center', backgroundColor: pressed ? 'rgba(255,184,107,0.24)' : 'transparent' })}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Resume zephyr" onPress={() => void session.send('/resume')} style={(st) => [{ minHeight: 44, paddingHorizontal: 14, borderRadius: radius.pill, justifyContent: 'center', backgroundColor: st.pressed ? 'rgba(255,184,107,0.24)' : 'transparent' }, ring(st)]}>
             <Text style={[type.label, { fontSize: 15, color: c.warn }]}>Resume</Text>
           </Pressable>
         </View>
@@ -280,7 +292,7 @@ export function Chat({ v }: { v: V }) {
         <View style={{ alignSelf: inputH > 56 ? 'flex-end' : 'center', flexDirection: 'row', gap: 8 }}>
         {busy && (
           <Pressable accessibilityRole="button" accessibilityLabel={stopping ? 'Stopping' : 'Stop the agent'} disabled={stopping} onPress={() => { setStopping(true); session.stop(); }}
-            style={({ pressed }) => ({ width: 44, height: 44, borderRadius: 22, backgroundColor: c.strong, justifyContent: 'center', alignItems: 'center', opacity: stopping ? 0.5 : pressed ? 0.8 : 1 })}>
+            style={(st) => [{ width: 44, height: 44, borderRadius: 22, backgroundColor: c.strong, justifyContent: 'center', alignItems: 'center', opacity: stopping ? 0.5 : st.pressed ? 0.8 : 1 }, ring(st)]}>
             <Icon name="stop" size={14} color={c.bg} />
           </Pressable>
         )}
