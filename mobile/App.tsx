@@ -5,9 +5,12 @@ import { Platform, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import * as push from './src/push';
 import { session } from './src/session';
+import * as store from './src/storage';
 import { c } from './src/theme';
 import { Shell } from './src/ui/Shell';
 import { SignIn, Setup } from './src/ui/Setup';
+
+let lastHandled = '';
 
 function useResponses() {
   useEffect(() => {
@@ -15,6 +18,11 @@ function useResponses() {
     const handle = async (r: Notifications.NotificationResponse | null) => {
       const id = Number((r?.notification.request.content.data as { id?: number } | undefined)?.id);
       if (!r || !id) return;
+      // The last response is returned again on every launch: handle each notification once.
+      const nid = r.notification.request.identifier + ':' + r.actionIdentifier;
+      if (nid === lastHandled || nid === (await store.load('lastNotif').catch(() => null))) return;
+      lastHandled = nid;
+      void store.save('lastNotif', nid).catch(() => null);
       const action = r.actionIdentifier;
       // Like sw.js: a button decides through the cookie; if the daemon refuses, show the card.
       if ((action === 'ok' || action === 'no') && (await session.quick(id, action))) return;

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ScrollView, View } from 'react-native';
+import { RefreshControl, ScrollView, View } from 'react-native';
 import { Proposal, firstLine } from '../card';
 import { clean } from '../markdown';
 import { said } from '../api';
@@ -7,7 +7,7 @@ import { session, View as V } from '../session';
 import { c } from '../theme';
 import { Button, Group, Heading, Muted, Note, Row } from './kit';
 
-const clock = (unix: number) => new Date(unix * 1000).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+import { clock } from './Approvals';
 
 type Entry = { line: string; kind?: string };
 
@@ -26,13 +26,14 @@ export function Activity({ v }: { v: V }) {
       setNote(e?.code === -32601 ? '' : clean(said(e)));
     }
   }, []);
+  const [refreshing, setRefreshing] = useState(false);
   useEffect(() => {
     if (v.linked) void load();
   }, [v.linked, load]);
   const scheduled = v.proposals.filter((p: Proposal) => p.status === 'scheduled');
   const jobs: any[] = v.snapshot?.jobs || [];
   return (
-    <ScrollView contentContainerStyle={{ padding: 16, paddingTop: 0, paddingBottom: 32 }}>
+    <ScrollView refreshControl={<RefreshControl refreshing={refreshing} tintColor={c.accent} onRefresh={() => { setRefreshing(true); void Promise.all([load(), session.loadProposals()]).finally(() => setRefreshing(false)); }} />} contentContainerStyle={{ padding: 16, paddingTop: 0, paddingBottom: 32 }}>
       <Heading>Upcoming</Heading>
       {scheduled.length + jobs.length === 0 ? (
         <Muted style={{ marginLeft: 16 }}>nothing is scheduled</Muted>

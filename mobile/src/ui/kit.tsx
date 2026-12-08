@@ -71,12 +71,12 @@ export const Group = ({ children }: { children: React.ReactNode }) => {
 export const Heading = ({ children }: { children: string }) => <Text accessibilityRole="header" style={s.h}>{children}</Text>;
 
 export const s = StyleSheet.create({
-  btn: { height: 48, minWidth: 48, paddingHorizontal: 20, flexDirection: 'row', gap: 8, justifyContent: 'center', alignItems: 'center', backgroundColor: c.panel, borderRadius: radius.pill },
+  btn: { minHeight: 48, minWidth: 48, paddingHorizontal: 20, flexDirection: 'row', gap: 8, justifyContent: 'center', alignItems: 'center', backgroundColor: c.panel, borderRadius: radius.pill },
   primary: { backgroundColor: c.accent },
   btnText: { color: c.text, fontSize: 16, fontWeight: '500' },
   row: { minHeight: 56, paddingVertical: 12, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 14 },
   group: { backgroundColor: c.panel, borderRadius: radius.card, overflow: 'hidden' },
-  input: { height: 52, backgroundColor: c.panel, borderRadius: 14, paddingHorizontal: 16, color: c.text, fontSize: 16 },
+  input: { minHeight: 52, backgroundColor: c.panel, borderRadius: 14, paddingHorizontal: 16, color: c.text, fontSize: 16 },
   h: { color: c.muted, fontSize: 13, lineHeight: 18, fontWeight: '500', marginTop: 28, marginBottom: 8, marginLeft: 16 },
   text: { color: c.text, fontSize: 16, lineHeight: 23 },
 });

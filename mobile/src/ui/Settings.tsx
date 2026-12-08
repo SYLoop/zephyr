@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Alert, Platform, ScrollView, View } from 'react-native';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Alert, Platform, RefreshControl, ScrollView, View } from 'react-native';
 import { said } from '../api';
 import { availability } from '../keystore';
 import { clean } from '../markdown';
@@ -24,13 +24,17 @@ export function Settings({ v }: { v: V }) {
   const [settings, setSettings] = useState<any>(null);
   const [note, setNote] = useState('');
   const [pushNote, setPushNote] = useState('');
+  const load = useCallback(
+    () => session.rpc('zephyr.settings').then((r) => { setSettings(r); setNote(''); }, (e) => setNote(clean(said(e)))),
+    [],
+  );
+  const [refreshing, setRefreshing] = useState(false);
   useEffect(() => {
-    if (!v.linked) return;
-    session.rpc('zephyr.settings').then((r) => setSettings(r), (e) => setNote(clean(said(e))));
-  }, [v.linked]);
+    if (v.linked) void load();
+  }, [v.linked, load]);
   const built = pushBuilt();
   return (
-    <ScrollView contentContainerStyle={{ padding: 16, paddingTop: 0, paddingBottom: 32 }}>
+    <ScrollView refreshControl={<RefreshControl refreshing={refreshing} tintColor={c.accent} onRefresh={() => { setRefreshing(true); void load().finally(() => setRefreshing(false)); }} />} contentContainerStyle={{ padding: 16, paddingTop: 0, paddingBottom: 32 }}>
       <Heading>This phone</Heading>
       <Group>
         <Row icon="phone" title="zephyr" subtitle={`${v.host} · ${v.linked ? 'connected' : 'not connected'}`} />
@@ -54,7 +58,7 @@ export function Settings({ v }: { v: V }) {
           <Row icon="trash" iconColor={c.danger} titleColor={c.danger} title="Forget this phone" label="Forget this phone" onPress={forget} />
         </Group>
       </View>
-      <Muted style={{ marginTop: 8, marginLeft: 16 }}>Sign out ends this session; you sign in again with the same passkey. Forgetting deletes this phone's key: to also remove it from zephyr, run /web rm NAME in zephyr chat.</Muted>
+      <Muted style={{ marginTop: 8, marginLeft: 16 }}>Sign out ends this session; it turns notifications off, so turn them on again after you sign in with the same passkey. Forgetting deletes this phone's key: to also remove it from zephyr, run /web rm NAME in zephyr chat.</Muted>
       <Note>{note}</Note>
       {(settings?.sections || []).map((sec: any) => (
         <View key={sec.name}>
