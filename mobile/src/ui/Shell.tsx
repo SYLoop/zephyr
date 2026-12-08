@@ -1,14 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, Animated, BackHandler, findNodeHandle, Keyboard, Platform, Pressable, Text, useWindowDimensions, View } from 'react-native';
+import { AccessibilityInfo, Animated, BackHandler, findNodeHandle, Keyboard, Platform, Pressable, ScrollView, Text, useWindowDimensions, View, ViewStyle } from 'react-native';
 import { clean } from '../markdown';
 import { session, View as V } from '../session';
-import { BAR, c, font, radius, type } from '../theme';
+import { BAR, c, font, radius, space, type } from '../theme';
 import { Activity } from './Activity';
 import { Approvals, waiting } from './Approvals';
 import { Chat, statusText } from './Chat';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { Badge, Icon, IconName, Mark } from './icons';
-import { IconButton, Pill } from './kit';
+import { IconButton, Pill, ring } from './kit';
 import { Menu } from './Menu';
 import { ModelSheet } from './ModelSheet';
 import { Settings } from './Settings';
@@ -16,11 +16,19 @@ import { Settings } from './Settings';
 type Screen = 'chat' | 'approvals' | 'activity' | 'settings';
 const NAMES: Record<Screen, string> = { chat: 'Chat', approvals: 'Approvals', activity: 'Activity', settings: 'Settings' };
 
-const round = { width: 44, height: 44, borderRadius: 22, justifyContent: 'center' as const, alignItems: 'center' as const };
+const round: ViewStyle = { width: 44, height: 44, borderRadius: 22, justifyContent: 'center', alignItems: 'center' };
 // The top bar's filled round buttons: panel with a lit 1 dp rim (DESIGN-UI.md "Top bar").
-const fill = { backgroundColor: c.panel, borderWidth: 1, borderColor: c.rim, borderTopColor: c.rimTop };
+const fill: ViewStyle = { borderWidth: 1, borderColor: c.rim, borderTopColor: c.rimTop };
 const dim = ({ pressed }: { pressed: boolean }) => ({ opacity: pressed ? 0.6 : 1 });
-const when = (unix: number) => new Date(unix * 1000).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+// A drawer entry (New chat, the tabs): 48 tall, 8 from the edges, icon at x 24, text at x 60.
+const entry: ViewStyle = { minHeight: 48, marginHorizontal: 8, paddingHorizontal: 16, gap: 14, flexDirection: 'row', alignItems: 'center', borderRadius: radius.pill };
+/** Today's time alone, else the weekday too; `soon` when the daemon gave none. */
+const when = (unix?: number) => {
+  if (!unix) return 'soon';
+  const d = new Date(unix * 1000);
+  const t = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  return d.toDateString() === new Date().toDateString() ? t : d.toLocaleDateString([], { weekday: 'short' }) + ' ' + t;
+};
 
 /** Shown beside the title on screens other than Chat while the agent works. */
 function Pulse() {
@@ -102,11 +110,10 @@ export function Shell({ v }: { v: V }) {
   const upcoming: { key: string; name: string; at?: number }[] = [
     ...sched.map((p) => ({ key: 'p' + p.id, name: clean(p.summary || `#${p.id}`), at: p.due_at })),
     ...(v.snapshot?.jobs || []).map((j: any, i: number) => ({ key: 'j' + i, name: clean(String(j.name)), at: j.next_unix })),
-  ].slice(0, 5);
+  ].sort((a, b) => (a.at ?? 0) - (b.at ?? 0)).slice(0, 5);
   const entries: [Screen, IconName, string][] = [['chat', 'chat', 'Chat'], ['approvals', 'approvals', n ? `Approvals (${n})` : 'Approvals'], ['activity', 'activity', 'Activity']];
   const host = clean(v.host);
   const letter = /^\p{L}/u.test(host) ? host[0].toUpperCase() : '';
-  const tint = 'rgba(124,196,255,0.12)';
 
   return (
     <View style={{ flex: 1 }}>
@@ -122,9 +129,9 @@ export function Shell({ v }: { v: V }) {
       </Svg>
       <View importantForAccessibility={shown ? 'no-hide-descendants' : 'auto'} style={{ flexDirection: 'row', alignItems: 'center', minHeight: BAR, paddingHorizontal: 16, gap: 8 }}>
         <IconButton variant="filled" name="menu" label="Open menu" onPress={() => { Keyboard.dismiss(); setOpen(true); }} />
-        <View style={{ flex: 1, minWidth: 0, paddingLeft: 8 }}>
+        <View style={{ flex: 1, minWidth: 0, paddingLeft: 8, justifyContent: 'center' }}>
           {screen === 'chat' ? (
-            <Pressable accessibilityRole="button" accessibilityLabel="Choose model" onPress={() => setSheet(true)} style={(p) => [{ flexDirection: 'row', alignItems: 'center', gap: 4 }, dim(p)]}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Choose model" onPress={() => setSheet(true)} style={(p) => [{ flexDirection: 'row', alignItems: 'center', gap: 4, alignSelf: 'flex-start', maxWidth: '100%' }, dim(p), ring(p)]}>
               <Text numberOfLines={1} style={[type.title, { color: c.strong, flexShrink: 1, minWidth: 0 }]}>
                 zephyr{model ? <Text style={[font('400'), { color: c.muted }]}>{' ' + model}</Text> : null}
               </Text>
@@ -140,28 +147,26 @@ export function Shell({ v }: { v: V }) {
           )}
           {/* Minimum height, so a longer status never moves the bar; other screens have no line, so the title centres on the button. */}
           {screen === 'chat' && (
-          <View style={{ minHeight: 18, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: busy ? c.accent : v.linked ? c.faint : c.warn }} />
-              <>
-                <Text accessibilityLabel={'status: ' + full + (paused ? ', paused' : '')} numberOfLines={1} style={[type.caption, { color: c.muted, flexShrink: 1 }]}>{status}</Text>
-                {/* Announces a change of state only: the timer in the line above changes every second. */}
-                <Text accessibilityLiveRegion="polite" style={{ position: 'absolute', width: 1, height: 1, opacity: 0 }}>{(v.snapshot?.run?.busy ? 'working' : 'idle') + (n ? `, ${n} waiting for approval` : '')}</Text>
-                {paused ? <Text style={[type.micro, { color: c.warn, backgroundColor: c.warnSoft, borderRadius: 9, paddingVertical: 2, paddingHorizontal: 8, overflow: 'hidden' }]}>paused</Text> : null}
-              </>
-          </View>
+            <View style={{ minHeight: 18, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: busy ? c.accent : v.linked ? c.faint : c.warn }} />
+              <Text accessibilityLabel={'status: ' + full + (paused ? ', paused' : '')} numberOfLines={1} style={[type.caption, { color: c.muted, flexShrink: 1 }]}>{status}</Text>
+              {/* Announces a change of state only: the timer in the line above changes every second. */}
+              <Text accessibilityLiveRegion="polite" style={{ position: 'absolute', width: 1, height: 1, opacity: 0 }}>{(busy ? 'working' : 'idle') + (n ? `, ${n} waiting for approval` : '')}</Text>
+              {paused ? <Text style={[type.micro, { color: c.warn, backgroundColor: c.warnSoft, borderRadius: 9, paddingVertical: 2, paddingHorizontal: 8, overflow: 'hidden' }]}>paused</Text> : null}
+            </View>
           )}
         </View>
         {n > 0 && screen !== 'approvals' && (
-          <Pressable accessibilityRole="button" accessibilityLabel={`Approvals, ${n} waiting`} onPress={() => setScreen('approvals')} style={(p) => [round, fill, dim(p), { flexShrink: 0 }]}>
+          <Pressable accessibilityRole="button" accessibilityLabel={`Approvals, ${n} waiting`} onPress={() => setScreen('approvals')} style={(p) => [round, fill, { backgroundColor: p.pressed ? c.raised : c.panel, flexShrink: 0 }, ring(p)]}>
             <Badge n={n} />
           </Pressable>
         )}
         {screen === 'chat' && (
           <Pill style={{ flexShrink: 0 }}>
-            <Pressable accessibilityRole="button" accessibilityLabel="New chat" onPress={() => void session.newChat()} style={({ pressed }) => [{ width: 50, height: 42, justifyContent: 'center', alignItems: 'center', paddingLeft: 4 }, pressed && { backgroundColor: c.raised }]}>
+            <Pressable accessibilityRole="button" accessibilityLabel="New chat" onPress={() => void session.newChat()} style={(p) => [{ width: 50, height: 42, justifyContent: 'center', alignItems: 'center', paddingLeft: 4 }, p.pressed && { backgroundColor: c.raised }, ring(p)]}>
               <Icon name="edit" size={22} />
             </Pressable>
-            <Pressable accessibilityRole="button" accessibilityLabel="More options" onPress={() => setMenu(true)} style={({ pressed }) => [{ width: 50, height: 42, justifyContent: 'center', alignItems: 'center', paddingRight: 4 }, pressed && { backgroundColor: c.raised }]}>
+            <Pressable accessibilityRole="button" accessibilityLabel="More options" onPress={() => setMenu(true)} style={(p) => [{ width: 50, height: 42, justifyContent: 'center', alignItems: 'center', paddingRight: 4 }, p.pressed && { backgroundColor: c.raised }, ring(p)]}>
               <Icon name="more" size={22} />
             </Pressable>
           </Pill>
@@ -180,64 +185,80 @@ export function Shell({ v }: { v: V }) {
         <Animated.View
           accessibilityViewIsModal
           onAccessibilityEscape={() => setOpen(false)}
-          style={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, backgroundColor: c.drawer, paddingHorizontal: 8, transform: [{ translateX: slide.interpolate({ inputRange: [0, 1], outputRange: [-width, 0] }) }] }}
+          style={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, zIndex: 2, backgroundColor: c.drawer, transform: [{ translateX: slide.interpolate({ inputRange: [0, 1], outputRange: [-width, 0] }) }] }}
         >
-          <View style={{ minHeight: 64, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingLeft: 16 }}>
-            <Text style={[type.title, { color: c.text }]}>zephyr</Text>
-            <Pressable accessibilityRole="button" accessibilityLabel="Close menu" onPress={() => setOpen(false)} style={(p) => [round, fill, dim(p)]}>
-              <Icon name="close" />
-            </Pressable>
+          <View style={{ height: BAR, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingLeft: 24, paddingRight: space.bar }}>
+            <Text accessibilityRole="header" numberOfLines={1} style={[type.title, { color: c.strong }]}>zephyr</Text>
+            <IconButton variant="filled" name="close" label="Close menu" onPress={() => setOpen(false)} />
           </View>
           <Pressable
             ref={first}
             accessibilityRole="button"
             accessibilityLabel="New chat"
             onPress={fresh}
-            style={(p) => [{ minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 16, paddingHorizontal: 16, borderRadius: radius.pill, backgroundColor: c.panel }, dim(p)]}
+            style={(st) => [entry, { marginTop: 4, backgroundColor: st.pressed ? c.panel : c.sunken }, ring(st)]}
           >
-            <Icon name="edit" size={22} />
+            <Icon name="edit" size={22} color={c.text} />
             <Text style={[type.row, { color: c.text }]}>New chat</Text>
           </Pressable>
-          <View accessibilityRole="tablist" style={{ marginTop: 8 }}>
-            {entries.map(([id, icon, label]) => (
-              <Pressable
-                key={id}
-                accessibilityRole="tab"
-                accessibilityLabel={label}
-                accessibilityState={{ selected: screen === id }}
-                onPress={() => go(id)}
-                style={(p) => [{ minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 16, paddingHorizontal: 16, borderRadius: radius.pill, backgroundColor: screen === id ? tint : 'transparent' }, dim(p)]}
-              >
-                <Icon name={icon} size={22} color={screen === id ? c.accent : c.text} />
-                <Text style={[type.row, screen === id && font('500'), { color: screen === id ? c.accent : c.text, flex: 1 }]}>{id === 'approvals' && n ? `Approvals (${n})` : NAMES[id]}</Text>
-                {id === 'approvals' && <Badge n={n} />}
-              </Pressable>
-            ))}
+          <View accessibilityRole="tablist" style={{ marginTop: 4 }}>
+            {entries.map(([id, icon, label]) => {
+              const on = screen === id;
+              return (
+                <Pressable
+                  key={id}
+                  accessibilityRole="tab"
+                  accessibilityLabel={label}
+                  accessibilityState={{ selected: on }}
+                  onPress={() => go(id)}
+                  style={(st) => [entry, { backgroundColor: on ? c.accentSoft : st.pressed ? c.panel : 'transparent' }, ring(st)]}
+                >
+                  <Icon name={icon} size={22} color={on ? c.accent : c.text} />
+                  <Text numberOfLines={1} style={[type.row, on && font('500'), { color: on ? c.accent : c.text, flex: 1 }]}>{NAMES[id]}</Text>
+                  {id === 'approvals' && <Badge n={n} />}
+                </Pressable>
+              );
+            })}
           </View>
-          <Text style={[type.small, { color: c.muted, marginTop: 24, marginBottom: 8, paddingHorizontal: 24 }]}>Upcoming</Text>
-          <View style={{ flex: 1 }}>
-            {upcoming.length === 0 && <Text style={[type.small, { color: c.muted, paddingHorizontal: 24 }]}>Nothing scheduled</Text>}
+          <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 8 }}>
+            <Text accessibilityRole="header" style={[type.section, { color: c.muted, marginTop: 24, marginBottom: 4, paddingHorizontal: 24 }]}>Upcoming</Text>
+            {upcoming.length === 0 && <Text style={[type.small, { color: c.muted, paddingHorizontal: 24, paddingVertical: 12 }]}>Nothing scheduled</Text>}
             {upcoming.map((u) => (
-              <Pressable key={u.key} accessibilityRole="button" accessibilityLabel={u.name + (u.at ? ', ' + when(u.at) : '')} onPress={() => go('activity')} style={(p) => [{ minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 16, paddingHorizontal: 16, marginHorizontal: 8 }, dim(p)]}>
-                <Icon name="clock" size={22} color={c.muted} />
+              <Pressable
+                key={u.key}
+                accessibilityRole="button"
+                accessibilityLabel={u.name + ', ' + when(u.at)}
+                onPress={() => go('activity')}
+                style={(st) => [{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 12, marginHorizontal: 8, paddingHorizontal: 16, borderRadius: radius.pill }, st.pressed && { backgroundColor: c.panel }, ring(st)]}
+              >
                 <Text numberOfLines={1} style={[type.row, { flex: 1, color: c.text }]}>{u.name}</Text>
-                {!!u.at && <Text style={[type.caption, { color: c.muted }]}>{when(u.at)}</Text>}
+                <Text numberOfLines={1} style={[type.caption, { color: c.muted, fontVariant: ['tabular-nums'], flexShrink: 0 }]}>{when(u.at)}</Text>
               </Pressable>
             ))}
-          </View>
-          <View style={{ minHeight: 72, flexDirection: 'row', alignItems: 'center', gap: 16, paddingHorizontal: 16 }}>
-            <View importantForAccessibility="no-hide-descendants" style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: c.raised, borderWidth: 2, borderColor: c.accent, justifyContent: 'center', alignItems: 'center' }}>
-              {letter ? <Text style={[type.label, { color: c.text }]}>{letter}</Text> : <Mark size={22} />}
+          </ScrollView>
+          <View style={{ height: 72, flexDirection: 'row', alignItems: 'center', gap: 12, paddingLeft: 16, paddingRight: 12 }}>
+            {/* The ring sits apart from the disc, as on an account avatar. */}
+            <View importantForAccessibility="no-hide-descendants" style={{ width: 36, height: 36, borderRadius: 18, borderWidth: 2, borderColor: c.accent, padding: 2 }}>
+              <View style={{ flex: 1, borderRadius: 14, backgroundColor: c.raised, justifyContent: 'center', alignItems: 'center' }}>
+                {letter ? <Text style={[type.label, { color: c.strong }]}>{letter}</Text> : <Mark size={20} />}
+              </View>
             </View>
-            <View style={{ flex: 1 }}>
+            <View style={{ flex: 1, minWidth: 0 }}>
               <Text numberOfLines={1} style={[type.row, { color: c.text }]}>{host}</Text>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: v.linked ? c.accent : c.muted }} />
+                <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: v.linked ? c.accent : c.faint }} />
                 <Text style={[type.caption, { color: c.muted }]}>{v.linked ? 'connected' : 'not connected'}</Text>
               </View>
             </View>
-            <Pressable accessibilityRole="tab" accessibilityLabel="Settings" accessibilityState={{ selected: screen === 'settings' }} onPress={() => go('settings')} style={(p) => [round, dim(p), screen === 'settings' && { backgroundColor: tint }]}>
-              <Icon name="settings" color={screen === 'settings' ? c.accent : c.text} />
+            {/* IconButton plain, but a tab (kit's IconButton is always a button). */}
+            <Pressable
+              accessibilityRole="tab"
+              accessibilityLabel="Settings"
+              accessibilityState={{ selected: screen === 'settings' }}
+              onPress={() => go('settings')}
+              style={(st) => [round, (st.pressed || screen === 'settings') && { backgroundColor: screen === 'settings' ? c.accentSoft : 'rgba(255,255,255,0.08)' }, ring(st)]}
+            >
+              <Icon name="settings" size={22} color={screen === 'settings' ? c.accent : c.text} />
             </Pressable>
           </View>
         </Animated.View>
