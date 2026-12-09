@@ -1338,8 +1338,12 @@ impl<'a> Router<'a> {
                 activity["/activity".len()..].trim(),
                 crate::now(),
             ),
-            "/job list" => crate::scheduler::list(&self.store)
-                .unwrap_or_else(|e| format!("[zephyr] listing jobs failed: {e}")),
+            // A token pasted into a job's check or prompt never reaches the agent (§4.5).
+            "/job list" => crate::vault::scrubbed(
+                &self.cfg,
+                crate::scheduler::list(&self.store)
+                    .unwrap_or_else(|e| format!("[zephyr] listing jobs failed: {e}")),
+            ),
             memory => crate::memory::command(
                 &self.cfg.home,
                 self.cfg.state_dir(),

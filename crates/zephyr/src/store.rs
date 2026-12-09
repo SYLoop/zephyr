@@ -3492,19 +3492,19 @@ impl Store {
     }
 
     /// Job `job_id`'s runs that ended `completed` or `failed` since it was made or last turned
-    /// on (`enable_job`), newest first, at most `limit`: `(run id, status, output)`.
+    /// on (`enable_job`), newest first, at most `limit`: `(run id, status, output, started at)`.
     pub fn ended_runs(
         &self,
         job_id: i64,
         limit: i64,
-    ) -> rusqlite::Result<Vec<(i64, String, String)>> {
+    ) -> rusqlite::Result<Vec<(i64, String, String, i64)>> {
         let mut stmt = self.db.prepare(
-            "SELECT r.id, r.status, coalesce(r.output, '') FROM runs r JOIN jobs j ON j.id = r.job_id
+            "SELECT r.id, r.status, coalesce(r.output, ''), r.started_at FROM runs r JOIN jobs j ON j.id = r.job_id
              WHERE r.job_id = ?1 AND r.status IN ('completed', 'failed') AND r.started_at >= j.created_at
              ORDER BY r.id DESC LIMIT ?2",
         )?;
         let rows = stmt.query_map(params![job_id, limit], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
         })?;
         rows.collect()
     }

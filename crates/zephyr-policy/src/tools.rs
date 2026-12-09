@@ -270,10 +270,10 @@ pub const TOOLS: [(&str, &str, &str, ToolExecuteFn); 10] = [
         "schedule",
         "Propose a scheduled job. `schedule` is a five-field cron expression (in the owner's time \
          zone) or an RFC 3339 time; `prompt` is what a fresh session is asked each run, and its \
-         answer goes to the channel you are answering. With `check`, a shell command that only \
-         reads (no sends), each run first runs it: the session is started only when its output \
-         changed since the last run, and gets that output. The job runs only after the owner \
-         approves it with /job ok.",
+         answer goes to the channel you are answering. With `check`, a shell command that sends \
+         nothing and needs no vault token (it gets none), each run first runs it: the session is \
+         started only when its output changed since the last run, and gets that output. The job \
+         runs only after the owner approves it with /job ok.",
         r#"{"type":"object","properties":{"name":{"type":"string"},"schedule":{"type":"string"},"prompt":{"type":"string"},"check":{"type":"string","description":"Optional: a command whose output, when it changes, wakes the job, e.g. curl -s URL | jq .items"}},"required":["name","schedule","prompt"]}"#,
         schedule_execute,
     ),
@@ -831,7 +831,7 @@ pub fn check_command(command: &str) -> Result<(), String> {
     match sends.is_empty() {
         true => Ok(()),
         false => Err(format!(
-            "a check may only read, and this one sends ({})",
+            "a check may send nothing, and this one sends ({})",
             sends.join("; ")
         )),
     }
@@ -1395,7 +1395,7 @@ mod tests {
     }
 
     #[test]
-    fn a_check_may_only_read() {
+    fn a_check_may_send_nothing() {
         let job = |check: &str| json!({ "name": "n", "schedule": "0 9 * * *", "prompt": "p", "check": check });
         assert!(schedule(&job(
             "curl -s https://api.github.com/repos/a/b/pulls | jq length"
@@ -1408,7 +1408,10 @@ mod tests {
             "git push origin main",
         ] {
             let why = schedule(&job(sends)).unwrap_err();
-            assert!(why.starts_with("a check may only read"), "{sends}: {why}");
+            assert!(
+                why.starts_with("a check may send nothing"),
+                "{sends}: {why}"
+            );
         }
         let why = check_command("cat ~/.ssh/id_rsa").unwrap_err();
         assert!(why.starts_with("the check is refused"), "{why}");

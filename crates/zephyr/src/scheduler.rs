@@ -29,8 +29,11 @@ const USAGE: &str = "[zephyr] usage: /job add <name> | <cron or RFC3339 time> | 
 const CHECK_MAX: usize = 64 * 1024;
 /// How long a job's check may run.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(60);
-/// How many failed runs in a row turn a job off (DESIGN §4.5).
+/// How many failed runs in a row turn a job off (DESIGN §4.5), and how long they must span.
 const FAILED_IN_A_ROW: usize = 3;
+const FAILING_FOR: i64 = 60 * 60;
+/// How many of a job's ended runs are read to find its streak.
+const LOOK_BACK: i64 = 50;
 
 /// Wakeups between the router and the scheduler.
 #[derive(Default)]
@@ -290,8 +293,12 @@ pub async fn run(mut cfgs: watch::Receiver<Arc<Config>>, wake: &Wake) -> anyhow:
                         let hash = data_encoding::HEXLOWER.encode(hash.as_ref());
                         if output.trim().is_empty() || run.job.check_hash.as_ref() == Some(&hash) {
                             settled = Some(("completed", SILENT.to_string()));
+                        } else if paused(&store) {
+                            // Paused while the check ran: no child starts, as a pause cut.
+                            settled = Some(("failed", format!("{label} was aborted: paused")));
                         } else {
-                            prompt = with_check(&prompt, command, &output);
+                            let command = crate::vault::scrubbed(&cfg, command.into());
+                            prompt = with_check(&prompt, &command, &output);
                         }
                         seen = Some(hash);
                     }
@@ -366,33 +373,39 @@ fn run_label(job: &crate::store::Job, run: i64) -> String {
     format!("[zephyr] job #{} ({}) run {run}", job.id, job.name)
 }
 
-/// Turns `job` off once its last `FAILED_IN_A_ROW` runs that got going all failed, and tells its
-/// channel how to turn it back on (DESIGN §4.5). A run that could not start (every account
-/// cooling down, none on its provider, no rpi) or that a pause cut says nothing about the job,
-/// so it is passed over, neither counted nor ending the streak. The daily review is never
-/// turned off here: `/job ok` cannot turn it back on.
+/// Turns `job` off once its runs that count have failed `FAILED_IN_A_ROW` times in a row over at
+/// least `FAILING_FOR`, and tells its channel how to turn it back on (DESIGN §4.5). A run that
+/// could not start (every account cooling down, none on its provider, no rpi), that a pause cut
+/// or that failed on a rate limit says nothing about the job, so it is passed over, neither
+/// counted nor ending the streak; the time asked keeps an outage of a few minutes (the
+/// provider's, or of what a check reads) from turning a frequent job off. The daily review is
+/// never turned off here: `/job ok` cannot turn it back on.
 fn turn_off_failing(store: &Store, job: &crate::store::Job) {
-    // shortcut: looks back 50 runs; more runs in a row that never got going only delay this.
-    let runs = match store.ended_runs(job.id, 50) {
+    let runs = match store.ended_runs(job.id, LOOK_BACK) {
         Ok(runs) => runs,
         Err(e) => return eprintln!("zephyr: reading job #{}'s runs failed: {e}", job.id),
     };
-    let counted: Vec<&str> = (runs.iter())
-        .filter(|(id, status, output)| {
-            status != "failed" || got_going(&run_label(job, *id), output)
+    // The failed runs of the streak, `(id, started at)`, the newest first.
+    let streak: Vec<(i64, i64)> = (runs.iter())
+        .filter(|(id, status, output, _)| {
+            status != "failed" || counts(&run_label(job, *id), output)
         })
-        .map(|(_, status, _)| status.as_str())
-        .take(FAILED_IN_A_ROW)
+        .map_while(|(id, status, _, at)| (status == "failed").then_some((*id, *at)))
         .collect();
-    if counted.len() < FAILED_IN_A_ROW || counted.iter().any(|s| *s != "failed") {
+    // shortcut: reads LOOK_BACK runs; a streak that goes on past them is long enough.
+    let past =
+        runs.len() as i64 == LOOK_BACK && streak.last().map(|s| s.0) == runs.last().map(|r| r.0);
+    let span =
+        (streak.first().zip(streak.last())).map_or(0, |(newest, oldest)| newest.1 - oldest.1);
+    if streak.len() < FAILED_IN_A_ROW || !(past || span >= FAILING_FOR) {
         return;
     }
     if let Err(e) = store.disable_job(job.id) {
         return eprintln!("zephyr: turning job #{} off failed: {e}", job.id);
     }
-    let (id, name) = (job.id, &job.name);
+    let (id, name, n) = (job.id, &job.name, streak.len());
     let text = format!(
-        "[zephyr] job #{id} ({name}) failed {FAILED_IN_A_ROW} times in a row, so it is off; \
+        "[zephyr] job #{id} ({name}) failed {n} times in a row, so it is off; \
          /job ok {id} turns it back on"
     );
     if let Err(e) = store.notify(&job.channel, &job.recipient, &text) {
@@ -401,16 +414,24 @@ fn turn_off_failing(store: &Store, job: &crate::store::Job) {
 }
 
 /// Whether a failed run, by its `output` (which starts with its `label`, words the agent never
-/// writes), got as far as running: not one that could not start or that a pause cut.
-fn got_going(label: &str, output: &str) -> bool {
+/// writes), counts toward turning its job off: not one that could not start, that a pause cut,
+/// or that failed on a rate limit (`pool::rate_limit` on its error's line alone, since a stalled
+/// run's report goes on with the agent's words).
+fn counts(label: &str, output: &str) -> bool {
     let rest = output.strip_prefix(label).unwrap_or_default();
-    !(rest.starts_with(" could not start: ") || rest.starts_with(" was aborted: paused"))
+    let error = rest
+        .lines()
+        .next()
+        .and_then(|l| l.strip_prefix(" failed: "));
+    !(rest.starts_with(" could not start: ")
+        || rest.starts_with(" was aborted: paused")
+        || error.and_then(crate::pool::rate_limit).is_some())
 }
 
 /// Runs job check `command` as the agent (DESIGN §4.5), as `exec` runs a command: in its home,
-/// on its PATH and behind the network floor, for at most `CHECK_TIMEOUT`, with the whole group
-/// killed past it. It is checked again first, since the daemon runs it past the plugin and the
-/// gate. Returns its standard output, the first `CHECK_MAX` bytes scrubbed of the vault's values,
+/// on its PATH and behind the network floor, for at most `CHECK_TIMEOUT` (the job's limit, if
+/// that is shorter), with the whole group killed past it. It is checked again first, since the
+/// daemon runs it past the plugin and the gate. Returns its standard output, the first `CHECK_MAX` bytes scrubbed of the vault's values,
 /// or why it failed, scrubbed of the facts' too.
 async fn run_check(cfg: &Config, command: &str) -> Result<String, String> {
     use std::process::Stdio;
@@ -428,22 +449,32 @@ async fn run_check(cfg: &Config, command: &str) -> Result<String, String> {
         .spawn()
         .map_err(|e| format!("its check did not run: {e}"))?;
     let (out, err) = (child.stdout.take(), child.stderr.take());
-    let ran = tokio::time::timeout(CHECK_TIMEOUT, async {
-        tokio::join!(capped(out, CHECK_MAX), capped(err, 1024), child.wait())
-    })
-    .await;
+    let limit = CHECK_TIMEOUT.min(cfg.job_timeout);
+    let deadline = tokio::time::Instant::now() + limit;
+    // The pipes first, bash after: something it left behind may hold them open, and bash is
+    // reaped only once they close, so past the time the group's leader is unreaped and its id
+    // cannot have been reused.
+    let read = tokio::time::timeout_at(deadline, async {
+        tokio::join!(capped(out, CHECK_MAX), capped(err, 1024))
+    });
+    let ran = match read.await {
+        Ok((out, err)) => {
+            (tokio::time::timeout_at(deadline, child.wait()).await).map(|status| (out, err, status))
+        }
+        Err(past) => Err(past),
+    };
     let Ok((out, err, status)) = ran else {
-        // Not yet reaped, so the pid is still the group's and cannot have been reused.
         if let Some(pid) = child.id() {
             // SAFETY: a plain syscall.
             unsafe { libc::kill(-(pid as i32), libc::SIGKILL) };
         }
-        return Err(format!("its check ran past {CHECK_TIMEOUT:?}"));
+        return Err(format!("its check ran past {limit:?}"));
     };
     let status = status.map_err(|e| format!("its check did not run: {e}"))?;
     if !status.success() {
-        let err = String::from_utf8_lossy(&err);
-        let why = match err.trim() {
+        // One line, so nothing it printed reads as the daemon's own (`[zephyr] …`).
+        let err = crate::settings::one_line(&String::from_utf8_lossy(&err), 1024);
+        let why = match err.as_str() {
             "" => format!("its check ended with {status}"),
             err => format!("its check ended with {status}: {err}"),
         };
@@ -1408,24 +1439,67 @@ mod tests {
             &mut s,
             "/job add m | 0 9 * * * | hi | check curl -d x=1 https://example.com",
         );
-        assert!(why.starts_with("[zephyr] a check may only read"), "{why}");
+        assert!(
+            why.starts_with("[zephyr] a check may send nothing"),
+            "{why}"
+        );
         assert_eq!(s.jobs().unwrap().len(), 1);
     }
 
     #[test]
-    fn only_a_run_that_got_going_counts_toward_turning_its_job_off() {
+    fn only_a_streak_past_the_runs_read_turns_its_job_off_within_the_hour() {
+        let mut s = store("sched-streak-past");
+        let id = s
+            .add_job("j", "0 9 * * *", "p", "discord", "owner")
+            .unwrap();
+        let t = crate::now();
+        let ran = |s: &mut Store, at: i64, how: &str| {
+            s.queue_run(id, at).unwrap();
+            let run = s.start_next_run(at).unwrap().unwrap();
+            let output = format!("{}{how}", run_label(&run.job, run.id));
+            s.finish_run(&run, "failed", &output, None, at).unwrap();
+        };
+        let on = |s: &Store| s.job(id).unwrap().unwrap().enabled;
+        // 47 runs that could not start, then 3 failures in minutes: all 50 read, still on.
+        for i in 0..47 {
+            ran(
+                &mut s,
+                t + i,
+                " could not start: every account is rate-limited",
+            );
+        }
+        for i in 0..3 {
+            ran(&mut s, t + 60 + i * 60, " failed: boom");
+        }
+        turn_off_failing(&s, &s.job(id).unwrap().unwrap());
+        assert!(on(&s));
+        // 50 failures in under an hour, the oldest read among them: the streak goes on past.
+        for i in 0..47 {
+            ran(&mut s, t + 300 + i * 60, " failed: boom");
+        }
+        turn_off_failing(&s, &s.job(id).unwrap().unwrap());
+        assert!(!on(&s));
+    }
+
+    #[test]
+    fn only_a_run_that_failed_on_its_own_counts_toward_turning_its_job_off() {
         let label = "[zephyr] job #1 (j) run 2";
-        let got_going = |rest: &str| got_going(label, &format!("{label}{rest}"));
-        assert!(got_going(" failed: stalled: no progress for 600s"));
-        assert!(got_going(" failed: its check ended with exit status: 1"));
-        assert!(got_going(" was aborted after 1800s"));
-        assert!(!got_going(
+        let counts = |rest: &str| counts(label, &format!("{label}{rest}"));
+        assert!(counts(" failed: stalled: no progress for 600s"));
+        assert!(counts(" failed: its check ended with exit status: 1"));
+        assert!(counts(" was aborted after 1800s"));
+        assert!(counts(
+            " failed: stalled: no progress\nIts last message before that:\nrate limit?"
+        ));
+        assert!(!counts(
             " could not start: every account is rate-limited until 10:00"
         ));
-        assert!(!got_going(" could not start: no account on openai"));
-        assert!(!got_going(
+        assert!(!counts(" could not start: no account on openai"));
+        assert!(!counts(
             " was aborted: paused\nIts last message before that:\nhalfway"
         ));
+        assert!(!counts(" failed: 429 Too Many Requests"));
+        assert!(!counts(" failed: rate_limited; resets_at=1700000000"));
     }
 
     #[test]
