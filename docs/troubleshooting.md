@@ -129,10 +129,15 @@ if nothing else backs them up. After losing the disk: install zephyr again with 
 (`sudo rsync -aHAX`, keeping owners), and the projects folder at the same path. On the new
 machine: install the CLI of the same version, `zephyr up`, `zephyr doctor`.
 
-**The disk is full.** Look at, in this order: `docker image prune` (keep the running release and
-the one before it, for going back), `~/.zephyr-daemon/*.bak` (the newest 5 versions are kept),
-`~/.zephyr/sessions` (task and job sessions go after 30 days; `main` sessions stay), `.procs` logs
-(50 MB each, gone 30 days after they end), and the projects' checkpoints (50 per project).
+**The disk is full.** Messages, replies and backups all write to `state.db`, so they stop with it.
+zephyr says so first: once the disk holding `~/.zephyr-daemon` has under 5% or 1 GiB free, the
+daemon sends you one message (it looks hourly; it tells you again only after the disk was back
+over 10% and 2 GiB), `zephyr doctor` warns, and `zephyr alert` posts once. Look at, in this order:
+`docker image prune` (keep the running release and the one before it, for going back),
+`~/.zephyr-daemon/*.bak` (the newest 5 versions are kept), `~/.zephyr/sessions` (task and job
+sessions go after 30 days; `main` sessions stay), `.procs` logs (50 MB each, gone 30 days after they
+end), and the projects' checkpoints (50 per project).
 
 **Hearing about outages.** `zephyr alert setup <topic>` (pick a long random topic: anyone who
-knows it can read it), subscribe to the topic in the ntfy app, then `zephyr alert test`.
+knows it can read it), subscribe to the topic in the ntfy app, then `zephyr alert test`. It also
+posts when the disk runs low, read on the host, so with the daemon down too.

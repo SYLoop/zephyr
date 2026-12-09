@@ -35,6 +35,73 @@ pub fn ca_notice(cfg: &Config, store: &Store, now: i64) -> rusqlite::Result<bool
     Ok(true)
 }
 
+/// The `meta` key set while the owner has been told the disk is running low.
+const DISK_TOLD: &str = "disk_told_at";
+
+const GIB: u64 = 1 << 30;
+
+/// Whether the disk holding zephyr's state is running low: under 5% or 1 GiB free, or, once it
+/// was (`was`), until it is back over 10% and 2 GiB, so a disk near the mark is told once.
+pub fn disk_low(was: bool, free: u64, total: u64) -> bool {
+    let (percent, floor) = if was { (10, 2 * GIB) } else { (5, GIB) };
+    free < floor || u128::from(free) * 100 < u128::from(total) * percent
+}
+
+/// `(free, total)` bytes of the file system holding `path`; free as a user other than root has it.
+pub fn disk_space(path: &Path) -> Option<(u64, u64)> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    // SAFETY: a NUL-terminated path, and a plain struct the call fills.
+    let mut fs: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(path.as_ptr(), &mut fs) } != 0 {
+        return None;
+    }
+    let unit = fs.f_frsize as u64;
+    Some((fs.f_bavail as u64 * unit, fs.f_blocks as u64 * unit))
+}
+
+/// `"812 MiB of 250.0 GiB free"`.
+pub fn disk_free(free: u64, total: u64) -> String {
+    let size = |bytes: u64| match bytes >= GIB {
+        true => format!("{:.1} GiB", bytes as f64 / GIB as f64),
+        false => format!("{} MiB", bytes >> 20),
+    };
+    format!("{} of {} free", size(free), size(total))
+}
+
+/// Tells the owner once that the disk holding state.db is running low (`disk_low`), while there
+/// is still room for the notice, itself a row of state.db; again only once it was back over the
+/// higher mark. Returns whether it told.
+pub fn disk_notice(store: &Store, free: u64, total: u64) -> rusqlite::Result<bool> {
+    let told = store.meta(DISK_TOLD)?.is_some();
+    let low = disk_low(told, free, total);
+    if low == told {
+        return Ok(false);
+    }
+    if low {
+        let text = format!(
+            "[zephyr] the disk is almost full ({}): messages and replies stop once it is. \
+             \"The disk is full\" in docs/troubleshooting.md lists what to clear",
+            disk_free(free, total)
+        );
+        store.notify_last_owner(&text)?;
+    }
+    store.set_meta(DISK_TOLD, low.then(|| crate::now().to_string()).as_deref())?;
+    Ok(low)
+}
+
+/// `zephyr doctor`'s warning: the disk holding the state folder is running low (`disk_low`).
+pub fn disk_warning(cfg: &Config) -> Option<String> {
+    let (free, total) = disk_space(cfg.state_dir())?;
+    disk_low(false, free, total).then(|| {
+        let at = cfg.state_dir().display();
+        format!(
+            "the disk holding {at} is almost full: {}",
+            disk_free(free, total)
+        )
+    })
+}
+
 /// One sweep, as the agent (whose files these are). Returns how many files went.
 pub fn sweep(cfg: &Config, store: &Store, age: Duration) -> rusqlite::Result<usize> {
     let open = store.tasks(0)?; // queued or running, a resume included
@@ -67,6 +134,16 @@ pub fn sweep(cfg: &Config, store: &Store, age: Duration) -> rusqlite::Result<usi
     }
     if let Err(e) = ca_notice(cfg, store, crate::now()) {
         eprintln!("zephyr: telling the owner of the CA's end failed: {e}");
+    }
+    if let Some((free, total)) = disk_space(cfg.state_dir()) {
+        match disk_notice(store, free, total) {
+            Ok(false) => {}
+            Ok(true) => eprintln!(
+                "zephyr: the disk is almost full: {}",
+                disk_free(free, total)
+            ),
+            Err(e) => eprintln!("zephyr: telling the owner the disk is almost full failed: {e}"),
+        }
     }
     match sweep_copies(cfg, store) {
         Ok(0) => {}
@@ -598,6 +675,79 @@ mod tests {
         );
         assert!(!ca_notice(&cfg, &store, late + 3600).unwrap(), "once a day");
         assert!(ca_notice(&cfg, &store, late + 86_400).unwrap());
+        assert_eq!(told().len(), 2);
+    }
+
+    #[test]
+    fn a_disk_is_low_under_five_percent_or_a_gib_until_back_over_ten_and_two() {
+        let tb = 1024 * GIB;
+        for (was, free, total, low) in [
+            (false, 60 * GIB, tb, false),
+            (false, 50 * GIB, tb, true), // under 5%
+            (false, GIB, 10 * GIB, false),
+            (false, GIB - 1, 10 * GIB, true), // under 1 GiB
+            (true, 80 * GIB, tb, true),       // over 5%, under 10%: still low
+            (true, 110 * GIB, tb, false),
+            (true, 3 * GIB, 20 * GIB, false),
+            (true, 2 * GIB - 1, 10 * GIB, true), // over 10%, under 2 GiB
+            (false, u64::MAX, u64::MAX, false),
+            (false, 0, 0, true),
+        ] {
+            assert_eq!(disk_low(was, free, total), low, "{was} {free} {total}");
+        }
+        assert_eq!(disk_free(812 << 20, 250 * GIB), "812 MiB of 250.0 GiB free");
+        let home = crate::test_dir("retention-disk-space");
+        let (free, total) = disk_space(&home).unwrap();
+        assert!(total > 0 && free <= total);
+        assert_eq!(disk_space(&home.join("none")), None);
+    }
+
+    /// The notice is itself a row of state.db, so it goes while there is room: once as the disk
+    /// runs low, and again only after it was back over the higher mark.
+    #[test]
+    fn a_disk_running_low_is_told_to_the_owner_once() {
+        let home = crate::test_dir("retention-disk");
+        let cfg: Config = toml::from_str(&format!("rpi = '/r'\nhome = {home:?}\n")).unwrap();
+        std::fs::create_dir_all(cfg.state_dir()).unwrap();
+        let store = Store::open(&cfg.db_path()).unwrap();
+        let said = crate::channel::Inbound {
+            channel: "discord".into(),
+            platform_msg_id: "m1".into(),
+            sender: "owner-1".into(),
+            text: "hi".into(),
+            derived: None,
+            sent_at: None,
+        };
+        store.insert_inbox(&said).unwrap();
+        let row = store.inbox_with_status("new").unwrap().remove(0);
+        store.mark_dispatched_as(row.id, "prompt").unwrap();
+        let told = || {
+            let rows = store.pending_outbox().unwrap();
+            (rows.iter())
+                .filter(|r| r.text.contains("the disk is almost full"))
+                .map(|r| r.text.clone())
+                .collect::<Vec<_>>()
+        };
+        let total = 100 * GIB;
+        assert!(!disk_notice(&store, 50 * GIB, total).unwrap());
+        assert!(disk_notice(&store, 4 * GIB, total).unwrap());
+        assert_eq!(
+            told(),
+            ["[zephyr] the disk is almost full (4.0 GiB of 100.0 GiB free): messages and replies \
+              stop once it is. \"The disk is full\" in docs/troubleshooting.md lists what to clear"]
+        );
+        assert!(!disk_notice(&store, 3 * GIB, total).unwrap(), "told once");
+        assert!(
+            !disk_notice(&store, 6 * GIB, total).unwrap(),
+            "near the mark"
+        );
+        assert!(!disk_notice(&store, 4 * GIB, total).unwrap());
+        assert_eq!(told().len(), 1);
+        assert!(
+            !disk_notice(&store, 20 * GIB, total).unwrap(),
+            "back over 10%"
+        );
+        assert!(disk_notice(&store, 4 * GIB, total).unwrap());
         assert_eq!(told().len(), 2);
     }
 
