@@ -114,7 +114,7 @@ look first. **Hand back** returns the desktop. It also goes back by itself after
 without a key or a tap, after 60 minutes, or a minute after the app closes, and you are told. On
 a phone, **Keyboard** opens a field, and what you type in it is typed on the agent's screen. One
 device at a time; another can still hand it back. When the agent reaches a step only a person can do (a code
-sent to your phone, "approve on your phone", a CAPTCHA), it asks you to take over here and waits.
+sent to your phone, "approve on your phone", a CAPTCHA), it asks you to take over here and waits: hand back, then tell it to go on.
 
 The screen is the agent's: it sees what is shown and can read what you type there. Sign in to
 sites through [the vault](vault-and-cards.md#the-vault) rather than by typing a password. The picture comes through
