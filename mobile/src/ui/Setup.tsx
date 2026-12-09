@@ -1,6 +1,6 @@
 import * as Linking from 'expo-linking';
 import React, { useEffect, useRef, useState } from 'react';
-import { Keyboard, KeyboardAvoidingView, Platform, ScrollView, Text, View } from 'react-native';
+import { Keyboard, KeyboardAvoidingView, Platform, ScrollView, Text, TextInput, View } from 'react-native';
 import { checkHost, cleanHost, sentence } from '../api';
 import { availability } from '../keystore';
 import { session, View as V } from '../session';
@@ -87,8 +87,11 @@ export function Setup({ v }: { v: V }) {
   const general = at ? '' : note;
   const shown = err.host || err.code || general;
   useEffect(() => announce(shown), [shown]);
-  // Web: a refused field takes the keyboard once the attempt ends (TextField takes no ref; found by its label as SignIn's button is).
+  // Web: a refused field takes the keyboard once the attempt ends (found by its label, as SignIn's button is).
   const busy = useRef(v.busy);
+  // The keyboard's Next moves on to the next field instead of only closing the keyboard.
+  const codeIn = useRef<TextInput>(null);
+  const nameIn = useRef<TextInput>(null);
   const focusErr = (e: Partial<Record<Field, string>>) => {
     const f = e.host ? 'Address of your zephyr' : e.code ? 'One-time code' : null;
     if (Platform.OS === 'web' && f) document.querySelector<HTMLElement>(`[aria-label="${f}"]`)?.focus();
@@ -131,12 +134,12 @@ export function Setup({ v }: { v: V }) {
         <View style={{ marginTop: space.xxl, gap: space.lg }}>
           <TextField label="Address of your zephyr" accessibilityLabel="Address of your zephyr" value={host} onChangeText={edit('host', setHost)}
             placeholder="e.g. zephyr.your-tailnet.ts.net" autoCapitalize="none" autoCorrect={false} keyboardType="url" textContentType="URL"
-            error={err.host} returnKeyType="next" />
-          <TextField label="One-time code" accessibilityLabel="One-time code" value={code} onChangeText={edit('code', setCode)}
+            error={err.host} returnKeyType="next" submitBehavior="submit" onSubmitEditing={() => codeIn.current?.focus()} />
+          <TextField ref={codeIn} label="One-time code" accessibilityLabel="One-time code" value={code} onChangeText={edit('code', setCode)}
             placeholder="e.g. ABCD-1234" autoCapitalize="characters" autoCorrect={false} textContentType="oneTimeCode"
-            error={err.code} returnKeyType="next"
+            error={err.code} returnKeyType="next" submitBehavior="submit" onSubmitEditing={() => nameIn.current?.focus()}
             helper={at === 'code' ? 'A code works once and expires: run /web enrol phone in zephyr chat for a new one.' : undefined} />
-          <TextField label="Name for this phone (optional)" accessibilityLabel="Name for this phone (optional)" value={name} onChangeText={setName}
+          <TextField ref={nameIn} label="Name for this phone (optional)" accessibilityLabel="Name for this phone (optional)" value={name} onChangeText={setName}
             placeholder="e.g. phone" autoCapitalize="none" autoCorrect={false} returnKeyType="go" onSubmitEditing={go} />
         </View>
         <Muted style={{ marginTop: space.lg, marginLeft: 4 }}>Your phone must be on your tailnet in the Tailscale app.</Muted>

@@ -336,7 +336,7 @@ edge; placeholder starts 23 in; focused rim visible; stop and send side by side 
 ### 4.6 Drawer (`Shell.tsx`)
 
 Full screen, `c.bg`, slides in from the left in 200 ms (reduced motion: fades in 150); back, Escape and `Close menu` close it. No
-conversation list. Modal (see "Overlays" in 4.8): web role `dialog`, label `Menu`, the app behind
+conversation list. With the drawer closed, Android back on Approvals, Activity or Settings goes to Chat; on Chat it leaves the app. Modal (see "Overlays" in 4.8): web role `dialog`, label `Menu`, the app behind
 inert, focus starts on New chat, Tab cycles inside, and focus returns to `Open menu` on close (or
 moves to the new screen's title). Native: `accessibilityViewIsModal`, and the screen behind is
 hidden from TalkBack.

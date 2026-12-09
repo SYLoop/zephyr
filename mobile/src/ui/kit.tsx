@@ -23,19 +23,25 @@ const FILL: Record<Variant, [string, string]> = {
 };
 const INK: Record<Variant, string> = { primary: c.onAccent, secondary: c.text, onPanel: c.text, ghost: c.text, danger: c.danger };
 
-/** The accent gradient, blue to violet, top-left to bottom-right, filling its (clipping) parent. */
+/**
+ * The accent gradient, blue to violet, top-left to bottom-right, filling its (clipping) parent.
+ * The Svg sits in an absolute View: on Android a percentage width on the Svg itself resolves against
+ * the parent's padded content box, which left the right 44 dp of a padded button a flat accent.
+ */
 function Grad() {
   const id = useId().replace(/[^a-zA-Z0-9]/g, '');
   return (
-    <Svg style={StyleSheet.absoluteFill} width="100%" height="100%" pointerEvents="none">
-      <Defs>
-        <LinearGradient id={id} x1="0" y1="0" x2="1" y2="1">
-          <Stop offset="0" stopColor={c.accent} />
-          <Stop offset="1" stopColor={c.violet} />
-        </LinearGradient>
-      </Defs>
-      <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${id})`} />
-    </Svg>
+    <View style={StyleSheet.absoluteFill} pointerEvents="none">
+      <Svg width="100%" height="100%">
+        <Defs>
+          <LinearGradient id={id} x1="0" y1="0" x2="1" y2="1">
+            <Stop offset="0" stopColor={c.accent} />
+            <Stop offset="1" stopColor={c.violet} />
+          </LinearGradient>
+        </Defs>
+        <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${id})`} />
+      </Svg>
+    </View>
   );
 }
 
@@ -215,7 +221,7 @@ export function Chip({ label, icon, tone = 'neutral', onPress, selected, a11yLab
  * A labelled text field: visible label above, 52 tall, accent rim while focused, warn rim and text on error; a helper under that.
  * The error and helper describe the field (aria-describedby on the web, the hint on native) and mark it invalid.
  */
-export function TextField({ label, error, helper, style, ...rest }: TextInputProps & { label?: string; error?: string; helper?: string; style?: TextStyle }) {
+export function TextField({ label, error, helper, style, ...rest }: TextInputProps & { label?: string; error?: string; helper?: string; style?: TextStyle; ref?: React.Ref<TextInput> }) {
   const [focused, setFocused] = useState(false);
   const id = useId().replace(/[^a-zA-Z0-9]/g, '');
   const said = [error && id + 'e', helper && id + 'h'].filter(Boolean).join(' ') || undefined;

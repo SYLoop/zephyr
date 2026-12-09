@@ -44,7 +44,8 @@ authenticator:
 
 ## Build (Android)
 
-Needs Node 22, JDK 17 and the Android SDK (platform 35, build-tools 35.0.0).
+Needs Node 22, JDK 17 and the Android SDK (platform 35, build-tools 35.0.0); `mise install` here
+installs the first two and the SDK's cmdline-tools (`mise.toml`).
 
 ```sh
 cd mobile
