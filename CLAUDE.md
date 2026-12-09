@@ -325,11 +325,12 @@ rpi's frame shapes matter, update fake-rpi.py to match the real binary. `Config:
 router's 5 s housekeeping tick) is a hidden field like `stall_limit`; tests that wait on it set
 200 ms. Wait on events, not fixed sleeps, and don't assume the order of replies a slow machine can
 reorder (a task's report may be steered into main's running turn). CI (`.github/workflows/ci.yml`,
-docs/maintainers.md "CI") runs two checks on Rust 1.95 (and `real-rpi`, below), each compiling once: `lint`
-(shellcheck, fmt, `cargo deny check advisories bans`, clippy) and `test`, the whole suite in one
-`cargo nextest` run (each
-test in its own process, so no test may rely on another's process-wide state, such as a port
-counter). `.github/ci.sh plan` places them by repo variable `ZEPHYR_CI` (`both`|`local`|`hosted`;
+docs/maintainers.md "CI") runs three checks (and `real-rpi`, below): `lint` (shellcheck, fmt,
+`cargo deny check advisories bans`, clippy) and `test`, the whole suite in one `cargo nextest` run
+(each test in its own process, so no test may rely on another's process-wide state, such as a port
+counter), each compiling once on Rust 1.95, and `mobile` (the phone app's `npm ci`, tsc, jest and
+Playwright flow, in the Chromium of the Playwright `mobile/package.json` pins, which the runner
+image must hold: bump both together and rebuild the runners). `.github/ci.sh plan` places them by repo variable `ZEPHYR_CI` (`both`|`local`|`hosted`;
 under `both` everything runs on the owner's `zephyr-local` runners but the nightly run's `test`,
 on GitHub's; once GitHub refuses a hosted job, nothing goes there for the rest of that UTC month,
 until `gh workflow run ci.yml -f hosted=true` starts one);
