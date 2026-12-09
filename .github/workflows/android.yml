@@ -1,0 +1,63 @@
+# The phone app's release APK (mobile/README.md "Build in CI"), built by mobile/build-android.sh on
+# the owner's GPU server runner (label GPU-server, or repo variable ZEPHYR_ANDROID_RUNNER), signed
+# with the owner's key from the repo's secrets and published as a GitHub release asset:
+#   a v* tag     -> the APK on that tag's release (made if there is none)
+#   run by hand  -> the APK on the prerelease `android-latest`, moved to the commit built
+# Never on a pull request: the runner holds the signing key, and a PR's code must not reach it.
+name: android
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: android
+  cancel-in-progress: false
+jobs:
+  apk:
+    runs-on: ${{ vars.ZEPHYR_ANDROID_RUNNER || 'GPU-server' }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: build
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          set -euo pipefail
+          [ -n "$KEYSTORE_B64" ] || { echo "::error::secret ANDROID_KEYSTORE_BASE64 is not set (mobile/README.md \"Build in CI\")"; exit 1; }
+          umask 077
+          export ANDROID_KEYSTORE_FILE="$RUNNER_TEMP/zephyr-release.keystore"
+          # The runner is the owner's own machine and keeps its disk: nothing of the key stays on it.
+          trap 'rm -f "$ANDROID_KEYSTORE_FILE" mobile/google-services.json' EXIT
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$ANDROID_KEYSTORE_FILE"
+          # Push needs the Firebase config (mobile/README.md "Enable push"); without it the app runs with none.
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then printf '%s' "$GOOGLE_SERVICES_JSON" > mobile/google-services.json; fi
+          apk=$(mobile/build-android.sh)
+          out="$RUNNER_TEMP/zephyr-android-${GITHUB_SHA::7}.apk"
+          cp "$apk" "$out"
+          echo "APK=$out" >> "$GITHUB_ENV"
+          { echo "### zephyr Android APK"; echo; echo "\`$(sha256sum "$out" | cut -d' ' -f1)\`  $(basename "$out")"; } >> "$GITHUB_STEP_SUMMARY"
+      - name: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            tag=$GITHUB_REF_NAME
+            gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+              || gh release create "$tag" -R "$GITHUB_REPOSITORY" --verify-tag --title "$tag" --notes "zephyr $tag"
+          else
+            tag=android-latest
+            gh release delete "$tag" -R "$GITHUB_REPOSITORY" --cleanup-tag --yes 2>/dev/null || true
+            gh release create "$tag" -R "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" \
+              --title "Android APK (latest build)" --notes "The phone app built from $GITHUB_SHA by hand. Install it as mobile/README.md says."
+          fi
+          gh release upload "$tag" "$APK" -R "$GITHUB_REPOSITORY" --clobber
+          rm -f "$APK"
