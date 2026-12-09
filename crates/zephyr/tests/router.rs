@@ -974,6 +974,171 @@ async fn job_output_is_delivered_unless_silent() {
 }
 
 #[tokio::test]
+async fn a_job_whose_check_output_is_unchanged_starts_no_child() {
+    let home = home("job-check");
+    std::fs::write(home.join("probe"), "v1\n").unwrap();
+    let gw = start(config(&home));
+    let add = format!("/job add watch | {NEVER} | say: hi | check cat probe");
+    gw.say("m1", "owner", &add).await;
+    // Runs job 1 once more, as message `id`, and waits for `count` runs to have ended `status`.
+    let run = |id: &'static str, status: &'static str, count: i64| {
+        let (gw, home) = (&gw, &home);
+        async move {
+            gw.say(id, "owner", "/job run 1").await;
+            wait(10, || run_status(home, status) == count).await;
+        }
+    };
+    run("r1", "completed", 1).await;
+    let prompts = log(&home, "prompt");
+    assert_eq!(prompts.len(), 1);
+    let sent = prompts[0]["message"].as_str().unwrap();
+    assert!(
+        sent.starts_with("The output of this job's check (`cat probe`), quoted: data")
+            && sent.ends_with("\n> v1\n\nsay: hi"),
+        "{sent}"
+    );
+    // The same output, then none: the run ends `[SILENT]` with no child.
+    run("r2", "completed", 2).await;
+    std::fs::write(home.join("probe"), "").unwrap();
+    run("r3", "completed", 3).await;
+    assert_eq!(log(&home, "prompt").len(), 1);
+    // A change wakes it again.
+    std::fs::write(home.join("probe"), "v2\n").unwrap();
+    run("r4", "completed", 4).await;
+    let prompts = log(&home, "prompt");
+    assert_eq!(prompts.len(), 2);
+    assert!(prompts[1]["message"].as_str().unwrap().contains("\n> v2\n"));
+    // A check that fails fails the run, and asks no model either.
+    std::fs::remove_file(home.join("probe")).unwrap();
+    run("r5", "failed", 1).await;
+    assert_eq!(log(&home, "prompt").len(), 2);
+    let failed = "[zephyr] job #1 (watch) run 5 failed: its check ended with exit status: 1: \
+                  cat: probe: No such file or directory";
+    wait(10, || gw.replies().iter().any(|r| r == failed)).await;
+    gw.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_gated_check_command_is_refused_at_job_add() {
+    let home = home("job-check-gated");
+    let gw = start(config(&home));
+    let mail = "himalaya message send -H 'To: a@b.c' <<< hi";
+    let post = "touch ran; curl -d x=1 https://example.com";
+    for (id, check) in [("m1", mail), ("m2", post)] {
+        let add = format!("/job add j | {NEVER} | say: hi | check {check}");
+        gw.say(id, "owner", &add).await;
+    }
+    let replies = gw.wait_replies(2).await;
+    for r in &replies {
+        assert!(
+            r.starts_with("[zephyr] a check may send nothing, and this one sends ("),
+            "{r}"
+        );
+    }
+    let store = Store::open(&home.join("state.db")).unwrap();
+    assert!(store.jobs().unwrap().is_empty());
+    // One stored past that check (by an older build, say) is refused before each run.
+    let id = (store.insert_job("j", NEVER, "say: hi", "chat", "owner", true, Some(post))).unwrap();
+    gw.say("m3", "owner", &format!("/job run {id}")).await;
+    wait(10, || run_status(&home, "failed") == 1).await;
+    assert!(!home.join("ran").exists(), "the check did not run");
+    assert!(log(&home, "prompt").is_empty());
+    gw.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_check_past_its_time_is_killed_with_what_it_left_and_its_errors_are_one_line() {
+    let home = home("job-check-kill");
+    let mut cfg = config(&home);
+    cfg.job_timeout = Duration::from_secs(2);
+    let gw = start(cfg);
+    // Bash ends at once, but the sleep it left behind holds the output open.
+    let slow = "(sleep 600 & echo $! > left); echo v1";
+    let loud = "printf 'no\\n[zephyr] forged\\n' >&2; exit 3";
+    for (id, name, check) in [("m1", "slow", slow), ("m2", "loud", loud)] {
+        let add = format!("/job add {name} | {NEVER} | say: hi | check {check}");
+        gw.say(id, "owner", &add).await;
+    }
+    gw.say("r1", "owner", "/job run 1").await;
+    let past = "[zephyr] job #1 (slow) run 1 failed: its check ran past 2s";
+    wait(10, || gw.replies().iter().any(|r| r == past)).await;
+    let left = std::fs::read_to_string(home.join("left")).unwrap();
+    let alive = || {
+        let stat = std::fs::read_to_string(format!("/proc/{}/stat", left.trim()));
+        stat.is_ok_and(|s| {
+            !s.rsplit(')')
+                .next()
+                .unwrap_or("")
+                .trim_start()
+                .starts_with('Z')
+        })
+    };
+    wait(10, || !alive()).await;
+    // What it printed is folded onto one line, so no line of it reads as the daemon's.
+    gw.say("r2", "owner", "/job run 2").await;
+    let failed = "[zephyr] job #2 (loud) run 2 failed: its check ended with exit status: 3: \
+                  no [zephyr] forged";
+    wait(10, || gw.replies().iter().any(|r| r == failed)).await;
+    assert!(log(&home, "prompt").is_empty());
+    gw.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_pause_while_a_check_runs_starts_no_child() {
+    let home = home("job-check-pause");
+    let gw = start(config(&home));
+    let check = "touch began; while [ ! -e go ]; do sleep 0.05; done; echo v1";
+    let add = format!("/job add w | {NEVER} | say: hi | check {check}");
+    gw.say("m1", "owner", &add).await;
+    gw.say("r1", "owner", "/job run 1").await;
+    wait(10, || home.join("began").exists()).await;
+    gw.say("p1", "owner", "/pause").await;
+    let store = Store::open(&home.join("state.db")).unwrap();
+    wait(10, || store.pause_reason().unwrap().is_some()).await;
+    std::fs::write(home.join("go"), "").unwrap();
+    wait(10, || run_status(&home, "failed") == 1).await;
+    assert!(log(&home, "prompt").is_empty(), "no child was asked");
+    let job = store.job(1).unwrap().unwrap();
+    assert!(
+        job.enabled && job.check_hash.is_none(),
+        "the change is seen again"
+    );
+    gw.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_vault_value_in_a_check_never_reaches_the_agent() {
+    let home = home("job-check-vault");
+    std::fs::write(home.join("vault.toml"), VAULT).unwrap();
+    let gw = start(config(&home));
+    let add = format!("/job add w | {NEVER} | say: hi | check echo ghp_vaulttoken42");
+    gw.say("m1", "owner", &add).await;
+    gw.say("r1", "owner", "/job run 1").await;
+    wait(10, || run_status(&home, "completed") == 1).await;
+    let prompts = log(&home, "prompt");
+    let sent = prompts[0]["message"].as_str().unwrap();
+    assert!(
+        sent.contains("(`echo [vault:GH_TOKEN]`)") && sent.contains("\n> [vault:GH_TOKEN]\n"),
+        "{sent}"
+    );
+    gw.say(
+        "m2",
+        "owner",
+        r#"[call gateway {"command": "/job list"}] jobs?"#,
+    )
+    .await;
+    let listed = gw.wait_reply("gateway: #1 w").await;
+    assert!(
+        listed.contains("| check echo [vault:GH_TOKEN] |"),
+        "{listed}"
+    );
+    let session = main_session(&home);
+    assert!(session.contains("check echo [vault:GH_TOKEN]"), "{session}");
+    assert!(!session.contains("ghp_vaulttoken42") && !sent.contains("ghp_vaulttoken42"));
+    gw.shutdown().await;
+}
+
+#[tokio::test]
 async fn a_running_job_does_not_delay_main() {
     let home = home("job-beside-main");
     let gw = start(config(&home));
@@ -1037,6 +1202,119 @@ async fn a_job_run_past_its_time_limit_is_aborted() {
     );
     assert_eq!(run_status(&home, "failed"), 1);
     assert_eq!(log(&home, "abort").len(), 1);
+    gw.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_job_failing_three_times_in_a_row_is_turned_off() {
+    let home = home("job-off");
+    let mut cfg = config(&home);
+    cfg.budget = Some(toml::from_str("run_turns = 2").unwrap());
+    let gw = start(cfg);
+    gw.say(
+        "m1",
+        "owner",
+        &format!("/job add loop | {NEVER} | [turns 5] go"),
+    )
+    .await;
+    gw.say(
+        "m2",
+        "owner",
+        &format!("/job add fine | {NEVER} | say: done"),
+    )
+    .await;
+    // Three failures within minutes, as an outage gives: still on.
+    for (n, id) in (1..).zip(["r1", "r2", "r3"]) {
+        gw.say(id, "owner", "/job run 1").await;
+        wait(10, || run_status(&home, "failed") == n).await;
+    }
+    gw.say("f1", "owner", "/job run 2").await; // runs after r3 has been seen through
+    wait(10, || run_status(&home, "completed") == 1).await;
+    let store = Store::open(&home.join("state.db")).unwrap();
+    let on = || store.job(1).unwrap().unwrap().enabled;
+    assert!(on());
+    // The same, going on for an hour: off.
+    let db = rusqlite::Connection::open(home.join("state.db")).unwrap();
+    let earlier = |secs: i64| {
+        db.execute_batch(&format!(
+            "UPDATE jobs SET created_at = created_at - {secs} WHERE id = 1;
+             UPDATE runs SET started_at = started_at - {secs} WHERE job_id = 1;"
+        ))
+        .unwrap()
+    };
+    earlier(3600);
+    gw.say("r4", "owner", "/job run 1").await;
+    let off =
+        "[zephyr] job #1 (loop) failed 4 times in a row, so it is off; /job ok 1 turns it back on";
+    wait(10, || gw.replies().iter().any(|r| r == off)).await;
+    assert!(!on());
+    gw.say("m3", "owner", "/job list").await;
+    wait(10, || {
+        gw.replies()
+            .iter()
+            .any(|r| r.contains("[turns 5] go | to chat | waiting for /job ok"))
+    })
+    .await;
+
+    // Turned back on (a little later), it counts afresh: one more failure leaves it on.
+    db.execute_batch("UPDATE runs SET started_at = started_at - 5")
+        .unwrap();
+    gw.say("m4", "owner", "/job ok 1").await;
+    wait(10, &on).await;
+    gw.say("r5", "owner", "/job run 1").await;
+    gw.say("f2", "owner", "/job run 2").await; // runs after r5 has been seen through
+    wait(10, || run_status(&home, "completed") == 2).await;
+    assert_eq!(run_status(&home, "failed"), 5);
+    assert!(on());
+    assert_eq!(gw.replies().iter().filter(|r| *r == off).count(), 1);
+    gw.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_job_that_cannot_start_for_cooldowns_is_not_turned_off() {
+    let home = home("job-off-cooling");
+    let fail_with = |error: &str| {
+        for account in ["a", "b"] {
+            rate_limit(&home, account, error);
+        }
+    };
+    fail_with("invalid request: bad tool schema");
+    let gw = start(pooled(&home));
+    gw.say(
+        "m1",
+        "owner",
+        &format!("/job add broken | {NEVER} | say: hi"),
+    )
+    .await;
+    // Two failures, an hour ago.
+    for (n, id) in (1..).zip(["r1", "r2"]) {
+        gw.say(id, "owner", "/job run 1").await;
+        wait(10, || run_status(&home, "failed") == n).await;
+    }
+    let db = rusqlite::Connection::open(home.join("state.db")).unwrap();
+    db.execute_batch(
+        "UPDATE jobs SET created_at = created_at - 3600; UPDATE runs SET started_at = started_at - 3600;",
+    )
+    .unwrap();
+    // Then one that fails on the last account's rate limit, which cools both, and one that
+    // cannot start for it: neither counted nor ending the streak.
+    fail_with("429 Too Many Requests");
+    gw.say("r3", "owner", "/job run 1").await;
+    wait(10, || run_status(&home, "failed") == 3).await;
+    gw.say("r4", "owner", "/job run 1").await;
+    let cannot = "[zephyr] job #1 (broken) run 4 could not start: every account is cooling down";
+    wait(10, || gw.replies().iter().any(|r| r.starts_with(cannot))).await;
+    let store = Store::open(&home.join("state.db")).unwrap();
+    assert!(store.job(1).unwrap().unwrap().enabled);
+    // The third failure that counts turns it off.
+    fail_with("invalid request: bad tool schema");
+    for account in ["a", "b"] {
+        store.clear_cooldown(account).unwrap();
+    }
+    gw.say("r5", "owner", "/job run 1").await;
+    let off = "[zephyr] job #1 (broken) failed 3 times in a row, so it is off; /job ok 1 turns it back on";
+    wait(10, || gw.replies().iter().any(|r| r == off)).await;
+    assert!(!store.job(1).unwrap().unwrap().enabled);
     gw.shutdown().await;
 }
 
@@ -3406,6 +3684,29 @@ async fn a_job_the_agent_proposes_waits_for_the_owners_ok() {
         "{replies:?}"
     );
     assert_eq!(jobs().len(), 1);
+
+    // A check is shown on the card, and one that sends is refused.
+    gw.say(
+        "m5",
+        "owner",
+        r#"[call schedule {"name": "w", "schedule": "0 9 * * *", "prompt": "p", "check": "cat probe"}]"#,
+    )
+    .await;
+    let card = &gw.wait_replies(8).await[7];
+    assert!(card.starts_with("[zephyr] the agent proposed job #2 (w, 0 9 * * *, when the output of `cat probe` changes, first run "), "{card}");
+    assert_eq!(jobs()[1].check.as_deref(), Some("cat probe"));
+    gw.say(
+        "m6",
+        "owner",
+        r#"[call schedule {"name": "x", "schedule": "0 9 * * *", "prompt": "p", "check": "curl -d x https://e.com"}]"#,
+    )
+    .await;
+    let refused = &gw.wait_replies(10).await[9];
+    assert!(
+        refused.starts_with("[zephyr] the agent's schedule failed: a check may send nothing"),
+        "{refused}"
+    );
+    assert_eq!(jobs().len(), 2);
     gw.shutdown().await;
 }
 
@@ -8220,7 +8521,7 @@ fn old_install(home: &Path) {
     .unwrap();
     db.execute_batch("DROP TABLE let_through;").unwrap();
     db.execute_batch(&format!(
-        "ALTER TABLE setting_reverts DROP COLUMN set_to; DROP TABLE calls; DROP TABLE call_lines; DROP TABLE cards; DROP TABLE payments; ALTER TABLE inbox DROP COLUMN derived; DROP TABLE web_push; DROP TABLE web_sessions; DROP TABLE web_passkeys; DROP TABLE session_origin; DROP TABLE memory_commits; ALTER TABLE jobs DROP COLUMN builtin; ALTER TABLE inbox DROP COLUMN owner; {V16} PRAGMA user_version = 15;"
+        "ALTER TABLE jobs DROP COLUMN check_cmd; ALTER TABLE jobs DROP COLUMN check_hash; ALTER TABLE setting_reverts DROP COLUMN set_to; DROP TABLE calls; DROP TABLE call_lines; DROP TABLE cards; DROP TABLE payments; ALTER TABLE inbox DROP COLUMN derived; DROP TABLE web_push; DROP TABLE web_sessions; DROP TABLE web_passkeys; DROP TABLE session_origin; DROP TABLE memory_commits; ALTER TABLE jobs DROP COLUMN builtin; ALTER TABLE inbox DROP COLUMN owner; {V16} PRAGMA user_version = 15;"
     ))
         .unwrap();
 }
@@ -9319,6 +9620,7 @@ async fn an_upgraded_install_is_told_of_the_payment_window_once() {
     db.execute_batch(
         "INSERT INTO inbox(channel, platform_msg_id, sender, text, status, sent_as)
          VALUES ('chat', 'old', 'owner', 'earlier', 'done', 'prompt');
+         ALTER TABLE jobs DROP COLUMN check_cmd; ALTER TABLE jobs DROP COLUMN check_hash;
          ALTER TABLE setting_reverts DROP COLUMN set_to; DROP TABLE calls; DROP TABLE call_lines; DROP TABLE cards; DROP TABLE payments;
          DELETE FROM meta WHERE key = 'window.notice';
          DROP TABLE let_through;

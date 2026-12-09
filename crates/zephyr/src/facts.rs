@@ -1101,9 +1101,15 @@ mod tests {
             "gho_9Z8y7X6w5V4u3T2s1R0q9P8o7N6m5L4k3J2i",
             "github_pat_11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyzABCDEFGHIJ",
             "AKIAZ7Q3R5T2W4Y6U8I0",
-            concat!("xox", "b-123456789012-1234567890123-AbCdEfGhIjKlMnOpQrStUvWx"),
+            concat!(
+                "xox",
+                "b-123456789012-1234567890123-AbCdEfGhIjKlMnOpQrStUvWx"
+            ),
             // Four of one digit in an ID part is no placeholder.
-            concat!("xox", "b-1200007788123-4567890123456-AbCdEfGhIjKlMnOpQrStUvWx"),
+            concat!(
+                "xox",
+                "b-1200007788123-4567890123456-AbCdEfGhIjKlMnOpQrStUvWx"
+            ),
             "sk-svcacct-Zq7Rk2Lm9Xb4Tn6Vc1Hp8Jd3Fs5Gw0Ye",
             "sk-admin-Zq7Rk2Lm9Xb4Tn6Vc1Hp8Jd3Fs5Gw0Ye",
             pem.as_str(),

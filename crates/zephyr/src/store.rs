@@ -5,7 +5,7 @@ use crate::config::Budget;
 use rusqlite::{params, Connection, OptionalExtension};
 use std::path::Path;
 
-const SCHEMA_VERSION: i64 = 22;
+const SCHEMA_VERSION: i64 = 23;
 
 /// Queued and running tasks allowed at once (DESIGN §4.12); a start past this is refused.
 pub const MAX_OPEN_TASKS: i64 = 64;
@@ -185,6 +185,11 @@ pub struct Job {
     pub enabled: bool,
     /// `Some("review")` for the daily review zephyr keeps; `None` for the owner's jobs.
     pub builtin: Option<String>,
+    /// The command each run starts with, as the agent; the model is asked only when its output
+    /// changed (§4.5, schema v23).
+    pub check: Option<String>,
+    /// The SHA-256 of the check's output the last time it was seen through.
+    pub check_hash: Option<String>,
 }
 
 /// A goal marked done (`settings_log` key `goal`, new `done`), for the daily review.
@@ -208,7 +213,7 @@ pub struct JobRun {
 const NEW_JOB_ID: &str = "(SELECT coalesce(max(m), 0) + 1 FROM
      (SELECT max(id) AS m FROM jobs UNION ALL SELECT max(job_id) FROM runs))";
 
-const JOB_COLUMNS: &str = "jobs.id, jobs.name, jobs.schedule, jobs.prompt, jobs.channel, jobs.recipient, jobs.enabled, jobs.builtin";
+const JOB_COLUMNS: &str = "jobs.id, jobs.name, jobs.schedule, jobs.prompt, jobs.channel, jobs.recipient, jobs.enabled, jobs.builtin, jobs.check_cmd, jobs.check_hash";
 
 fn job_row(r: &rusqlite::Row, at: usize) -> rusqlite::Result<Job> {
     Ok(Job {
@@ -220,6 +225,8 @@ fn job_row(r: &rusqlite::Row, at: usize) -> rusqlite::Result<Job> {
         recipient: r.get(at + 5)?,
         enabled: r.get(at + 6)?,
         builtin: r.get(at + 7)?,
+        check: r.get(at + 8)?,
+        check_hash: r.get(at + 9)?,
     })
 }
 
@@ -1282,6 +1289,14 @@ impl Store {
                  PRAGMA user_version = 22;",
             )?;
         }
+        if version < 23 {
+            // A job's check command and the hash of its last output (DESIGN §4.5).
+            db.execute_batch(
+                "ALTER TABLE jobs ADD COLUMN check_cmd TEXT;
+                 ALTER TABLE jobs ADD COLUMN check_hash TEXT;
+                 PRAGMA user_version = 23;",
+            )?;
+        }
         // The messages, posts and payments a run let go, by digest alone, so a second one the
         // same in that run waits for the owner (DESIGN §4.16). Made at every open, not by a
         // numbered step: a new table no older build reads needs no version of its own.
@@ -1899,14 +1914,7 @@ impl Store {
         channel: &str,
         recipient: &str,
     ) -> rusqlite::Result<i64> {
-        self.db.execute(
-            &format!(
-                "INSERT INTO jobs(id, name, schedule, prompt, channel, recipient)
-                 VALUES ({NEW_JOB_ID}, ?1, ?2, ?3, ?4, ?5)"
-            ),
-            params![name, schedule, prompt, channel, recipient],
-        )?;
-        Ok(self.db.last_insert_rowid())
+        self.insert_job(name, schedule, prompt, channel, recipient, true, None)
     }
 
     /// Adds a job the agent proposed: off until the owner's `/job ok` (§4.5).
@@ -1918,14 +1926,38 @@ impl Store {
         channel: &str,
         recipient: &str,
     ) -> rusqlite::Result<i64> {
+        self.insert_job(name, schedule, prompt, channel, recipient, false, None)
+    }
+
+    /// Adds a job, on or (an agent's proposal) off, with its `check` command if it has one.
+    #[allow(clippy::too_many_arguments)]
+    pub fn insert_job(
+        &self,
+        name: &str,
+        schedule: &str,
+        prompt: &str,
+        channel: &str,
+        recipient: &str,
+        enabled: bool,
+        check: Option<&str>,
+    ) -> rusqlite::Result<i64> {
         self.db.execute(
             &format!(
-                "INSERT INTO jobs(id, name, schedule, prompt, channel, recipient, enabled)
-                 VALUES ({NEW_JOB_ID}, ?1, ?2, ?3, ?4, ?5, 0)"
+                "INSERT INTO jobs(id, name, schedule, prompt, channel, recipient, enabled, check_cmd)
+                 VALUES ({NEW_JOB_ID}, ?1, ?2, ?3, ?4, ?5, ?6, ?7)"
             ),
-            params![name, schedule, prompt, channel, recipient],
+            params![name, schedule, prompt, channel, recipient, enabled, check],
         )?;
         Ok(self.db.last_insert_rowid())
+    }
+
+    /// Records the hash of job `id`'s check output, once a run has seen it through.
+    pub fn set_check_hash(&self, id: i64, hash: &str) -> rusqlite::Result<()> {
+        self.db.execute(
+            "UPDATE jobs SET check_hash = ?2 WHERE id = ?1",
+            params![id, hash],
+        )?;
+        Ok(())
     }
 
     /// Stores a command the agent proposed through `gateway` (DESIGN §4.11), for `/ok` or `/no`.
@@ -2791,9 +2823,9 @@ impl Store {
     /// The turned-on jobs with when each was created (or last turned on), by id.
     pub fn enabled_jobs(&self) -> rusqlite::Result<Vec<(Job, i64)>> {
         let mut stmt = self.db.prepare(&format!(
-            "SELECT {JOB_COLUMNS}, jobs.created_at FROM jobs WHERE enabled = 1 ORDER BY id"
+            "SELECT jobs.created_at, {JOB_COLUMNS} FROM jobs WHERE enabled = 1 ORDER BY id"
         ))?;
-        let rows = stmt.query_map([], |r| Ok((job_row(r, 0)?, r.get(8)?)))?;
+        let rows = stmt.query_map([], |r| Ok((job_row(r, 1)?, r.get(0)?)))?;
         rows.collect()
     }
 
@@ -3494,6 +3526,24 @@ impl Store {
             )?;
         }
         tx.commit()
+    }
+
+    /// Job `job_id`'s runs that ended `completed` or `failed` since it was made or last turned
+    /// on (`enable_job`), newest first, at most `limit`: `(run id, status, output, started at)`.
+    pub fn ended_runs(
+        &self,
+        job_id: i64,
+        limit: i64,
+    ) -> rusqlite::Result<Vec<(i64, String, String, i64)>> {
+        let mut stmt = self.db.prepare(
+            "SELECT r.id, r.status, coalesce(r.output, ''), r.started_at FROM runs r JOIN jobs j ON j.id = r.job_id
+             WHERE r.job_id = ?1 AND r.status IN ('completed', 'failed') AND r.started_at >= j.created_at
+             ORDER BY r.id DESC LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![job_id, limit], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })?;
+        rows.collect()
     }
 
     /// Startup: runs left `running` by a dead gateway become `unknown` and are reported,
@@ -5419,6 +5469,8 @@ mod tests {
         // v14's first, while the tables its indexes are on still exist.
         // Made at any version: every case drops it.
         const LET_THROUGH: &str = "DROP TABLE let_through;";
+        const V23: &str =
+            "ALTER TABLE jobs DROP COLUMN check_cmd; ALTER TABLE jobs DROP COLUMN check_hash;";
         const V22: &str = "ALTER TABLE setting_reverts DROP COLUMN set_to;";
         const V21: &str = "DROP TABLE calls; DROP TABLE call_lines;";
         const V20: &str = "DROP TABLE cards; DROP TABLE payments;";
@@ -5469,7 +5521,7 @@ mod tests {
             let v21 = if version < 21 { V21 } else { "" };
             let v22 = if version < 22 { V22 } else { "" };
             db.execute_batch(&format!(
-                "{LET_THROUGH} {v22} {v21} {v20} {v19} {v18} {v17} {v16} {v15} {v14} {undo} PRAGMA user_version = {version};"
+                "{LET_THROUGH} {V23} {v22} {v21} {v20} {v19} {v18} {v17} {v16} {v15} {v14} {undo} PRAGMA user_version = {version};"
             ))
             .unwrap();
             drop(db);
@@ -5577,6 +5629,12 @@ mod tests {
             // What a run let through, by digest.
             assert_eq!(store.let_through("task-1", "d", 5).unwrap(), None);
             assert_eq!(store.let_through("task-1", "d", 6).unwrap(), Some(5));
+            // v23: a job's check and the hash of its last output.
+            let j = (store.insert_job("c", "* * * * *", "p", "chat", "o", false, Some("ls"))).unwrap();
+            store.set_check_hash(j, "h").unwrap();
+            let job = store.job(j).unwrap().unwrap();
+            assert_eq!((job.check.as_deref(), job.check_hash.as_deref()), (Some("ls"), Some("h")));
+            assert_eq!(store.job(1).unwrap().unwrap().check, None, "a job from before v23");
             let now: i64 = store
                 .db
                 .pragma_query_value(None, "user_version", |r| r.get(0))

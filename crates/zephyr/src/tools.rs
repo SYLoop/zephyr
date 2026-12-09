@@ -158,10 +158,17 @@ fn propose(
         ["name", "schedule", "prompt"].map(|k| args[k].as_str().unwrap_or("").trim());
     let next = crate::scheduler::check(schedule, &crate::scheduler::zone(cfg)?)
         .map_err(anyhow::Error::msg)?;
-    let id = store.propose_job(name, schedule, prompt, channel, recipient)?;
+    let check = args["check"].as_str().map(str::trim);
+    if let Some(command) = check {
+        zephyr_policy::tools::check_command(command).map_err(anyhow::Error::msg)?;
+    }
+    let id = store.insert_job(name, schedule, prompt, channel, recipient, false, check)?;
+    let checked = check.map_or(String::new(), |c| {
+        format!(", when the output of `{c}` changes")
+    });
     let text = format!(
-        "[zephyr] the agent proposed job #{id} ({name}, {schedule}, first run {next}): {prompt}\n\
-         /job ok {id} turns it on; /job rm {id} drops it"
+        "[zephyr] the agent proposed job #{id} ({name}, {schedule}{checked}, first run {next}): \
+         {prompt}\n/job ok {id} turns it on; /job rm {id} drops it"
     );
     store.notify(channel, recipient, &text)?;
     Ok(())
