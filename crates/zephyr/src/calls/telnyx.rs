@@ -41,7 +41,8 @@
 //!   turns sound into text and back changes. Telnyx then hears the call's audio.
 //!
 //! `ASSUMPTION(live)` marks what the documentation leaves open and a first real call must
-//! confirm.
+//! confirm. docs/channels.md "Phone calls" tells the owner no real call has been made yet:
+//! remove that note in the commit that removes the last of these.
 
 use crate::config::Config;
 use crate::vault::Service;

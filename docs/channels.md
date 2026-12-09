@@ -136,6 +136,13 @@ what is said as it is said.
   kept, for `calls.keep_days` (30). What the other party said is treated like a file someone sent
   you: the agent reads it as data, and a memory change after a call waits for `/memory ok`.
 
+**Not yet tried on a real call.** The Telnyx side is built from Telnyx's published documents and
+tested only against a stand-in for Telnyx; no real call has been placed with it yet. Make your
+first call one you can watch, and check that the transcript starts at all (Telnyx sends the call's
+events to `calls.port`, and zephyr reads them), that the opening line is spoken in the voice for
+its language, that the `them:` lines are the other party and not zephyr's own lines, and, with
+`calls.speech = local`, that both sides hear each other clearly (the audio's framing).
+
 Setting it up, once:
 
 1. A [Telnyx](https://telnyx.com) account, a Canadian number on it, and a Voice API (Call

@@ -3868,7 +3868,7 @@ fn no_step_that_runs_cargo_holds_a_github_token() {
             // What starts it, and what each job may do, to the letter.
             let on = "\non:\n  schedule:\n    - cron: \"17 21 * * *\"\n    - cron: \"47 22 * * *\"\n    \
                       - cron: \"47 0 * * *\"\n    - cron: \"47 3 * * *\"\n  workflow_dispatch:\n    inputs:\n      \
-                      version:\n        description: \"rpi version to propose (default: the latest)\"\n        \
+                      version:\n        description: \"rpi version to propose (default: the newest at least 7 days old)\"\n        \
                       required: false\n      merge:\n        description: \"only look for a tested bump to merge\"\n        \
                       type: boolean\n        default: false\npermissions:\n  contents: read\ndefaults:\n";
             assert!(all.contains(on), "{all}");
@@ -6149,7 +6149,7 @@ fn rpi_bump_proposes_one_commit_and_merges_only_a_tested_pin_move() {
     git(&work, &["push", "-q", "origin", "main"]);
 
     // The release: a tarball per target holding an `rpi` that leaves a marker when run, each
-    // with its .sha256, and crates.io's word on the newest version.
+    // with its .sha256, and crates.io's list of versions (number, yanked, days since published).
     script(
         &release.join("rpi"),
         &format!("#!/bin/sh\necho ran >> \"$MARKER\"\necho \"rpi {new}\"\n"),
@@ -6166,11 +6166,16 @@ fn rpi_bump_proposes_one_commit_and_merges_only_a_tested_pin_move() {
             .unwrap();
         assert!(made.success());
     }
-    std::fs::write(
-        release.join("rpi-tui"),
-        format!(r#"{{"crate":{{"max_stable_version":"{new}"}}}}"#),
-    )
-    .unwrap();
+    let versions = |list: &[(&str, bool, i64)]| {
+        let list: Vec<String> = (list.iter())
+            .map(|(num, yanked, days)| {
+                let at = jiff::Timestamp::now() - jiff::SignedDuration::from_hours(24 * days);
+                format!(r#"{{"num":"{num}","yanked":{yanked},"created_at":"{at}"}}"#)
+            })
+            .collect();
+        let json = format!(r#"{{"versions":[{}]}}"#, list.join(","));
+        std::fs::write(release.join("versions"), json).unwrap();
+    };
     script(
         &bin.join("curl"),
         r#"#!/bin/sh
@@ -6205,6 +6210,7 @@ case $1 in
       */git/matching-refs/heads/*) f=refs ;;
       */actions/workflows/ci.yml/runs) f=runs ;;
       */actions/runs/*/jobs) f=${e%/jobs}; f=jobs-${f##*/} ;;
+      */releases/tags/*) f=release ;;
       *) exit 1 ;;
     esac
     [ -f "$FAKE_API/$f.json" ] || exit 1
@@ -6316,12 +6322,14 @@ esac
         );
         fixture("refs", &format!("[{}]", list.replace('\n', ",")));
     };
+    // Each open PR was opened a day ago.
     let prs = |list: &[(u32, &str, &str, &str, &str)]| {
         let (mut pulls, mut all) = (Vec::new(), Vec::new());
+        let at = jiff::Timestamp::now() - jiff::SignedDuration::from_hours(24);
         for (n, sha, branch, repo, state) in list {
             if *state == "open" {
                 pulls.push(format!(
-                    r#"{{"number":{n},"base":{{"ref":"main"}},"head":{{"sha":"{sha}","ref":"{branch}","repo":{{"full_name":"{repo}"}}}}}}"#
+                    r#"{{"number":{n},"created_at":"{at}","base":{{"ref":"main"}},"head":{{"sha":"{sha}","ref":"{branch}","repo":{{"full_name":"{repo}"}}}}}}"#
                 ));
             }
             all.push(format!(
@@ -6381,16 +6389,76 @@ esac
             &format!(r#"{{"jobs":[{}]}}"#, list.join(",")),
         );
     };
+    // The v9.9.0 release's files as GitHub's API lists them: for each binary and its .sha256
+    // (x86_64, then aarch64), the days since it was uploaded and since it last changed; and a
+    // source archive of today, which no pin names.
+    let assets = |ages: [(i64, i64); 4]| {
+        let ago = |days: i64| jiff::Timestamp::now() - jiff::SignedDuration::from_hours(24 * days);
+        let names =
+            ["x86_64", "aarch64"].map(|t| format!("rpi-v{new}-{t}-unknown-linux-gnu.tar.gz"));
+        let list: Vec<String> = (names.iter())
+            .flat_map(|f| [f.clone(), format!("{f}.sha256")])
+            .zip(ages)
+            .chain([("source.tar.gz".to_string(), (0, 0))])
+            .map(|(name, (made, changed))| {
+                let (made, changed) = (ago(made), ago(changed));
+                format!(r#"{{"name":"{name}","created_at":"{made}","updated_at":"{changed}"}}"#)
+            })
+            .collect();
+        fixture("release", &format!(r#"{{"assets":[{}]}}"#, list.join(",")));
+    };
     let bot = ("github-actions[bot]", "github-actions[bot]");
     let b = "rpi-bump/v9.9.0";
     let (day1, day2) = ("2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z");
 
-    // propose. Nothing there yet: the newest release, as one commit by the bot on main, a PR
-    // that says it is a pure pin move, and ci.yml started on the branch with its real-rpi check.
-    // The release's binary was never run.
+    // propose waits a week for a release: while every one, or every one above the pin, is
+    // younger, nothing is proposed, and only a run that names a version takes it at once.
     prs(&[]);
     runs(&[]);
     refs();
+    let young = [(new, false, 2), ("9.9.1", false, 1)];
+    versions(&young);
+    assets([(2, 2); 4]);
+    let said = propose(&[]).unwrap();
+    assert!(said.contains("no rpi release is 7 days old yet"), "{said}");
+    assert_eq!((tip(b), told()), (String::new(), String::new()), "{said}");
+    versions(&[&young[..], &[(old, false, 60)]].concat());
+    let said = propose(&[]).unwrap();
+    assert!(said.contains("9.8.7 is not above it"), "{said}");
+    assert_eq!((tip(b), told()), (String::new(), String::new()), "{said}");
+    let said = propose(&[("version", new)]).unwrap();
+    assert!(said.contains("proposed rpi 9.9.0"), "{said}");
+    assert!(told().starts_with("pr create "), "{said}");
+    set(b, "");
+    // Nor while its binaries or their .sha256 files, which the bump pins, were uploaded again or
+    // changed in the last week, however old the crate.
+    versions(&[(old, false, 60), (new, false, 8)]);
+    for ages in [
+        [(8, 8), (8, 8), (1, 1), (8, 8)],
+        [(8, 8), (8, 8), (8, 8), (8, 1)],
+    ] {
+        assets(ages);
+        let said = propose(&[]).unwrap();
+        assert!(
+            said.contains("the v9.9.0 release's binaries changed in the last 7 days"),
+            "{said}"
+        );
+        assert_eq!((tip(b), told()), (String::new(), String::new()), "{said}");
+    }
+    assets([(8, 8); 4]);
+
+    // Nothing there yet: the highest release published a week ago or more that is not yanked
+    // (not the newer one of three days, nor an older yanked one or a pre-release above it), as
+    // one commit by the bot on main, a PR that says it is a pure pin move, and ci.yml started on
+    // the branch with its real-rpi check. The release's binary was never run.
+    let week_old = [
+        (old, false, 60),
+        (new, false, 8),
+        ("9.9.1", false, 3),
+        ("9.9.2", true, 30),
+        ("9.10.0-rc.1", false, 30),
+    ];
+    versions(&week_old);
     let said = propose(&[]).unwrap();
     assert!(said.contains("proposed rpi 9.9.0"), "{said}");
     let first = tip(b);
@@ -6415,6 +6483,12 @@ esac
     }
     assert!(!marker.exists());
     let dispatch = format!("workflow run ci.yml --repo o/r --ref {b} -f real_rpi=true\n");
+
+    // From here to the PR a person closes below, 9.9.0 is two days old, as when its PR was named
+    // by hand, and 9.8.8 the highest release a week old: the daily run keeps the open PR for
+    // 9.9.0 as it would its own, and never proposes 9.8.8 beside it.
+    versions(&[(old, false, 60), ("9.8.8", false, 8), (new, false, 2)]);
+    assets([(2, 2); 4]);
 
     // The PR is open on this main with a CI run waiting, running or finished: nothing to do.
     // With none for that commit but a cancelled one or another commit's, one is started.
@@ -6493,6 +6567,13 @@ esac
     git(&work, &["push", "-q", "origin", "main"]);
     let m1 = git(&work, &["rev-parse", "HEAD"]);
     compare(&first, 1, &[bot]);
+    // Not while a file it pins changed after its PR was opened.
+    assets([(2, 2), (2, 2), (2, 2), (2, 0)]);
+    untouched(
+        &first,
+        "the v9.9.0 release's binaries changed in the last 7 days",
+    );
+    assets([(2, 2); 4]);
     let said = propose(&[]).unwrap();
     let second = tip(b);
     assert_ne!(second, first, "{said}");
@@ -6509,6 +6590,8 @@ esac
     assert!(err.starts_with("step 4 "), "{err}");
     assert_eq!((tip(b), told()), (m0.clone(), String::new()), "{err}");
     set(b, &second);
+    versions(&week_old);
+    assets([(8, 8); 4]);
 
     // Only a release above the pin, by its number.
     for version in [old, "9.8.6", "9.8.10-rc1", "9.9", "9.9.0; id"] {
@@ -6553,8 +6636,8 @@ esac
 
     // PRs for lower versions are closed when a newer release is out, but not one with commits
     // that are not the bot's, nor the bot's one commit on this main while its CI is running or
-    // passed (the sweep may merge it yet). A higher one, a fork's and other branches are not
-    // looked at.
+    // passed (the sweep may merge it yet). A higher one (of a release since yanked, which the
+    // daily run does not take up), a fork's and other branches are not looked at.
     refs();
     compare(&fourth, 0, &[bot]);
     compare(&m0, 1, &[bot]);
@@ -6567,7 +6650,7 @@ esac
         (12, m1.as_str(), "rpi-bump/v9.8.9", "o/r", "open"),
         (13, first.as_str(), "rpi-bump/v9.8.10", "o/r", "open"),
         (14, second.as_str(), "rpi-bump/v9.8.11", "o/r", "open"),
-        (15, m0.as_str(), "rpi-bump/v9.9.1", "o/r", "open"),
+        (15, m0.as_str(), "rpi-bump/v9.9.2", "o/r", "open"),
         (16, m0.as_str(), "rpi-bump/v9.8.8", "fork/r", "open"),
         (17, m0.as_str(), "fix/rpi-bump/v9.8.8", "o/r", "open"),
     ];

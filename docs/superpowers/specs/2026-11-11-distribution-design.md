@@ -314,6 +314,25 @@ in one `docker restart`, as today. The one addition is the `Change the web app?`
 - [ ] Release assets: CLI binaries for amd64 and arm64 with sha256 files, a multi-arch image,
       cosign signatures and an SBOM. Only then a hosted `install.sh` that checks a checksum, and
       a one-line install in the README.
+- [ ] Build provenance, checked before the image's code runs. `fetch_cli` runs the image's own
+      `zephyr` on the host as the user, so an image swapped in the registry gets the host, not
+      only the container. `image.yml` attests the digest of every image it pushes under a release
+      tag (`actions/attest-build-provenance`, SHA-pinned, with `id-token: write` and
+      `attestations: write`): in the manifest job, and in the image job's own push on
+      zephyr-local, which publishes the plain tags with no manifest job. The CLI checks the
+      digest docker holds, never a tag, whether or not it just pulled: the local image's
+      `RepoDigests` entry for the expected repository (none: stop), then `gh attestation verify
+      oci://<repo>@sha256:<digest>` against an identity fixed in code (the repository and
+      `.github/workflows/image.yml`, not an environment variable), and from then on it names the
+      image by that digest alone. `zephyr upgrade` and `up` check before `derive` and
+      `fetch_cli`, `latest()` before it runs `:latest` for its version, and `install.sh` before it
+      runs or copies anything out of `:latest`; any failure stops. Only an image named by
+      `ZEPHYR_IMAGE` or built here (`up --build`) skips it; decide what a `ZEPHYR_REPO` elsewhere
+      does. `docs/install.md` "Upgrading" and `docs/maintainers.md` "Releasing" give the command,
+      and `tests/host.rs` has a fake `gh` that refuses and an upgrade that then leaves the CLI as
+      it was, with the tag pulled and with it already present. It needs the repository public
+      (attestations on a private one need GitHub Enterprise Cloud), and it makes `gh` a
+      requirement of `zephyr upgrade`.
 - [ ] `SECURITY.md` with a way to report vulnerabilities; CI on forks' PRs; drop
       `PROVIDER_REPOS_TOKEN` once no pin is private.
 - [ ] Rewrite the Quick start for strangers, and update DESIGN.md:5 ("private").

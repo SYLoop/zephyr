@@ -156,9 +156,15 @@ reachable.
 
 `.github/workflows/rpi-bump.yml` proposes a bump each day at 21:17 UTC, when crates.io has a newer
 `rpi-tui` than the Dockerfile's `RPI_VERSION`, and merges a tested one in a sweep at 22:47, 00:47
-and 03:47 UTC. By hand: `gh workflow run rpi-bump.yml [-f version=X.Y.Z]` proposes that version (the
-newest by default), and `gh workflow run rpi-bump.yml -f merge=true` only looks for a tested bump to
-merge. It never releases: tag as above to ship an image with the new rpi.
+and 03:47 UTC. It proposes the highest release that is not yanked, was published on crates.io at
+least 7 days before, and whose binaries and `.sha256` files on the GitHub release (what the pins
+name) have not been uploaded again or changed for 7 days either, so a bad upstream release has a
+week to be caught before it runs on the runners. By hand: `gh workflow run rpi-bump.yml [-f
+version=X.Y.Z]` proposes that version at any age (the way to take a security fix at once). While
+that PR is open the daily run takes it up in place of the week-old release, makes it again on a
+newer main (unless a file it pins changed after the PR was opened), and opens no lower PR beside
+it. `gh workflow run rpi-bump.yml -f merge=true` only looks for a tested bump to merge. It never
+releases: tag as above to ship an image with the new rpi.
 
 `propose` runs `deploy/bump-rpi.sh` in edits-only mode, in a step with no token. It moves every pin:
 the Dockerfile's version and both sha256s (from the release's own `.sha256` files, checked against
@@ -196,5 +202,7 @@ The repo needs "Allow GitHub Actions to create and approve pull requests" (Setti
 General). No secret is needed: a PR opened with `GITHUB_TOKEN` starts no `pull_request` run, so
 propose dispatches `ci.yml` itself, and dispatched runs always run. A future required-check ruleset
 on `main` would need a GitHub App token, since checks from `workflow_dispatch` runs do not satisfy a
-ruleset. `deploy/bump-rpi.sh [version]` does the same edits locally; `release.sh` fetches the pinned
+ruleset. `deploy/bump-rpi.sh [version]` does the same edits locally. With no version it takes the
+newest release at any age, not the daily run's week-old one, and unless `RPI_BUMP_EDIT_ONLY=1` it
+unpacks that binary and runs it as you to check its version. `release.sh` fetches the pinned
 binary when it is missing.
