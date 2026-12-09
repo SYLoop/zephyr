@@ -415,7 +415,7 @@ fn inbox_file(name: &str) -> bool {
         Some(n) => n.strip_suffix(".part"),
         None => name.rsplit_once('.').map(|(stem, _)| stem),
     };
-    let channels = ["discord-", "imessage-", "telegram-", "signal-"];
+    let channels = ["discord-", "imessage-", "telegram-", "signal-", "web-"];
     let rest = stem.and_then(|s| channels.iter().find_map(|c| s.strip_prefix(c)));
     rest.and_then(|r| r.rsplit_once('-'))
         .is_some_and(|(id, n)| !id.is_empty() && n.parse::<u8>().is_ok())
@@ -928,6 +928,8 @@ mod tests {
             file("telegram-42-1.jpg", true),
             file("signal-1731400000123-2.png", true),
             file(".telegram-43-1.part", true),
+            file("web-0123456789abcdef-1.png", true),
+            file(".web-0123456789abcdef-1.part", true),
         ];
         let kept = [
             file("discord-1-1.png", false), // fresh

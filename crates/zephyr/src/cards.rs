@@ -1221,8 +1221,15 @@ pub fn agent(
             let (cfg, call) = (cfg.clone(), call_id.to_string());
             let stop = fills::start(cfg.state_dir(), id);
             tokio::spawn(async move {
+                // The owner's Watch closes first: the number is never streamed.
+                let typed = async {
+                    match filling.clear().await {
+                        true => fill(&cfg, id, fields).await,
+                        false => crate::desktop::WATCHED.to_string(),
+                    }
+                };
                 let text = tokio::select! {
-                    text = fill(&cfg, id, fields) => text,
+                    text = typed => text,
                     // The card was closed (`/stop`, `/pause`, a close): dropping the fill
                     // here ends its browser command and wipes its copy of the number.
                     () = stop.notified() => format!(

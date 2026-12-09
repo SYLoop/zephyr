@@ -43,9 +43,11 @@ The image gives the agent a browser and a screen of its own (DESIGN §4.11):
   through screenshots and drives it with `xdotool`.
 - **GPU.** When Docker has the NVIDIA runtime, `zephyr up` passes the GPU in, so the browser's
   WebGL is the real card instead of software rendering, which bot checks notice.
-- **Watching it, or signing it into a site.** Open the [web app](web-app.md#web-app)'s **Desktop** screen and
-  tap **Take over** ("Take over the desktop" below that heading). No VNC server listens, and none
-  needs starting by hand. With `network = "host"` in host.toml there is no web app, so no takeover.
+- **Watching it, or signing it into a site.** Open the [web app](web-app.md#web-app)'s **Desktop** screen.
+  **Watch** shows the screen without stopping the agent ("Watch the desktop" below that heading);
+  **Take over** lets you use it, while the agent's browser waits ("Take over the desktop"). No VNC
+  server listens, and none needs starting by hand. With `network = "host"` in host.toml there is no
+  web app, so neither.
 
 - **Files and jobs.** The agent's `send_file` tool sends you a file (up to 10 MB: a screenshot, a
   PDF) with its reply. Its `schedule` tool only proposes a job: you are shown it, and it runs after

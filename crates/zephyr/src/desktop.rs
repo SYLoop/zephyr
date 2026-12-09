@@ -186,6 +186,11 @@ pub const TAKE_META: &str = "desktop_take";
 
 pub const OTHER_DEVICE: &str = "another device has the desktop";
 pub const FILLING: &str = "the vault is signing in; try again in a moment";
+pub const CARD_SHOWN: &str = "a card's number is in a page; watch once the card is closed";
+/// A fill's answer when the owner's Watch did not close in time.
+pub const WATCHED: &str = "not filled: the owner's view of the desktop did not close; try again";
+/// How long a fill waits for the owner's Watch to close before it types.
+const CLEAR_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 const NO_FLAG: &str = "the desktop could not be held; zephyr doctor says why";
 
 /// The owner's hold on the desktop: since when (unix seconds), and the web session that took it.
@@ -201,6 +206,11 @@ pub struct Control {
     cfg: Config,
     /// Fills running now. Every change to `held` is made holding this lock.
     fills: Mutex<usize>,
+    /// Moves as each fill starts: the owner's Watch closes (`web::vnc`), since a card's number
+    /// is typed in plain sight.
+    started: watch::Sender<u64>,
+    /// Whether the owner's Watch socket is open (`web::vnc`'s): a fill types only once it is not.
+    watching: watch::Sender<bool>,
     held: watch::Sender<Option<Held>>,
     /// Every take and hand back, in order, for the router's notes: a `watch` would fold a take
     /// and a quick hand back into no change at all.
@@ -227,6 +237,16 @@ pub enum Event {
 /// A fill in progress; the desktop cannot be taken until it is dropped.
 pub struct Fill(Arc<Control>);
 
+impl Fill {
+    /// Waits for the owner's Watch, told to close as this fill started, to be closed: nothing
+    /// is typed while it streams the screen. False if it is still open after `CLEAR_WAIT`.
+    pub async fn clear(&self) -> bool {
+        let mut open = self.0.watching.subscribe();
+        let closed = tokio::time::timeout(CLEAR_WAIT, open.wait_for(|open| !open)).await;
+        matches!(closed, Ok(Ok(_)))
+    }
+}
+
 impl Drop for Fill {
     fn drop(&mut self) {
         *self.0.fills.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
@@ -244,6 +264,8 @@ impl Control {
         let control = Control {
             cfg: cfg.clone(),
             fills: Mutex::new(0),
+            started: watch::channel(0).0,
+            watching: watch::channel(false).0,
             held: watch::channel(None).0,
             events,
             taken: Mutex::new(Some(taken)),
@@ -439,7 +461,29 @@ impl Control {
             return None;
         }
         *fills += 1;
+        self.started.send_modify(|n| *n += 1);
         Some(Fill(self.clone()))
+    }
+
+    /// Whether a fill is typing now.
+    pub fn filling(&self) -> bool {
+        *self.fills.lock().unwrap_or_else(|e| e.into_inner()) > 0
+    }
+
+    /// Moves as each fill starts.
+    pub fn fills(&self) -> watch::Receiver<u64> {
+        self.started.subscribe()
+    }
+
+    /// The Watch socket's open flag, which `web::vnc` keeps and [`Fill::clear`] waits on.
+    pub fn watching(&self) -> watch::Sender<bool> {
+        self.watching.clone()
+    }
+
+    /// Whether a card's number may still be in a page (`cards-filled`, until it is dropped).
+    pub fn card_shown(&self) -> bool {
+        let flag = crate::drafts::public_dir(&self.cfg).join(crate::cards::FILLED_FILE);
+        flag.symlink_metadata().is_ok()
     }
 
     pub fn changes(&self) -> watch::Receiver<Option<Held>> {
@@ -653,6 +697,31 @@ mod tests {
         // Its own session again: still held since the first take.
         control.take([1; 32], 105).unwrap();
         assert_eq!(control.held().unwrap().since, 100);
+        let _ = std::fs::remove_dir_all(crate::drafts::public_dir(&cfg));
+    }
+
+    #[tokio::test]
+    async fn a_fill_types_only_once_the_watch_is_closed() {
+        let (cfg, control) = control("desktop-clear");
+        let watching = control.watching();
+        let fill = control.fill().unwrap();
+        assert!(fill.clear().await, "no Watch open");
+        watching.send_replace(true);
+        let closing = tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            watching.send_replace(false);
+            watching
+        });
+        let started = tokio::time::Instant::now();
+        assert!(fill.clear().await);
+        let waited = started.elapsed() >= std::time::Duration::from_millis(200);
+        assert!(waited, "typed while watched");
+        let watching = closing.await.unwrap();
+        watching.send_replace(true);
+        assert!(
+            !fill.clear().await,
+            "a Watch that never closes refuses the fill"
+        );
         let _ = std::fs::remove_dir_all(crate::drafts::public_dir(&cfg));
     }
 

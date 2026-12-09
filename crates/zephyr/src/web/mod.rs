@@ -193,6 +193,8 @@ pub struct Hub {
     /// Who holds the agent's desktop, and the takeover's tickets and one socket.
     pub(crate) desktop: Arc<crate::desktop::Control>,
     pub(crate) vnc: vnc::Vnc,
+    /// The one upload read at a time: its body is held in memory, up to 25 MB.
+    uploads: tokio::sync::Semaphore,
 }
 
 /// How long a challenge waits for its signature.
@@ -202,9 +204,11 @@ const MAX_CHALLENGES: usize = 16;
 
 impl Hub {
     pub fn new(desktop: Arc<crate::desktop::Control>) -> Arc<Hub> {
+        let vnc = vnc::Vnc::new(desktop.watching());
         Arc::new(Hub {
             desktop,
-            vnc: vnc::Vnc::new(),
+            vnc,
+            uploads: tokio::sync::Semaphore::new(1),
             sockets: AtomicUsize::new(0),
             revoked: watch::channel(0).0,
             ceremonies: passkey::Challenges::new(CHALLENGE_LIFE, MAX_CHALLENGES),
@@ -295,6 +299,8 @@ impl Window {
 ///    header decides nothing more: whoever reaches the port can send it.
 /// 3. A request that changes something, and the WebSocket upgrade, come from the app's own
 ///    origin, else 403; a changing request is JSON, else 415, which no cross-site form can send.
+///    `/api/upload` alone takes `application/octet-stream` (and only that), which no form can
+///    send either; never multipart, which a form can.
 pub fn admit(method: &Method, path: &str, h: &HeaderMap, web: &Web) -> Result<(), StatusCode> {
     let get = |name: &str| h.get(name).and_then(|v| v.to_str().ok());
     if !get("host").is_some_and(|host| host.eq_ignore_ascii_case(&web.host)) {
@@ -319,7 +325,11 @@ pub fn admit(method: &Method, path: &str, h: &HeaderMap, web: &Web) -> Result<()
     if changes {
         let kind = get("content-type").unwrap_or_default();
         let kind = kind.split(';').next().unwrap_or_default().trim();
-        if !kind.eq_ignore_ascii_case("application/json") {
+        let want = match path {
+            "/api/upload" => "application/octet-stream",
+            _ => "application/json",
+        };
+        if !kind.eq_ignore_ascii_case(want) {
             return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE);
         }
     }
@@ -488,9 +498,23 @@ where
 /// the head, so a body that never came would hold its connection's slot for good. `Err` is
 /// the status to answer: 408 for a body too slow, 413 for one too large or cut off.
 pub(crate) async fn body(req: Request<Incoming>, limit: usize) -> Result<Bytes, StatusCode> {
+    body_within(req, limit, BODY_WAIT).await
+}
+
+/// `body`, within `wait`.
+async fn body_within(
+    req: Request<Incoming>,
+    limit: usize,
+    wait: Duration,
+) -> Result<Bytes, StatusCode> {
     use http_body_util::BodyExt;
+    use hyper::body::Body;
+    // A declared length over the limit is refused before a byte of it is read.
+    if req.body().size_hint().lower() > limit as u64 {
+        return Err(StatusCode::PAYLOAD_TOO_LARGE);
+    }
     let read = http_body_util::Limited::new(req.into_body(), limit).collect();
-    match tokio::time::timeout(BODY_WAIT, read).await {
+    match tokio::time::timeout(wait, read).await {
         Err(_) => Err(StatusCode::REQUEST_TIMEOUT),
         Ok(Err(_)) => Err(StatusCode::PAYLOAD_TOO_LARGE),
         Ok(Ok(body)) => Ok(body.to_bytes()),
@@ -539,6 +563,7 @@ async fn route(req: Request<Incoming>, path: &str, app: &Arc<App>) -> Res {
             }
         }
         (POST, "/api/logout") => app.logout(req.headers()),
+        (POST, "/api/upload") => upload(req, app).await,
         (&Method::GET, "/api/push/key")
         | (POST | &Method::DELETE, "/api/push" | "/api/push/decide") => {
             let Some(session) = app.session(req.headers()) else {
@@ -579,6 +604,70 @@ async fn json_body(req: Request<Incoming>) -> Result<serde_json::Value, Res> {
     (serde_json::from_slice(&bytes).ok())
         .filter(serde_json::Value::is_object)
         .ok_or_else(malformed)
+}
+
+/// How long an upload's body may take: 25 MB from a phone on a slow link.
+const UPLOAD_WAIT: Duration = Duration::from_secs(300);
+
+/// `POST /api/upload` (DESIGN §4.3.3): one file the owner sends from the app, its bytes the raw
+/// body (`application/octet-stream`, which `admit` takes here alone), its name percent-encoded
+/// in `X-Zephyr-Name`. Saved as the agent like any channel's file (`inbox::upload`); the answer
+/// is `{"line"}`, its `[attached …]` line, which the page puts in the message the owner sends,
+/// so the file reaches main as nothing the app could not already type. One at a time.
+async fn upload(req: Request<Incoming>, app: &App) -> Res {
+    if app.session(req.headers()).is_none() {
+        return error(StatusCode::UNAUTHORIZED, "sign in first");
+    }
+    let Ok(_one) = app.hub.uploads.try_acquire() else {
+        return error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "another file is being sent; try again",
+        );
+    };
+    let name = (req.headers().get("x-zephyr-name"))
+        .and_then(|v| v.to_str().ok())
+        .map(file_name)
+        .unwrap_or_default();
+    let limit = crate::inbox::MAX_BYTES as usize;
+    let bytes = match body_within(req, limit, UPLOAD_WAIT).await {
+        Ok(bytes) => bytes,
+        Err(StatusCode::REQUEST_TIMEOUT) => {
+            return error(
+                StatusCode::REQUEST_TIMEOUT,
+                "the file took too long to send",
+            )
+        }
+        Err(code) => return error(code, "the file is over 25 MB"),
+    };
+    match crate::inbox::upload(&app.cfg(), &name, bytes.into()).await {
+        Ok(line) => json(StatusCode::OK, serde_json::json!({ "line": line })),
+        Err(e) => {
+            eprintln!("zephyr: saving a file sent from the web app: {e:#}");
+            error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "the file could not be saved",
+            )
+        }
+    }
+}
+
+/// A file's name as the page sent it (`encodeURIComponent`), for the line: its last part, on
+/// one line, at most 120 characters; `file` when nothing is left.
+fn file_name(sent: &str) -> String {
+    // The whole value read as one form key: the page encodes every `=`, `&` and `+` in it.
+    let decoded = url::form_urlencoded::parse(sent.as_bytes())
+        .next()
+        .map(|(name, _)| name.into_owned())
+        .unwrap_or_default();
+    let last = decoded.rsplit(['/', '\\']).next().unwrap_or_default();
+    let name: String = (last.chars())
+        .filter(|c| !c.is_control())
+        .take(120)
+        .collect();
+    match name.trim() {
+        "" | "." | ".." => "file".into(),
+        name => name.into(),
+    }
 }
 
 fn file(req: &Request<Incoming>, path: &str) -> Res {
@@ -794,6 +883,7 @@ mod tests {
         const TS: (&str, &str) = ("tailscale-user-login", "owner@github");
         const ORIGIN: (&str, &str) = ("origin", "https://zephyr.test");
         const JSON: (&str, &str) = ("content-type", "application/json");
+        const RAW: (&str, &str) = ("content-type", "application/octet-stream");
         let (get, post, delete) = (Method::GET, Method::POST, Method::DELETE);
         let any = web(&[]);
         type Case<'a> = (
@@ -880,6 +970,24 @@ mod tests {
                 &[HOST, TS, ORIGIN, ("content-type", "application/jsonx")],
                 Err(415),
             ),
+            // The upload's raw body: on its own route alone, and nothing else there.
+            (&post, "/api/upload", &[HOST, TS, ORIGIN, RAW], Ok(())),
+            (&post, "/api/upload", &[HOST, TS, RAW], Err(403)),
+            (
+                &post,
+                "/api/upload",
+                &[HOST, TS, ("origin", "https://evil.test"), RAW],
+                Err(403),
+            ),
+            (&post, "/api/upload", &[HOST, TS, ORIGIN, JSON], Err(415)),
+            (
+                &post,
+                "/api/upload",
+                &[HOST, TS, ORIGIN, ("content-type", "multipart/form-data")],
+                Err(415),
+            ),
+            (&post, "/api/logout", &[HOST, TS, ORIGIN, RAW], Err(415)),
+            (&post, "/api/push", &[HOST, TS, ORIGIN, RAW], Err(415)),
             (&delete, "/api/push", &[HOST, TS, JSON], Err(403)),
             (&delete, "/api/push", &[HOST, TS, ORIGIN, JSON], Ok(())),
             (&get, "/api/ws", &[HOST, TS], Err(403)),

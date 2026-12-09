@@ -90,7 +90,7 @@ reference.
 | [Commands](docs/commands.md) | Every `zephyr` command and chat command, and the terminal UI's keys |
 | [Settings and limits](docs/settings.md) | `/set`, budgets and limits, standing rules, goals and persona |
 | [Approvals](docs/approvals.md) | Presets, what waits for you and how, and what you are told |
-| [Web app](docs/web-app.md) | The tailnet web app: passkeys, notifications, desktop takeover |
+| [Web app](docs/web-app.md) | The tailnet web app: passkeys, notifications, sending files, watching and taking over the desktop |
 | [Channels](docs/channels.md) | Telegram, Signal, sending files, voice notes, phone calls |
 | [Phone app](mobile/README.md) | The Android and iOS app: building it, enrolling, notifications |
 | [Skills and connectors](docs/skills-and-connectors.md) | Teaching the agent skills and giving it MCP servers |

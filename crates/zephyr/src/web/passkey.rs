@@ -199,6 +199,8 @@ pub enum Signed {
     },
     /// Taking the agent's desktop over. A signature for a card or a setting is none for this.
     Desktop,
+    /// Watching the agent's desktop, looking only: not a takeover's signature, nor it this one's.
+    Watch,
 }
 
 /// The bytes whose SHA-256 is the WebAuthn challenge: a JSON array, so the order is fixed.
@@ -226,6 +228,7 @@ pub fn preimage(s: &Signed, nonce: &[u8; 16]) -> Vec<u8> {
             current,
         } => json!(["zephyr-web/1", "set", key, value, until, current, nonce]),
         Signed::Desktop => json!(["zephyr-web/1", "desktop", "take", nonce]),
+        Signed::Watch => json!(["zephyr-web/1", "desktop", "watch", nonce]),
     };
     v.to_string().into_bytes()
 }
@@ -608,6 +611,8 @@ mod tests {
             (set("k", "v", None, None), [1; 16]),
             (Signed::Desktop, [0; 16]),
             (Signed::Desktop, [1; 16]),
+            (Signed::Watch, [0; 16]),
+            (Signed::Watch, [1; 16]),
             // A setting named to look like the takeover is still a `set`.
             (set("desktop", "take", None, None), [0; 16]),
         ];
@@ -638,6 +643,13 @@ mod tests {
         assert_eq!(
             String::from_utf8(preimage(&Signed::Desktop, &[0xab; 16])).unwrap(),
             format!(r#"["zephyr-web/1","desktop","take","{}"]"#, "ab".repeat(16))
+        );
+        assert_eq!(
+            String::from_utf8(preimage(&Signed::Watch, &[0xab; 16])).unwrap(),
+            format!(
+                r#"["zephyr-web/1","desktop","watch","{}"]"#,
+                "ab".repeat(16)
+            )
         );
     }
 

@@ -467,6 +467,174 @@ async fn a_web_send_is_a_web_row_and_its_reply_streams_back() {
     gw.shutdown().await;
 }
 
+impl Gateway {
+    /// Sends a file as the app's "File" button does: its bytes the body, its name encoded.
+    async fn upload(&self, cookie: &str, name: &str, body: Vec<u8>) -> (u16, Value) {
+        let res = (self.req(reqwest::Method::POST, "/api/upload"))
+            .header("Cookie", cookie)
+            .header("Content-Type", "application/octet-stream")
+            .header("X-Zephyr-Name", name)
+            .body(body)
+            .send()
+            .await
+            .unwrap();
+        let status = res.status().as_u16();
+        (status, res.json().await.unwrap_or(Value::Null))
+    }
+}
+
+/// Writes a request head to the web port and, after it, `body` (all of it or a start).
+async fn raw_upload(
+    gw: &Gateway,
+    cookie: &str,
+    length: usize,
+    body: &[u8],
+) -> tokio::net::TcpStream {
+    use tokio::io::AsyncWriteExt;
+    let mut tcp = tokio::net::TcpStream::connect(("127.0.0.1", gw.port))
+        .await
+        .unwrap();
+    let head = format!(
+        "POST /api/upload HTTP/1.1\r\nHost: {HOST}\r\nOrigin: {ORIGIN}\r\n\
+         Tailscale-User-Login: {LOGIN}\r\nCookie: {cookie}\r\nX-Zephyr-Name: a.pdf\r\n\
+         Content-Type: application/octet-stream\r\nContent-Length: {length}\r\n\r\n"
+    );
+    tcp.write_all(head.as_bytes()).await.unwrap();
+    tcp.write_all(body).await.unwrap();
+    tcp
+}
+
+/// The status line of the answer on `tcp`.
+async fn status_line(tcp: &mut tokio::net::TcpStream) -> String {
+    use tokio::io::AsyncReadExt;
+    let mut got = Vec::new();
+    let mut buf = [0u8; 1024];
+    while !got.windows(2).any(|w| w == b"\r\n") {
+        let n = tokio::time::timeout(WAIT, tcp.read(&mut buf))
+            .await
+            .expect("an answer in time")
+            .unwrap();
+        assert!(n > 0, "closed with no answer");
+        got.extend_from_slice(&buf[..n]);
+    }
+    let text = String::from_utf8_lossy(&got);
+    text.lines().next().unwrap().to_string()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_upload_is_saved_as_the_agent_and_answers_its_line() {
+    let gw = start("upload");
+    gw.up().await;
+    let cookie = gw.cookie("phone");
+    let inbox = gw.home.join("inbox");
+    // An image: saved under a random name of its own, its line says to open it.
+    let (status, answer) = gw
+        .upload(&cookie, "my%20receipt.JPG", b"jpeg-bytes".to_vec())
+        .await;
+    assert_eq!(status, 200, "{answer}");
+    let line = answer["line"].as_str().unwrap().to_string();
+    let path = line
+        .strip_prefix("[attached image: ")
+        .and_then(|rest| rest.split_once(' '))
+        .map(|(path, _)| PathBuf::from(path))
+        .unwrap_or_else(|| panic!("{line}"));
+    assert_eq!(path.parent(), Some(inbox.as_path()));
+    let file = path.file_name().unwrap().to_string_lossy().to_string();
+    assert!(
+        file.starts_with("web-") && file.ends_with("-1.jpg") && file.len() == 26,
+        "{file}"
+    );
+    assert!(
+        line.ends_with(" (my receipt.JPG, image/jpeg, 1 KB); open it with read]"),
+        "{line}"
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), b"jpeg-bytes");
+    // Audio is a plain file: never heard, no transcript in its line.
+    let (status, answer) = gw.upload(&cookie, "note.ogg", b"ogg".to_vec()).await;
+    assert_eq!(status, 200, "{answer}");
+    let audio = answer["line"].as_str().unwrap();
+    assert!(
+        audio.starts_with(&format!("[attached file: {}/web-", inbox.display()))
+            && audio.ends_with(".ogg (note.ogg, application/octet-stream, 1 KB)]"),
+        "{audio}"
+    );
+    // A name that tries to leave the folder or break the line is only a name.
+    let (_, answer) = gw.upload(&cookie, "..%2Fevil%0A.toml", b"x".to_vec()).await;
+    let odd = answer["line"].as_str().unwrap();
+    assert!(
+        odd.starts_with(&format!("[attached file: {}/web-", inbox.display()))
+            && odd.ends_with(".toml (evil.toml, application/octet-stream, 1 KB)]"),
+        "{odd}"
+    );
+    assert_eq!(
+        std::fs::read_dir(&inbox).unwrap().count(),
+        3,
+        "no .part left"
+    );
+    // No session: refused. Another origin, or a JSON body, never reaches the route.
+    assert_eq!(gw.upload("", "a.pdf", b"x".to_vec()).await.0, 401);
+    let other = (reqwest::Client::new())
+        .post(format!("http://127.0.0.1:{}/api/upload", gw.port))
+        .header("Host", HOST)
+        .header("Origin", "https://evil.test")
+        .header("Tailscale-User-Login", LOGIN)
+        .header("Cookie", &cookie)
+        .header("Content-Type", "application/octet-stream")
+        .body("x")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(other.status(), 403);
+    let as_json = (gw.req(reqwest::Method::POST, "/api/upload"))
+        .header("Cookie", &cookie)
+        .json(&json!({"line": "x"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(as_json.status(), 415);
+    // The raw body is this route's alone.
+    let elsewhere = (gw.req(reqwest::Method::POST, "/api/logout"))
+        .header("Cookie", &cookie)
+        .header("Content-Type", "application/octet-stream")
+        .body("{}")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(elsewhere.status(), 415);
+    // Over 25 MB: refused from its length, before a byte of it is read.
+    let mut big = raw_upload(&gw, &cookie, 25 * 1024 * 1024 + 1, b"").await;
+    assert!(status_line(&mut big).await.starts_with("HTTP/1.1 413"));
+    // One at a time: while one is still arriving, the next is turned away.
+    let mut first = raw_upload(&gw, &cookie, 10, b"12345").await;
+    let until = std::time::Instant::now() + WAIT;
+    while gw.upload(&cookie, "b.pdf", b"y".to_vec()).await.0 != 503 {
+        assert!(
+            std::time::Instant::now() < until,
+            "a second upload was read"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    {
+        use tokio::io::AsyncWriteExt;
+        first.write_all(b"67890").await.unwrap();
+    }
+    assert!(status_line(&mut first).await.starts_with("HTTP/1.1 200"));
+    // The line goes out as the owner's message, as anything typed: a row like any other.
+    let mut ws = gw.ws(&cookie).await;
+    ws.rpc("zephyr.subscribe", json!({})).await;
+    ws.say(&format!("what is this?\n{line}")).await;
+    let done = ws
+        .event(|e| e["type"] == "message_end" && e["message"]["role"] == "assistant")
+        .await;
+    assert!(done.to_string().contains("[attached image: "), "{done}");
+    let derived: Option<String> = rusqlite::Connection::open(gw.home.join("state.db"))
+        .unwrap()
+        .query_row("SELECT derived FROM inbox", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(derived, None);
+    gw.shutdown().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn slash_status_answers_on_web_only() {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
@@ -2668,6 +2836,22 @@ impl Ws {
             .await
     }
 
+    /// A signed "Watch": the whole answer.
+    async fn watch(&mut self, auth: &Authenticator) -> Value {
+        let signed = self
+            .sign(auth, json!({"op": "desktop", "verb": "watch"}))
+            .await;
+        self.rpc("zephyr.desktop", with(signed, json!({"verb": "watch"})))
+            .await
+    }
+
+    /// A signed "Watch" that works: its ticket.
+    async fn watch_ticket(&mut self, auth: &Authenticator) -> String {
+        let watched = self.watch(auth).await;
+        let ticket = watched["result"]["ticket"].as_str();
+        ticket.unwrap_or_else(|| panic!("{watched}")).to_string()
+    }
+
     /// A signed "Take over" that works: its ticket.
     async fn ticket(&mut self, auth: &Authenticator) -> String {
         let took = self.take(auth).await;
@@ -2857,7 +3041,7 @@ async fn take_over_needs_a_passkey_signature_and_give_does_not() {
     ws.desktop(false).await;
     assert!(!gw.held_flag().exists());
     let odd = ws.rpc("zephyr.desktop", json!({"verb": "keep"})).await;
-    assert_eq!(odd["error"]["message"], "verb is take or give");
+    assert_eq!(odd["error"]["message"], "verb is take, watch or give");
     gw.shutdown().await;
 }
 
@@ -3306,6 +3490,141 @@ async fn snapshot_shows_who_holds_the_desktop() {
         ws.desktop(false).await,
         json!({"owner": false, "since_unix": 0})
     );
+    gw.shutdown().await;
+}
+
+/// Whether one of the agent's commands could take its place on the desktop now, as the
+/// `agent-browser` and `xdotool` wrappers do: a shared lock on `desktop.lock`, not waited for.
+fn agent_may_run(gw: &Gateway) -> bool {
+    let lock = gw.held_flag().with_file_name("desktop.lock");
+    let script =
+        "import fcntl, sys\nf = open(sys.argv[1])\nfcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB)\n";
+    let status = std::process::Command::new("python3")
+        .args(["-I", "-c", script])
+        .arg(&lock)
+        .stderr(std::process::Stdio::null())
+        .status()
+        .unwrap();
+    status.success()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn watch_is_signed_apart_holds_nothing_and_a_take_ends_it() {
+    let (gw, phone, mut ws, cookie) = with_desktop("watch-sign", |_| {}).await;
+    let unsigned = ws.rpc("zephyr.desktop", json!({"verb": "watch"})).await;
+    assert_eq!(
+        unsigned["error"]["message"], "approve with your passkey",
+        "{unsigned}"
+    );
+    // A takeover's signature does not watch, nor a Watch's take over.
+    let take = ws
+        .sign(&phone, json!({"op": "desktop", "verb": "take"}))
+        .await;
+    let answer = ws
+        .rpc("zephyr.desktop", with(take, json!({"verb": "watch"})))
+        .await;
+    assert_eq!(answer["error"]["message"], OTHER, "{answer}");
+    let watch = ws
+        .sign(&phone, json!({"op": "desktop", "verb": "watch"}))
+        .await;
+    let answer = ws
+        .rpc("zephyr.desktop", with(watch, json!({"verb": "take"})))
+        .await;
+    assert_eq!(answer["error"]["message"], OTHER, "{answer}");
+    assert!(!gw.held_flag().exists());
+    // Signed: the screen comes through an x11vnc that takes no key or pointer.
+    let ticket = ws.watch_ticket(&phone).await;
+    let mut first = gw.vnc(&cookie, Some(&ticket)).await.expect("it opens");
+    assert_eq!(echoed(&mut first, b"RFB 003.008\n").await, b"RFB 003.008\n");
+    let auth = gw.home.join(".zephyr-xauthority");
+    assert_eq!(
+        gw.x11vnc("argv"),
+        [format!(
+            "-inetd -once -norc -nocmds -noremote -nossl -quiet -viewonly -display :99 -auth {}",
+            auth.display()
+        )]
+    );
+    // Nothing is held: no flag, nobody in the snapshot, and the agent's commands run on.
+    assert!(!gw.held_flag().exists());
+    assert_eq!(
+        ws.rpc("zephyr.hello", json!({})).await["result"]["desktop"],
+        json!({"owner": false, "since_unix": 0})
+    );
+    assert!(agent_may_run(&gw), "the agent's browser would wait");
+    // One Watch at a time: a new one ends the old (a phone that loaded the page anew).
+    let ticket = ws.watch_ticket(&phone).await;
+    let mut second = gw.vnc(&cookie, Some(&ticket)).await.expect("it opens");
+    vnc_closed(&mut first).await;
+    assert_eq!(echoed(&mut second, b"still").await, b"still");
+    // A take ends it, and is a takeover as ever, with an x11vnc that takes input.
+    let ticket = ws.ticket(&phone).await;
+    vnc_closed(&mut second).await;
+    let refused = ws.watch(&phone).await;
+    assert_eq!(
+        refused["error"]["message"],
+        "the desktop is taken over; watch it once it is handed back"
+    );
+    let mut held = gw.vnc(&cookie, Some(&ticket)).await.expect("it opens");
+    assert_eq!(echoed(&mut held, b"mine").await, b"mine");
+    assert!(!gw.x11vnc("argv").last().unwrap().contains("-viewonly"));
+    assert!(!agent_may_run(&gw), "the takeover holds the desktop");
+    ws.rpc("zephyr.desktop", json!({"verb": "give"})).await;
+    vnc_closed(&mut held).await;
+    gw.shutdown().await;
+}
+
+/// A card's number shows on the page as it is typed: a fill starting closes the Watch.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fill_starting_closes_a_watch() {
+    let (gw, phone, mut ws, cookie) = with_desktop("watch-fill", |_| {}).await;
+    let vault = "[[login]]\nname = \"github\"\nsite = \"https://github.com\"\n\
+                 username = \"aiden\"\npassword = \"hunter2-secret\"\ngranted = true\n";
+    std::fs::write(gw.home.join("vault.toml"), vault).unwrap();
+    let ticket = ws.watch_ticket(&phone).await;
+    let mut sock = gw.vnc(&cookie, Some(&ticket)).await.expect("it opens");
+    assert_eq!(echoed(&mut sock, b"up").await, b"up");
+    ws.say(r##"[call vault {"action": "fill", "name": "github", "password": "#pw"}]"##)
+        .await;
+    vnc_closed(&mut sock).await;
+    // The fill itself went on: a Watch never stops the agent.
+    let reply = ws
+        .event(|e| e["type"] == "message_end" && e.to_string().contains("vault: "))
+        .await;
+    let reply = reply.to_string();
+    assert!(!reply.contains("the owner has the desktop"), "{reply}");
+    assert!(
+        !reply.contains("did not close"),
+        "the Watch closed before typing: {reply}"
+    );
+    // While a card's number may still be in a page (`cards-filled`), no Watch opens: neither
+    // a new ticket nor one issued before.
+    let early = ws.watch_ticket(&phone).await;
+    let shown = gw.held_flag().with_file_name("cards-filled");
+    std::fs::write(&shown, "https://shop.example\thttps://shop.example/pay\n").unwrap();
+    let refused = ws.watch(&phone).await;
+    assert_eq!(
+        refused["error"]["message"],
+        "a card's number is in a page; watch once the card is closed"
+    );
+    assert_eq!(gw.vnc(&cookie, Some(&early)).await.err(), Some(401));
+    std::fs::remove_file(&shown).unwrap();
+    let ticket = ws.watch_ticket(&phone).await;
+    gw.vnc(&cookie, Some(&ticket))
+        .await
+        .expect("it opens once the card is gone");
+    gw.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_watch_ends_at_its_cap() {
+    let (gw, phone, mut ws, cookie) = with_desktop("watch-cap", |cfg| {
+        cfg.desktop_cap = Duration::from_millis(300);
+    })
+    .await;
+    let ticket = ws.watch_ticket(&phone).await;
+    let mut sock = gw.vnc(&cookie, Some(&ticket)).await.expect("it opens");
+    vnc_closed(&mut sock).await;
+    assert!(!gw.held_flag().exists());
     gw.shutdown().await;
 }
 
