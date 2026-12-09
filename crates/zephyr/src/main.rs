@@ -687,6 +687,17 @@ async fn doctor(cfg: &Config) -> anyhow::Result<()> {
         let _fs = zephyr::agent::fs();
         let _ = std::fs::remove_dir_all(&probe.home);
     }
+    // A warning: the cost limit cannot count an account whose provider reports no cost (§4.4).
+    let store = zephyr::store::Store::open(&cfg.db_path());
+    if let Ok(names) = store.and_then(|s| zephyr::pool::uncounted(cfg, &s)) {
+        if !names.is_empty() {
+            println!(
+                "warn daily_cost_usd does not count today's usage on account {}: its provider \
+                 reports no cost, so set daily_tokens too",
+                names.join(", ")
+            );
+        }
+    }
 
     // Names and presence only: a secret's value is never printed.
     let mut ok = version_ok

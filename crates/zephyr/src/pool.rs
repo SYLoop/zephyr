@@ -267,12 +267,38 @@ pub fn status(cfg: &Config, store: &Store, now: i64) -> anyhow::Result<Vec<Strin
                 (state, None) => state.into(),
             };
             let (tokens, cost) = store.account_spend(&day, &a.name)?;
+            let uncounted = match no_cost(cfg, (tokens, cost)) {
+                true => "; its provider reports no cost, so daily_cost_usd does not count it",
+                false => "",
+            };
             Ok(format!(
-                "account {} ({}): {state}; today {tokens} tokens, ${cost:.4}",
+                "account {} ({}): {state}; today {tokens} tokens, ${cost:.4}{uncounted}",
                 a.name, a.model
             ))
         })
         .collect()
+}
+
+/// Whether `[budget] daily_cost_usd` is set and misses an account's usage today: tokens, but no
+/// cost, since its provider reports none (zephyr's Cursor provider, for one).
+fn no_cost(cfg: &Config, (tokens, cost): (i64, f64)) -> bool {
+    cfg.budget
+        .as_ref()
+        .is_some_and(|b| b.daily_cost_usd.is_some())
+        && tokens > 0
+        && cost == 0.0
+}
+
+/// The accounts `daily_cost_usd` does not count today, for `doctor`.
+pub fn uncounted(cfg: &Config, store: &Store) -> rusqlite::Result<Vec<String>> {
+    let day = store.today()?;
+    let mut names = Vec::new();
+    for a in &cfg.accounts {
+        if no_cost(cfg, store.account_spend(&day, &a.name)?) {
+            names.push(a.name.clone());
+        }
+    }
+    Ok(names)
 }
 
 #[cfg(test)]
@@ -444,6 +470,16 @@ mod tests {
                 "account c (cursor/m): needs login; today 0 tokens, $0.0000",
             ]
         );
+        // Tokens with no cost: under a cost limit, the line says the limit misses them.
+        store.add_account_spend("c", (30, 0.0)).unwrap();
+        assert!(uncounted(&cfg, &store).unwrap().is_empty());
+        let mut cfg = cfg;
+        cfg.budget = Some(toml::from_str("daily_cost_usd = 5").unwrap());
+        assert_eq!(
+            status(&cfg, &store, 1000).unwrap()[2],
+            "account c (cursor/m): needs login; today 30 tokens, $0.0000; its provider reports no cost, so daily_cost_usd does not count it"
+        );
+        assert_eq!(uncounted(&cfg, &store).unwrap(), ["c"]);
     }
 
     #[test]
