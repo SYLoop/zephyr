@@ -57,7 +57,7 @@ The Muse audit (`reports/Muse agent audit.md`, W section) sets these rules:
 - Desktop or browser takeover ("Open browser", "Take control"): part C. The app's Stop is `/stop`.
 - Typing secrets on the phone (vault entries, fact values, key or setup-token sign-ins). These stay
   on the TUI and the host CLI.
-- Sending files from the app (Discord and iMessage do), and an Identity tab (B's).
+- An Identity tab (B's). (Sending files from the app was a non-goal here; the owner reopened it: the web app now sends them (`POST /api/upload`, DESIGN §4.3.3), the phone apps still do not.)
 - Receipts a third party can verify, and A4's hash chain. The challenge is shaped so that a
   receipts table can be added later (§4.5).
 - Offline use, a QR code for enrolment, rich markdown, and more than one owner.

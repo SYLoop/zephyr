@@ -270,9 +270,11 @@ pub const TOOLS: [(&str, &str, &str, ToolExecuteFn); 10] = [
         "schedule",
         "Propose a scheduled job. `schedule` is a five-field cron expression (in the owner's time \
          zone) or an RFC 3339 time; `prompt` is what a fresh session is asked each run, and its \
-         answer goes to the channel you are answering. The job runs only after the owner approves \
-         it with /job ok.",
-        r#"{"type":"object","properties":{"name":{"type":"string"},"schedule":{"type":"string"},"prompt":{"type":"string"}},"required":["name","schedule","prompt"]}"#,
+         answer goes to the channel you are answering. With `check`, a shell command that sends \
+         nothing and needs no vault token (it gets none), each run first runs it: the session is \
+         started only when its output changed since the last run, and gets that output. The job \
+         runs only after the owner approves it with /job ok.",
+        r#"{"type":"object","properties":{"name":{"type":"string"},"schedule":{"type":"string"},"prompt":{"type":"string"},"check":{"type":"string","description":"Optional: a command whose output, when it changes, wakes the job, e.g. curl -s URL | jq .items"}},"required":["name","schedule","prompt"]}"#,
         schedule_execute,
     ),
     (
@@ -797,6 +799,9 @@ pub fn send_file(params: &Value) -> Result<String, String> {
     Ok(format!("{path} will be sent to the owner with your reply"))
 }
 
+/// The programs that drive the browser or the desktop, which a job's check may not run.
+const DRIVERS: [&str; 3] = ["agent-browser", "xdotool", "camoufox-python"];
+
 /// `schedule`'s check. The daemon parses the schedule; a bad one is reported to the owner.
 pub fn schedule(params: &Value) -> Result<String, String> {
     for key in ["name", "schedule", "prompt"] {
@@ -804,7 +809,50 @@ pub fn schedule(params: &Value) -> Result<String, String> {
             return Err(format!("`{key}` is empty"));
         }
     }
+    if !params["check"].is_null() {
+        check_command(text(params, "check")?.trim())?;
+    }
     Ok("proposed; it runs only after the owner approves it with /job ok".into())
+}
+
+/// Whether `command` may be a job's check (DESIGN §4.5), here, at `/job add` and before each
+/// run. The daemon runs a check itself, past this plugin's veto and the gate, so it may only be
+/// a command neither would stop or hold: nothing hardline, no message, post or payment, nothing
+/// that sends data off the machine, and no browser or desktop, whose clicks the gate cannot all
+/// read as sends.
+pub fn check_command(command: &str) -> Result<(), String> {
+    if command.is_empty() {
+        return Err("`check` is empty".into());
+    }
+    // Any word that names a driver, once quotes, backslashes and line continuations are taken
+    // out, so no runner (`find -exec`, `script -c`, `coproc`) or quote trick hides one.
+    // shortcut: a name put together at run time (`$P`, `a${x}gent-browser`) is not seen; the
+    // owner reads the check before `/job ok`.
+    let plain = command
+        .replace("\\\n", "")
+        .replace(['\'', '"', '`', '\\'], "");
+    let word = |c: char| c.is_alphanumeric() || "-_.".contains(c);
+    if let Some(p) = plain.split(|c| !word(c)).find(|w| DRIVERS.contains(w)) {
+        return Err(format!(
+            "a check is a cheap read and may not drive the browser or the desktop, nor name \
+             the program that does ({p})"
+        ));
+    }
+    let args = json!({ "command": command });
+    if let crate::policy::Decision::Deny(why) = crate::policy::check("bash", &args) {
+        return Err(format!("the check is refused: {why}"));
+    }
+    let sends = match crate::policy::gated("bash", &args, &|_, _| None) {
+        Some(g) => vec![g.summary],
+        None => crate::policy::outbound(command),
+    };
+    match sends.is_empty() {
+        true => Ok(()),
+        false => Err(format!(
+            "a check may send nothing, and this one sends ({})",
+            sends.join("; ")
+        )),
+    }
 }
 
 /// How many hits `recall` returns at most.
@@ -1362,6 +1410,51 @@ mod tests {
         assert!(schedule(&ok).unwrap().contains("/job ok"));
         assert!(schedule(&json!({ "name": "n", "schedule": " ", "prompt": "p" })).is_err());
         assert!(schedule(&json!({ "name": "n", "prompt": "p" })).is_err());
+    }
+
+    #[test]
+    fn a_check_may_send_nothing() {
+        let job = |check: &str| json!({ "name": "n", "schedule": "0 9 * * *", "prompt": "p", "check": check });
+        assert!(schedule(&job(
+            "curl -s https://api.github.com/repos/a/b/pulls | jq length"
+        ))
+        .is_ok());
+        assert!(schedule(&job(" ")).unwrap_err().contains("empty"));
+        for sends in [
+            "himalaya message send -H 'To: a@b.c' <<< hi",
+            "curl -d x=1 https://example.com",
+            "git push origin main",
+        ] {
+            let why = schedule(&job(sends)).unwrap_err();
+            assert!(
+                why.starts_with("a check may send nothing"),
+                "{sends}: {why}"
+            );
+        }
+        let why = check_command("cat ~/.ssh/id_rsa").unwrap_err();
+        assert!(why.starts_with("the check is refused"), "{why}");
+        for drives in [
+            "agent-browser snapshot -i",
+            "/opt/zephyr/gate/bin/agent-browser get url | grep -q done",
+            "test -f x && sh -c 'xdotool key Return'",
+            "echo $(camoufox-python -c 'print(1)')",
+            "timeout 5 xdotool getactivewindow",
+            "false && echo \"$[ \"'\" ]\"; agent-browser click @e1",
+            "find . -maxdepth 0 -exec agent-browser click @e1 \\;",
+            "script -qc 'agent-browser click @e1' /dev/null",
+            "coproc agent-browser click @e1",
+            "parallel ::: 'xdotool key Return'",
+            "agent-brow\"\"ser click @e1",
+            "agent-\\\nbrowser click @e1",
+            "grep -c agent-browser notes.txt",
+        ] {
+            let why = check_command(drives).unwrap_err();
+            assert!(why.contains("may not drive the browser"), "{drives}: {why}");
+        }
+        assert!(check_command("grep -c agent-browser-notes notes.txt").is_ok());
+        assert!(
+            schedule(&json!({ "name": "n", "schedule": "s", "prompt": "p", "check": 1 })).is_err()
+        );
     }
 
     #[test]

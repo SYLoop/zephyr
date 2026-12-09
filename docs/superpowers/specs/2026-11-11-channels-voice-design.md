@@ -43,7 +43,7 @@ The audit sets the rules this spec follows:
   Telegram formatting. Replies go as plain text.
 - Signal groups, stories, reactions and editing our own messages.
 - Live voice or calls, wake words, and voice approval of anything.
-- A view-only desktop mode, the desktop from the TUI, and clipboard sync beyond typing text in.
+- The desktop from the TUI, and clipboard sync beyond typing text in. (A view-only desktop mode was a non-goal here; the owner reopened it: the web app's Watch, DESIGN §4.3.3.)
 - Signal on arm64. signal-cli bundles libsignal's native library for x86_64 Linux only.
 
 ## 3. What changes in DESIGN.md

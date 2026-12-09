@@ -5,7 +5,7 @@ use crate::config::Budget;
 use rusqlite::{params, Connection, OptionalExtension};
 use std::path::Path;
 
-const SCHEMA_VERSION: i64 = 22;
+const SCHEMA_VERSION: i64 = 23;
 
 /// Queued and running tasks allowed at once (DESIGN §4.12); a start past this is refused.
 pub const MAX_OPEN_TASKS: i64 = 64;
@@ -185,6 +185,11 @@ pub struct Job {
     pub enabled: bool,
     /// `Some("review")` for the daily review zephyr keeps; `None` for the owner's jobs.
     pub builtin: Option<String>,
+    /// The command each run starts with, as the agent; the model is asked only when its output
+    /// changed (§4.5, schema v23).
+    pub check: Option<String>,
+    /// The SHA-256 of the check's output the last time it was seen through.
+    pub check_hash: Option<String>,
 }
 
 /// A goal marked done (`settings_log` key `goal`, new `done`), for the daily review.
@@ -208,7 +213,7 @@ pub struct JobRun {
 const NEW_JOB_ID: &str = "(SELECT coalesce(max(m), 0) + 1 FROM
      (SELECT max(id) AS m FROM jobs UNION ALL SELECT max(job_id) FROM runs))";
 
-const JOB_COLUMNS: &str = "jobs.id, jobs.name, jobs.schedule, jobs.prompt, jobs.channel, jobs.recipient, jobs.enabled, jobs.builtin";
+const JOB_COLUMNS: &str = "jobs.id, jobs.name, jobs.schedule, jobs.prompt, jobs.channel, jobs.recipient, jobs.enabled, jobs.builtin, jobs.check_cmd, jobs.check_hash";
 
 fn job_row(r: &rusqlite::Row, at: usize) -> rusqlite::Result<Job> {
     Ok(Job {
@@ -220,6 +225,8 @@ fn job_row(r: &rusqlite::Row, at: usize) -> rusqlite::Result<Job> {
         recipient: r.get(at + 5)?,
         enabled: r.get(at + 6)?,
         builtin: r.get(at + 7)?,
+        check: r.get(at + 8)?,
+        check_hash: r.get(at + 9)?,
     })
 }
 
@@ -839,7 +846,7 @@ const ACTIVITY_BRANCHES: [(&[&str], &str); 6] = [
         &["out", "gate", "refused", "tool"],
         "SELECT ts, 'audit', id,
                 CASE WHEN tool = 'outbound' THEN 'out'
-                     WHEN outcome IN ('refused', 'denied') THEN 'refused'
+                     WHEN outcome IN ('refused', 'denied', 'off') THEN 'refused'
                      WHEN outcome IN ('started', 'error') THEN 'tool' ELSE 'gate' END,
                 session, outcome, iif(tool = 'outbound', args, tool || ' ' || args)
            FROM audit WHERE ts >= ?1 AND ts <= ?3 AND (ts, 'audit', id) < (?3, ?4, ?5)",
@@ -1282,6 +1289,21 @@ impl Store {
                  PRAGMA user_version = 22;",
             )?;
         }
+        if version < 23 {
+            // A job's check command and the hash of its last output (DESIGN §4.5).
+            db.execute_batch(
+                "ALTER TABLE jobs ADD COLUMN check_cmd TEXT;
+                 ALTER TABLE jobs ADD COLUMN check_hash TEXT;
+                 PRAGMA user_version = 23;",
+            )?;
+        }
+        // The messages, posts and payments a run let go, by digest alone, so a second one the
+        // same in that run waits for the owner (DESIGN §4.16). Made at every open, not by a
+        // numbered step: a new table no older build reads needs no version of its own.
+        db.execute_batch(
+            "CREATE TABLE IF NOT EXISTS let_through(run TEXT NOT NULL, digest TEXT NOT NULL,
+                at INTEGER NOT NULL, PRIMARY KEY (run, digest));",
+        )?;
         // A database made by a build that has the token broker (DESIGN §4.21): its remote
         // connectors were never published with a real secret by default, so there is nothing
         // of before to keep (`made_with_broker`). The broker adds no schema step, so this
@@ -1892,14 +1914,7 @@ impl Store {
         channel: &str,
         recipient: &str,
     ) -> rusqlite::Result<i64> {
-        self.db.execute(
-            &format!(
-                "INSERT INTO jobs(id, name, schedule, prompt, channel, recipient)
-                 VALUES ({NEW_JOB_ID}, ?1, ?2, ?3, ?4, ?5)"
-            ),
-            params![name, schedule, prompt, channel, recipient],
-        )?;
-        Ok(self.db.last_insert_rowid())
+        self.insert_job(name, schedule, prompt, channel, recipient, true, None)
     }
 
     /// Adds a job the agent proposed: off until the owner's `/job ok` (§4.5).
@@ -1911,14 +1926,38 @@ impl Store {
         channel: &str,
         recipient: &str,
     ) -> rusqlite::Result<i64> {
+        self.insert_job(name, schedule, prompt, channel, recipient, false, None)
+    }
+
+    /// Adds a job, on or (an agent's proposal) off, with its `check` command if it has one.
+    #[allow(clippy::too_many_arguments)]
+    pub fn insert_job(
+        &self,
+        name: &str,
+        schedule: &str,
+        prompt: &str,
+        channel: &str,
+        recipient: &str,
+        enabled: bool,
+        check: Option<&str>,
+    ) -> rusqlite::Result<i64> {
         self.db.execute(
             &format!(
-                "INSERT INTO jobs(id, name, schedule, prompt, channel, recipient, enabled)
-                 VALUES ({NEW_JOB_ID}, ?1, ?2, ?3, ?4, ?5, 0)"
+                "INSERT INTO jobs(id, name, schedule, prompt, channel, recipient, enabled, check_cmd)
+                 VALUES ({NEW_JOB_ID}, ?1, ?2, ?3, ?4, ?5, ?6, ?7)"
             ),
-            params![name, schedule, prompt, channel, recipient],
+            params![name, schedule, prompt, channel, recipient, enabled, check],
         )?;
         Ok(self.db.last_insert_rowid())
+    }
+
+    /// Records the hash of job `id`'s check output, once a run has seen it through.
+    pub fn set_check_hash(&self, id: i64, hash: &str) -> rusqlite::Result<()> {
+        self.db.execute(
+            "UPDATE jobs SET check_hash = ?2 WHERE id = ?1",
+            params![id, hash],
+        )?;
+        Ok(())
     }
 
     /// Stores a command the agent proposed through `gateway` (DESIGN §4.11), for `/ok` or `/no`.
@@ -2784,9 +2823,9 @@ impl Store {
     /// The turned-on jobs with when each was created (or last turned on), by id.
     pub fn enabled_jobs(&self) -> rusqlite::Result<Vec<(Job, i64)>> {
         let mut stmt = self.db.prepare(&format!(
-            "SELECT {JOB_COLUMNS}, jobs.created_at FROM jobs WHERE enabled = 1 ORDER BY id"
+            "SELECT jobs.created_at, {JOB_COLUMNS} FROM jobs WHERE enabled = 1 ORDER BY id"
         ))?;
-        let rows = stmt.query_map([], |r| Ok((job_row(r, 0)?, r.get(8)?)))?;
+        let rows = stmt.query_map([], |r| Ok((job_row(r, 1)?, r.get(0)?)))?;
         rows.collect()
     }
 
@@ -2829,6 +2868,30 @@ impl Store {
             params![digest, now],
         )?;
         Ok(n == 1)
+    }
+
+    /// Records that `run` let a gated call go at `at`, by its `digest` (DESIGN §4.16), in one
+    /// statement, unless one the same already went in that run: then `Some` of when it did.
+    pub fn let_through(&self, run: &str, digest: &str, at: i64) -> rusqlite::Result<Option<i64>> {
+        let n = self.db.execute(
+            "INSERT OR IGNORE INTO let_through(run, digest, at) VALUES (?1, ?2, ?3)",
+            params![run, digest, at],
+        )?;
+        match n {
+            1 => Ok(None),
+            _ => self.let_through_at(run, digest),
+        }
+    }
+
+    /// When `run` let a gated call with `digest` go, if it did.
+    pub fn let_through_at(&self, run: &str, digest: &str) -> rusqlite::Result<Option<i64>> {
+        self.db
+            .query_row(
+                "SELECT at FROM let_through WHERE run = ?1 AND digest = ?2",
+                params![run, digest],
+                |r| r.get(0),
+            )
+            .optional()
     }
 
     /// Turns a job off: `claim_due` passes it by.
@@ -2917,7 +2980,8 @@ impl Store {
     }
 
     /// Drops what is older than `before` (unix secs) and settled: sent or failed replies,
-    /// audit lines, setting changes and one-time passes. An inbox row is never deleted, only emptied of its text: its platform id
+    /// audit lines, setting changes and one-time passes, and (a day old) what runs let through.
+    /// An inbox row is never deleted, only emptied of its text: its platform id
     /// keeps dedupe working against any replay (an iMessage backfill reaches back as far as the
     /// owner sets), and its id keeps reply ids (`client_id`) from ever being reused. A settled
     /// held action is kept the same way, its payload and the agent's reason emptied (D8: a
@@ -2927,6 +2991,11 @@ impl Store {
         let passes = self
             .db
             .execute("DELETE FROM passes WHERE expires_at < ?1", params![before])?;
+        // A run's sends are compared only while it runs: a day is plenty (DESIGN §4.16).
+        let passes = passes
+            + self
+                .db
+                .execute("DELETE FROM let_through WHERE at < unixepoch() - 86400", [])?;
         let actions = self.db.execute(
             "UPDATE proposals SET payload = '', reason = NULL
              WHERE kind != 'command' AND status NOT IN ('pending', 'scheduled', 'running')
@@ -3457,6 +3526,24 @@ impl Store {
             )?;
         }
         tx.commit()
+    }
+
+    /// Job `job_id`'s runs that ended `completed` or `failed` since it was made or last turned
+    /// on (`enable_job`), newest first, at most `limit`: `(run id, status, output, started at)`.
+    pub fn ended_runs(
+        &self,
+        job_id: i64,
+        limit: i64,
+    ) -> rusqlite::Result<Vec<(i64, String, String, i64)>> {
+        let mut stmt = self.db.prepare(
+            "SELECT r.id, r.status, coalesce(r.output, ''), r.started_at FROM runs r JOIN jobs j ON j.id = r.job_id
+             WHERE r.job_id = ?1 AND r.status IN ('completed', 'failed') AND r.started_at >= j.created_at
+             ORDER BY r.id DESC LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![job_id, limit], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })?;
+        rows.collect()
     }
 
     /// Startup: runs left `running` by a dead gateway become `unknown` and are reported,
@@ -5380,6 +5467,10 @@ mod tests {
     fn older_databases_migrate_in_order_and_keep_their_rows() {
         // Each case undoes the steps after `version`, as a db made by that build would look:
         // v14's first, while the tables its indexes are on still exist.
+        // Made at any version: every case drops it.
+        const LET_THROUGH: &str = "DROP TABLE let_through;";
+        const V23: &str =
+            "ALTER TABLE jobs DROP COLUMN check_cmd; ALTER TABLE jobs DROP COLUMN check_hash;";
         const V22: &str = "ALTER TABLE setting_reverts DROP COLUMN set_to;";
         const V21: &str = "DROP TABLE calls; DROP TABLE call_lines;";
         const V20: &str = "DROP TABLE cards; DROP TABLE payments;";
@@ -5414,6 +5505,7 @@ mod tests {
             (19, ""),
             (20, ""),
             (21, ""),
+            (22, ""),
         ] {
             let dir = crate::test_dir(&format!("store-v{version}"));
             let path = dir.join("state.db");
@@ -5427,8 +5519,9 @@ mod tests {
             let v19 = if version < 19 { V19 } else { "" };
             let v20 = if version < 20 { V20 } else { "" };
             let v21 = if version < 21 { V21 } else { "" };
+            let v22 = if version < 22 { V22 } else { "" };
             db.execute_batch(&format!(
-                "{V22} {v21} {v20} {v19} {v18} {v17} {v16} {v15} {v14} {undo} PRAGMA user_version = {version};"
+                "{LET_THROUGH} {V23} {v22} {v21} {v20} {v19} {v18} {v17} {v16} {v15} {v14} {undo} PRAGMA user_version = {version};"
             ))
             .unwrap();
             drop(db);
@@ -5533,6 +5626,15 @@ mod tests {
             let said: Vec<_> = lines.iter().map(|(_, w, t)| (w.as_str(), t.as_str())).collect();
             assert_eq!(said, [("them", "Hello."), ("held", "[a fact]")]);
             assert_eq!(store.call_status(9).unwrap().unwrap().0, "dialing");
+            // What a run let through, by digest.
+            assert_eq!(store.let_through("task-1", "d", 5).unwrap(), None);
+            assert_eq!(store.let_through("task-1", "d", 6).unwrap(), Some(5));
+            // v23: a job's check and the hash of its last output.
+            let j = (store.insert_job("c", "* * * * *", "p", "chat", "o", false, Some("ls"))).unwrap();
+            store.set_check_hash(j, "h").unwrap();
+            let job = store.job(j).unwrap().unwrap();
+            assert_eq!((job.check.as_deref(), job.check_hash.as_deref()), (Some("ls"), Some("h")));
+            assert_eq!(store.job(1).unwrap().unwrap().check, None, "a job from before v23");
             let now: i64 = store
                 .db
                 .pragma_query_value(None, "user_version", |r| r.get(0))
@@ -5985,6 +6087,22 @@ mod tests {
         };
         assert_eq!(passes, ["live"]);
         assert_eq!(store.prune(1000).unwrap(), 0, "once");
+    }
+
+    /// A run's sends are recorded once, by digest, in one statement: a second the same in that
+    /// run finds when the first went; another run is its own. A day later they are pruned.
+    #[test]
+    fn a_run_lets_the_same_send_through_once_and_forgets_it_after_a_day() {
+        let store = Store::open(&crate::test_dir("store-let-through").join("state.db")).unwrap();
+        assert_eq!(store.let_through("task-7", "d1", 100).unwrap(), None);
+        assert_eq!(store.let_through("task-7", "d1", 200).unwrap(), Some(100));
+        assert_eq!(store.let_through("task-8", "d1", 300).unwrap(), None);
+        assert_eq!(store.let_through_at("task-7", "d2").unwrap(), None);
+        let now = crate::now();
+        assert_eq!(store.let_through("task-9", "d1", now).unwrap(), None);
+        assert_eq!(store.prune(0).unwrap(), 2);
+        assert_eq!(store.let_through_at("task-7", "d1").unwrap(), None);
+        assert_eq!(store.let_through_at("task-9", "d1").unwrap(), Some(now));
     }
 
     #[test]

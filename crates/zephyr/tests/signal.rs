@@ -114,6 +114,8 @@ fn config(home: &Path, state: Option<&Path>, signal_owners: &[&str]) -> Config {
     .unwrap();
     cfg.signal_cli = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake-signal-cli.py").into();
     cfg.tick = Duration::from_millis(200);
+    // A roomy disk whatever the machine's: a low one adds the sweep's notice to the replies.
+    cfg.disk = Some((1 << 50, 1 << 50));
     cfg
 }
 

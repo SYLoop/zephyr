@@ -841,7 +841,7 @@ fn connector_recipients(arguments: Option<&Value>) -> (Vec<String>, Vec<String>)
 }
 
 /// `createIssue`, `create-issue` and `Create_Issue` all become `create_issue`.
-fn normalize_tool(name: &str) -> String {
+pub fn normalize_tool(name: &str) -> String {
     let mut out = String::new();
     let mut prev: Option<char> = None;
     for c in name.trim().chars() {

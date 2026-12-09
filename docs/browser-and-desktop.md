@@ -43,14 +43,22 @@ The image gives the agent a browser and a screen of its own (DESIGN §4.11):
   through screenshots and drives it with `xdotool`.
 - **GPU.** When Docker has the NVIDIA runtime, `zephyr up` passes the GPU in, so the browser's
   WebGL is the real card instead of software rendering, which bot checks notice.
-- **Watching it, or signing it into a site.** Open the [web app](web-app.md#web-app)'s **Desktop** screen and
-  tap **Take over** ("Take over the desktop" below that heading). No VNC server listens, and none
-  needs starting by hand. With `network = "host"` in host.toml there is no web app, so no takeover.
+- **Watching it, or signing it into a site.** Open the [web app](web-app.md#web-app)'s **Desktop** screen.
+  **Watch** shows the screen without stopping the agent ("Watch the desktop" below that heading);
+  **Take over** lets you use it, while the agent's browser waits ("Take over the desktop"). No VNC
+  server listens, and none needs starting by hand. With `network = "host"` in host.toml there is no
+  web app, so neither.
 
 - **Files and jobs.** The agent's `send_file` tool sends you a file (up to 10 MB: a screenshot, a
   PDF) with its reply. Its `schedule` tool only proposes a job: you are shown it, and it runs after
   `/job ok N` (`/job rm N` drops it, though not while one of its runs is in progress; `/job list`
-  marks the ones waiting).
+  marks the ones waiting). A job can carry a check, a command that sends nothing (`curl -s URL |
+  jq …`) and does not run `agent-browser`, `xdotool` or `camoufox-python`, since a click there
+  could send what the gate does not read as a send: each run runs it first, as the agent, and wakes the model only when its output changed,
+  handing it that output. Otherwise the run ends quietly, at no cost. A check gets no vault token,
+  so it suits what needs none (a public page, a tool logged in on its own), and must not carry
+  one: `gh` with `GH_TOKEN` or `himalaya` with `MAIL_PASSWORD` fails there. It may write, as the
+  agent can, with no checkpoint taken before it.
 - **Commands.** The agent's `gateway` tool runs `/status`, `/model`, `/switch`, `/rules`,
   `/goals`, `/persona`, `/memory diff`, `/memory log`, `/job list`, `/settings`, `/approvals` or `/facts` (the facts'
   names and kinds, never a value) and reads the output in the same turn. It can save a private fact
@@ -82,6 +90,11 @@ The image gives the agent a browser and a screen of its own (DESIGN §4.11):
   model = "claude-code/claude-haiku-5-5"   # optional; else [tasks] model, else the account's
   prompt = """You explore and report; you never edit files."""
   ```
+
+  A subagent's prompt is guidance, not a limit: nothing stops `explorer` from editing a file or
+  running a command if its model ignores the prompt. What holds for every task holds for it (the
+  command policy, the approvals and the network floor); zephyr does not take tools away per
+  subagent, since one without `bash` could do little.
 
   A task's model is the one the agent names, else its subagent's, else `[tasks] model`, else the
   account's own. You set these from any channel, and the agent may propose a change (a card shows

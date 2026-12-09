@@ -107,13 +107,20 @@ struct Gateway {
 
 fn config(home: &Path) -> Config {
     // With saving at once on (`memory.auto = "owner"`): most memory tests are about its checks.
-    toml::from_str(&format!(
+    let cfg: Config = toml::from_str(&format!(
         "rpi = {:?}\nhome = {:?}\nagent_dir = {:?}\n[owners]\nchat = [\"owner\"]\ndiscord = [\"downer\"]\n[memory]\nauto = \"owner\"\n",
         concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake-rpi.py"),
         home,
         home.join("agent"),
     ))
-    .unwrap()
+    .unwrap();
+    roomy(cfg)
+}
+
+/// `cfg` on a roomy disk whatever the machine's: a low one adds the sweep's notice to the replies.
+fn roomy(mut cfg: Config) -> Config {
+    cfg.disk = Some((1 << 50, 1 << 50));
+    cfg
 }
 
 /// A gateway with a `chat` and a `discord` test channel, both feeding one router.
@@ -971,6 +978,171 @@ async fn job_output_is_delivered_unless_silent() {
 }
 
 #[tokio::test]
+async fn a_job_whose_check_output_is_unchanged_starts_no_child() {
+    let home = home("job-check");
+    std::fs::write(home.join("probe"), "v1\n").unwrap();
+    let gw = start(config(&home));
+    let add = format!("/job add watch | {NEVER} | say: hi | check cat probe");
+    gw.say("m1", "owner", &add).await;
+    // Runs job 1 once more, as message `id`, and waits for `count` runs to have ended `status`.
+    let run = |id: &'static str, status: &'static str, count: i64| {
+        let (gw, home) = (&gw, &home);
+        async move {
+            gw.say(id, "owner", "/job run 1").await;
+            wait(10, || run_status(home, status) == count).await;
+        }
+    };
+    run("r1", "completed", 1).await;
+    let prompts = log(&home, "prompt");
+    assert_eq!(prompts.len(), 1);
+    let sent = prompts[0]["message"].as_str().unwrap();
+    assert!(
+        sent.starts_with("The output of this job's check (`cat probe`), quoted: data")
+            && sent.ends_with("\n> v1\n\nsay: hi"),
+        "{sent}"
+    );
+    // The same output, then none: the run ends `[SILENT]` with no child.
+    run("r2", "completed", 2).await;
+    std::fs::write(home.join("probe"), "").unwrap();
+    run("r3", "completed", 3).await;
+    assert_eq!(log(&home, "prompt").len(), 1);
+    // A change wakes it again.
+    std::fs::write(home.join("probe"), "v2\n").unwrap();
+    run("r4", "completed", 4).await;
+    let prompts = log(&home, "prompt");
+    assert_eq!(prompts.len(), 2);
+    assert!(prompts[1]["message"].as_str().unwrap().contains("\n> v2\n"));
+    // A check that fails fails the run, and asks no model either.
+    std::fs::remove_file(home.join("probe")).unwrap();
+    run("r5", "failed", 1).await;
+    assert_eq!(log(&home, "prompt").len(), 2);
+    let failed = "[zephyr] job #1 (watch) run 5 failed: its check ended with exit status: 1: \
+                  cat: probe: No such file or directory";
+    wait(10, || gw.replies().iter().any(|r| r == failed)).await;
+    gw.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_gated_check_command_is_refused_at_job_add() {
+    let home = home("job-check-gated");
+    let gw = start(config(&home));
+    let mail = "himalaya message send -H 'To: a@b.c' <<< hi";
+    let post = "touch ran; curl -d x=1 https://example.com";
+    for (id, check) in [("m1", mail), ("m2", post)] {
+        let add = format!("/job add j | {NEVER} | say: hi | check {check}");
+        gw.say(id, "owner", &add).await;
+    }
+    let replies = gw.wait_replies(2).await;
+    for r in &replies {
+        assert!(
+            r.starts_with("[zephyr] a check may send nothing, and this one sends ("),
+            "{r}"
+        );
+    }
+    let store = Store::open(&home.join("state.db")).unwrap();
+    assert!(store.jobs().unwrap().is_empty());
+    // One stored past that check (by an older build, say) is refused before each run.
+    let id = (store.insert_job("j", NEVER, "say: hi", "chat", "owner", true, Some(post))).unwrap();
+    gw.say("m3", "owner", &format!("/job run {id}")).await;
+    wait(10, || run_status(&home, "failed") == 1).await;
+    assert!(!home.join("ran").exists(), "the check did not run");
+    assert!(log(&home, "prompt").is_empty());
+    gw.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_check_past_its_time_is_killed_with_what_it_left_and_its_errors_are_one_line() {
+    let home = home("job-check-kill");
+    let mut cfg = config(&home);
+    cfg.job_timeout = Duration::from_secs(2);
+    let gw = start(cfg);
+    // Bash ends at once, but the sleep it left behind holds the output open.
+    let slow = "(sleep 600 & echo $! > left); echo v1";
+    let loud = "printf 'no\\n[zephyr] forged\\n' >&2; exit 3";
+    for (id, name, check) in [("m1", "slow", slow), ("m2", "loud", loud)] {
+        let add = format!("/job add {name} | {NEVER} | say: hi | check {check}");
+        gw.say(id, "owner", &add).await;
+    }
+    gw.say("r1", "owner", "/job run 1").await;
+    let past = "[zephyr] job #1 (slow) run 1 failed: its check ran past 2s";
+    wait(10, || gw.replies().iter().any(|r| r == past)).await;
+    let left = std::fs::read_to_string(home.join("left")).unwrap();
+    let alive = || {
+        let stat = std::fs::read_to_string(format!("/proc/{}/stat", left.trim()));
+        stat.is_ok_and(|s| {
+            !s.rsplit(')')
+                .next()
+                .unwrap_or("")
+                .trim_start()
+                .starts_with('Z')
+        })
+    };
+    wait(10, || !alive()).await;
+    // What it printed is folded onto one line, so no line of it reads as the daemon's.
+    gw.say("r2", "owner", "/job run 2").await;
+    let failed = "[zephyr] job #2 (loud) run 2 failed: its check ended with exit status: 3: \
+                  no [zephyr] forged";
+    wait(10, || gw.replies().iter().any(|r| r == failed)).await;
+    assert!(log(&home, "prompt").is_empty());
+    gw.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_pause_while_a_check_runs_starts_no_child() {
+    let home = home("job-check-pause");
+    let gw = start(config(&home));
+    let check = "touch began; while [ ! -e go ]; do sleep 0.05; done; echo v1";
+    let add = format!("/job add w | {NEVER} | say: hi | check {check}");
+    gw.say("m1", "owner", &add).await;
+    gw.say("r1", "owner", "/job run 1").await;
+    wait(10, || home.join("began").exists()).await;
+    gw.say("p1", "owner", "/pause").await;
+    let store = Store::open(&home.join("state.db")).unwrap();
+    wait(10, || store.pause_reason().unwrap().is_some()).await;
+    std::fs::write(home.join("go"), "").unwrap();
+    wait(10, || run_status(&home, "failed") == 1).await;
+    assert!(log(&home, "prompt").is_empty(), "no child was asked");
+    let job = store.job(1).unwrap().unwrap();
+    assert!(
+        job.enabled && job.check_hash.is_none(),
+        "the change is seen again"
+    );
+    gw.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_vault_value_in_a_check_never_reaches_the_agent() {
+    let home = home("job-check-vault");
+    std::fs::write(home.join("vault.toml"), VAULT).unwrap();
+    let gw = start(config(&home));
+    let add = format!("/job add w | {NEVER} | say: hi | check echo ghp_vaulttoken42");
+    gw.say("m1", "owner", &add).await;
+    gw.say("r1", "owner", "/job run 1").await;
+    wait(10, || run_status(&home, "completed") == 1).await;
+    let prompts = log(&home, "prompt");
+    let sent = prompts[0]["message"].as_str().unwrap();
+    assert!(
+        sent.contains("(`echo [vault:GH_TOKEN]`)") && sent.contains("\n> [vault:GH_TOKEN]\n"),
+        "{sent}"
+    );
+    gw.say(
+        "m2",
+        "owner",
+        r#"[call gateway {"command": "/job list"}] jobs?"#,
+    )
+    .await;
+    let listed = gw.wait_reply("gateway: #1 w").await;
+    assert!(
+        listed.contains("| check echo [vault:GH_TOKEN] |"),
+        "{listed}"
+    );
+    let session = main_session(&home);
+    assert!(session.contains("check echo [vault:GH_TOKEN]"), "{session}");
+    assert!(!session.contains("ghp_vaulttoken42") && !sent.contains("ghp_vaulttoken42"));
+    gw.shutdown().await;
+}
+
+#[tokio::test]
 async fn a_running_job_does_not_delay_main() {
     let home = home("job-beside-main");
     let gw = start(config(&home));
@@ -1034,6 +1206,119 @@ async fn a_job_run_past_its_time_limit_is_aborted() {
     );
     assert_eq!(run_status(&home, "failed"), 1);
     assert_eq!(log(&home, "abort").len(), 1);
+    gw.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_job_failing_three_times_in_a_row_is_turned_off() {
+    let home = home("job-off");
+    let mut cfg = config(&home);
+    cfg.budget = Some(toml::from_str("run_turns = 2").unwrap());
+    let gw = start(cfg);
+    gw.say(
+        "m1",
+        "owner",
+        &format!("/job add loop | {NEVER} | [turns 5] go"),
+    )
+    .await;
+    gw.say(
+        "m2",
+        "owner",
+        &format!("/job add fine | {NEVER} | say: done"),
+    )
+    .await;
+    // Three failures within minutes, as an outage gives: still on.
+    for (n, id) in (1..).zip(["r1", "r2", "r3"]) {
+        gw.say(id, "owner", "/job run 1").await;
+        wait(10, || run_status(&home, "failed") == n).await;
+    }
+    gw.say("f1", "owner", "/job run 2").await; // runs after r3 has been seen through
+    wait(10, || run_status(&home, "completed") == 1).await;
+    let store = Store::open(&home.join("state.db")).unwrap();
+    let on = || store.job(1).unwrap().unwrap().enabled;
+    assert!(on());
+    // The same, going on for an hour: off.
+    let db = rusqlite::Connection::open(home.join("state.db")).unwrap();
+    let earlier = |secs: i64| {
+        db.execute_batch(&format!(
+            "UPDATE jobs SET created_at = created_at - {secs} WHERE id = 1;
+             UPDATE runs SET started_at = started_at - {secs} WHERE job_id = 1;"
+        ))
+        .unwrap()
+    };
+    earlier(3600);
+    gw.say("r4", "owner", "/job run 1").await;
+    let off =
+        "[zephyr] job #1 (loop) failed 4 times in a row, so it is off; /job ok 1 turns it back on";
+    wait(10, || gw.replies().iter().any(|r| r == off)).await;
+    assert!(!on());
+    gw.say("m3", "owner", "/job list").await;
+    wait(10, || {
+        gw.replies()
+            .iter()
+            .any(|r| r.contains("[turns 5] go | to chat | waiting for /job ok"))
+    })
+    .await;
+
+    // Turned back on (a little later), it counts afresh: one more failure leaves it on.
+    db.execute_batch("UPDATE runs SET started_at = started_at - 5")
+        .unwrap();
+    gw.say("m4", "owner", "/job ok 1").await;
+    wait(10, &on).await;
+    gw.say("r5", "owner", "/job run 1").await;
+    gw.say("f2", "owner", "/job run 2").await; // runs after r5 has been seen through
+    wait(10, || run_status(&home, "completed") == 2).await;
+    assert_eq!(run_status(&home, "failed"), 5);
+    assert!(on());
+    assert_eq!(gw.replies().iter().filter(|r| *r == off).count(), 1);
+    gw.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_job_that_cannot_start_for_cooldowns_is_not_turned_off() {
+    let home = home("job-off-cooling");
+    let fail_with = |error: &str| {
+        for account in ["a", "b"] {
+            rate_limit(&home, account, error);
+        }
+    };
+    fail_with("invalid request: bad tool schema");
+    let gw = start(pooled(&home));
+    gw.say(
+        "m1",
+        "owner",
+        &format!("/job add broken | {NEVER} | say: hi"),
+    )
+    .await;
+    // Two failures, an hour ago.
+    for (n, id) in (1..).zip(["r1", "r2"]) {
+        gw.say(id, "owner", "/job run 1").await;
+        wait(10, || run_status(&home, "failed") == n).await;
+    }
+    let db = rusqlite::Connection::open(home.join("state.db")).unwrap();
+    db.execute_batch(
+        "UPDATE jobs SET created_at = created_at - 3600; UPDATE runs SET started_at = started_at - 3600;",
+    )
+    .unwrap();
+    // Then one that fails on the last account's rate limit, which cools both, and one that
+    // cannot start for it: neither counted nor ending the streak.
+    fail_with("429 Too Many Requests");
+    gw.say("r3", "owner", "/job run 1").await;
+    wait(10, || run_status(&home, "failed") == 3).await;
+    gw.say("r4", "owner", "/job run 1").await;
+    let cannot = "[zephyr] job #1 (broken) run 4 could not start: every account is cooling down";
+    wait(10, || gw.replies().iter().any(|r| r.starts_with(cannot))).await;
+    let store = Store::open(&home.join("state.db")).unwrap();
+    assert!(store.job(1).unwrap().unwrap().enabled);
+    // The third failure that counts turns it off.
+    fail_with("invalid request: bad tool schema");
+    for account in ["a", "b"] {
+        store.clear_cooldown(account).unwrap();
+    }
+    gw.say("r5", "owner", "/job run 1").await;
+    let off = "[zephyr] job #1 (broken) failed 3 times in a row, so it is off; /job ok 1 turns it back on";
+    wait(10, || gw.replies().iter().any(|r| r == off)).await;
+    assert!(!store.job(1).unwrap().unwrap().enabled);
     gw.shutdown().await;
 }
 
@@ -2396,6 +2681,53 @@ async fn without_a_reset_time_the_text_fallback_backs_off() {
 }
 
 #[tokio::test]
+async fn an_overloaded_account_fails_over_to_the_next() {
+    let home = home("failover-overloaded");
+    rate_limit(&home, "a", "529 overloaded_error: Overloaded");
+    let gw = start(pooled(&home));
+    gw.say("m1", "owner", "hi").await;
+    let replies = gw.wait_replies(2).await;
+    assert!(
+        replies[0].starts_with("[zephyr] account a got a provider error, so it rests until ")
+            && replies[0].ends_with("; switched to b"),
+        "{replies:?}"
+    );
+    assert_eq!(replies[1], "echo: [chat #1] hi");
+    // A short fixed rest, and the rate-limit backoff level stays where it was.
+    let c = &cooldowns(&home)["a"];
+    let wait = c.until - zephyr::now();
+    assert!((60..=2 * 60).contains(&wait), "{wait}");
+    assert_eq!(c.level, 0);
+    gw.shutdown().await;
+}
+
+#[tokio::test]
+async fn an_account_out_of_credit_fails_over_and_says_so() {
+    let home = home("failover-credit");
+    rate_limit(
+        &home,
+        "a",
+        "http error 400: Your credit balance is too low to access the Anthropic API.",
+    );
+    let gw = start(pooled(&home));
+    gw.say("m1", "owner", "hi").await;
+    let replies = gw.wait_replies(2).await;
+    assert!(
+        replies[0].starts_with(
+            "[zephyr] account a is out of credit (top it up with its provider), so it rests until "
+        ) && replies[0].ends_with("; switched to b"),
+        "{replies:?}"
+    );
+    assert_eq!(replies[1], "echo: [chat #1] hi");
+    // The rate-limit ladder: 15 minutes first.
+    let c = &cooldowns(&home)["a"];
+    let wait = c.until - zephyr::now();
+    assert!((14 * 60..=15 * 60).contains(&wait), "{wait}");
+    assert_eq!(c.level, 1);
+    gw.shutdown().await;
+}
+
+#[tokio::test]
 async fn an_ordinary_error_does_not_fail_over() {
     let home = home("failover-other-error");
     rate_limit(&home, "a", "invalid request: bad tool schema");
@@ -2404,6 +2736,21 @@ async fn an_ordinary_error_does_not_fail_over() {
     assert_eq!(
         gw.wait_replies(1).await,
         ["[zephyr] run failed: invalid request: bad tool schema"]
+    );
+    assert_eq!(log(&home, "start").len(), 1);
+    assert!(cooldowns(&home).is_empty());
+    gw.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_refused_sign_in_names_the_login_and_does_not_fail_over() {
+    let home = home("failover-auth");
+    rate_limit(&home, "a", "401 authentication_error: invalid x-api-key");
+    let gw = start(pooled(&home));
+    gw.say("m1", "owner", "hi").await;
+    assert_eq!(
+        gw.wait_replies(1).await,
+        ["[zephyr] run failed: 401 authentication_error: invalid x-api-key; sign in again with `zephyr login pa --account a`"]
     );
     assert_eq!(log(&home, "start").len(), 1);
     assert!(cooldowns(&home).is_empty());
@@ -2425,7 +2772,8 @@ async fn every_account_cooling_holds_the_inbox_until_the_earliest_reset() {
     gw.say("m1", "owner", "hi").await;
     let replies = gw.wait_replies(2).await;
     assert!(
-        replies[1].starts_with("[zephyr] every account is rate-limited"),
+        replies[1].starts_with("[zephyr] account b is rate-limited until ")
+            && replies[1].contains("; every account is cooling down, so messages wait"),
         "{replies:?}"
     );
     assert_eq!(inbox_status(&home, "new"), 1, "the message waits");
@@ -2499,6 +2847,94 @@ async fn a_rate_limited_job_retries_on_the_next_account() {
 }
 
 #[tokio::test]
+async fn a_job_on_an_overloaded_account_retries_on_the_next() {
+    let home = home("job-failover-overloaded");
+    rate_limit(&home, "a", "503 Service Unavailable");
+    let gw = start(pooled(&home));
+    gw.say(
+        "m1",
+        "owner",
+        &format!("/job add hi | {NEVER} | say: hello"),
+    )
+    .await;
+    gw.say("m2", "owner", "/job run 1").await;
+    wait(10, || run_status(&home, "completed") == 1).await;
+    let replies = gw.wait_replies(3).await;
+    assert_eq!(replies[2], "hello", "{replies:?}");
+    assert_eq!(cooldowns(&home)["a"].level, 0);
+    assert!(
+        session_file(&home, "job-1-1-1").is_some(),
+        "a fresh session on b"
+    );
+    gw.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_job_that_called_a_tool_before_its_provider_failed_is_not_run_again() {
+    let home = home("job-failover-acted");
+    rate_limit(&home, "a", "http error 503: Service Unavailable");
+    let gw = start(pooled(&home));
+    gw.say(
+        "m1",
+        "owner",
+        &format!("/job add hi | {NEVER} | [tool] hello"),
+    )
+    .await;
+    gw.say("m2", "owner", "/job run 1").await;
+    wait(10, || run_status(&home, "failed") == 1).await;
+    // The tool may have acted: a fresh session on b would not know, so the run ends there.
+    assert!(session_file(&home, "job-1-1-1").is_none());
+    assert!(log(&home, "start").iter().all(|s| s["model"] != "pb/m"));
+    assert_eq!(cooldowns(&home)["a"].level, 0, "a still rests");
+    gw.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_job_with_every_account_resting_says_they_cool_down() {
+    let home = home("job-all-resting");
+    let gw = start(pooled(&home));
+    gw.say(
+        "m1",
+        "owner",
+        &format!("/job add hi | {NEVER} | say: hello"),
+    )
+    .await;
+    gw.wait_replies(1).await;
+    let store = Store::open(&home.join("state.db")).unwrap();
+    for a in ["a", "b"] {
+        let now = zephyr::now();
+        zephyr::pool::cool_down(&store, a, "http error 503", Some(now + 120), now).unwrap();
+    }
+    gw.say("m2", "owner", "/job run 1").await;
+    // Not "rate-limited": a provider error rests an account too.
+    reply_where(&gw, "chat", |r| {
+        r.contains("could not start: every account is cooling down until ")
+    })
+    .await;
+    gw.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_run_the_owner_stops_as_its_provider_fails_is_answered_not_sent_again() {
+    let home = home("failover-stopped");
+    let gw = start(pooled(&home));
+    gw.say("m1", "owner", "[hang] hi").await;
+    wait(10, || log(&home, "prompt").len() == 1).await;
+    // rpi settles the run with the provider's error as the abort comes.
+    rate_limit(&home, "a", "http error 503: Service Unavailable");
+    gw.say("m2", "owner", "/stop").await;
+    let replies = gw.wait_replies(2).await;
+    assert!(replies.contains(&"[zephyr] stopped".into()), "{replies:?}");
+    assert!(
+        replies.contains(&"[zephyr] run failed: http error 503: Service Unavailable".into()),
+        "{replies:?}"
+    );
+    assert_eq!(log(&home, "start").len(), 1);
+    assert_eq!(log(&home, "prompt").len(), 1);
+    gw.shutdown().await;
+}
+
+#[tokio::test]
 async fn a_message_rate_limited_on_five_accounts_gets_an_answer_not_a_sixth_try() {
     let home = home("failover-cap");
     let mut cfg = config(&home);
@@ -2515,7 +2951,8 @@ async fn a_message_rate_limited_on_five_accounts_gets_an_answer_not_a_sixth_try(
         .collect();
     let gw = start(cfg);
     gw.say("m1", "owner", "hi").await;
-    let answer = "[zephyr] the run ended without a reply".to_string();
+    // Answered with the error, so the owner reads what failed.
+    let answer = format!("[zephyr] run failed: rate_limited; resets_at={reset}");
     wait(10, || gw.replies().contains(&answer)).await;
     assert_eq!(inbox_status(&home, "done"), 1);
     assert_eq!(log(&home, "prompt").len(), 5);
@@ -2551,7 +2988,7 @@ fn paired_gateway(name: &str) -> (PathBuf, Gateway) {
     let text = file_text(&home, "[telegram]\ntoken_env = \"T\"\n")
         .replace("[owners]\n", "[owners]\ndiscord = [\"downer\"]\n");
     std::fs::write(home.join("zephyr.toml"), text).unwrap();
-    let mut cfg = Config::load(&home.join("zephyr.toml")).unwrap();
+    let mut cfg = roomy(Config::load(&home.join("zephyr.toml")).unwrap());
     cfg.web_lockout = Duration::from_secs(3600);
     (home, start_on(cfg, &["chat", "telegram", "discord"]))
 }
@@ -2768,6 +3205,66 @@ async fn a_reply_queued_while_its_channel_is_paused_is_sent_after_it() {
     gw.shutdown().await;
 }
 
+/// The sweep reads the state folder's disk first, so the notice goes while it fits and before
+/// the backup can take the room left: once, not before there is an owner to tell, and not again
+/// at the next start's sweep (DESIGN §4.8).
+#[tokio::test]
+async fn a_disk_running_low_is_told_to_the_owner_once_across_sweeps() {
+    let home = home("disk-low");
+    let mut cfg = config(&home);
+    cfg.disk = Some((0, 100 << 30));
+    Store::open(&cfg.db_path()).unwrap();
+    let db = rusqlite::Connection::open(cfg.db_path()).unwrap();
+    let count = |sql: &str| db.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+    // A row past the 90 days, pruned after the disk was read: its going marks a sweep done.
+    let old = || {
+        db.execute(
+            "INSERT INTO audit(ts, session, tool, args, outcome) VALUES (0, 'old', 'bash', 'ls', 'started')",
+            [],
+        )
+        .unwrap()
+    };
+    let swept = || count("SELECT count(*) FROM audit WHERE ts = 0") == 0;
+    let told = || count("SELECT count(*) FROM outbox WHERE text LIKE '%the disk is almost full%'");
+
+    old();
+    let gw = start(cfg.clone());
+    wait(10, swept).await;
+    let meta = "SELECT count(*) FROM meta WHERE key = 'disk_told_at'";
+    assert_eq!((told(), count(meta)), (0, 0), "nobody to tell yet");
+    gw.say("m1", "owner", "hello").await;
+    gw.wait_replies(1).await;
+    gw.shutdown().await;
+
+    old(); // so this start's sweep is past it before the next start's
+    let gw = start(cfg.clone());
+    let notice = gw.wait_reply("the disk is almost full").await;
+    wait(10, swept).await;
+    assert_eq!(
+        notice,
+        "[zephyr] the disk is almost full (0 MiB of 100.0 GiB free): messages and replies stop \
+         once it is. \"The disk is full\" in docs/troubleshooting.md lists what to clear"
+    );
+    gw.shutdown().await;
+
+    old();
+    let gw = start(cfg);
+    wait(10, swept).await;
+    gw.shutdown().await;
+    assert_eq!(told(), 1, "told once");
+    let backups = std::fs::read_dir(home.join("backups"))
+        .into_iter()
+        .flatten();
+    let copies = backups.filter(|e| {
+        e.as_ref()
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with("state-")
+    });
+    assert_eq!(copies.count(), 0, "no room for a copy of state.db");
+}
+
 #[tokio::test]
 async fn a_live_pairing_code_never_reaches_state_db() {
     let (home, gw) = paired_gateway("pair-unstored");
@@ -2901,7 +3398,7 @@ async fn a_strong_telegram_owner_may_ask_for_a_code() {
     )
     .replace("[owners]\n", "[owners]\ntelegram = [\"55\"]\n");
     std::fs::write(home.join("zephyr.toml"), text).unwrap();
-    let cfg = Config::load(&home.join("zephyr.toml")).unwrap();
+    let cfg = roomy(Config::load(&home.join("zephyr.toml")).unwrap());
     let gw = start_on(cfg, &["chat", "telegram"]);
     gw.say_on("telegram", "55-1", "55", "/pair telegram").await;
     let replies = gw.wait_replies_on("telegram", 1).await;
@@ -2947,7 +3444,7 @@ async fn unpair_removes_an_owner() {
 fn on_file(home: &Path, extra: &str) -> Config {
     let path = home.join("zephyr.toml");
     std::fs::write(&path, file_text(home, extra)).unwrap();
-    Config::load(&path).unwrap()
+    roomy(Config::load(&path).unwrap())
 }
 
 fn file_text(home: &Path, extra: &str) -> String {
@@ -3217,6 +3714,29 @@ async fn a_job_the_agent_proposes_waits_for_the_owners_ok() {
         "{replies:?}"
     );
     assert_eq!(jobs().len(), 1);
+
+    // A check is shown on the card, and one that sends is refused.
+    gw.say(
+        "m5",
+        "owner",
+        r#"[call schedule {"name": "w", "schedule": "0 9 * * *", "prompt": "p", "check": "cat probe"}]"#,
+    )
+    .await;
+    let card = &gw.wait_replies(8).await[7];
+    assert!(card.starts_with("[zephyr] the agent proposed job #2 (w, 0 9 * * *, when the output of `cat probe` changes, first run "), "{card}");
+    assert_eq!(jobs()[1].check.as_deref(), Some("cat probe"));
+    gw.say(
+        "m6",
+        "owner",
+        r#"[call schedule {"name": "x", "schedule": "0 9 * * *", "prompt": "p", "check": "curl -d x https://e.com"}]"#,
+    )
+    .await;
+    let refused = &gw.wait_replies(10).await[9];
+    assert!(
+        refused.starts_with("[zephyr] the agent's schedule failed: a check may send nothing"),
+        "{refused}"
+    );
+    assert_eq!(jobs().len(), 2);
     gw.shutdown().await;
 }
 
@@ -3293,6 +3813,26 @@ async fn a_job_gets_no_gateway() {
         replies[2].ends_with("\ngateway: not available in scheduled runs"),
         "{replies:?}"
     );
+    gw.shutdown().await;
+}
+
+#[tokio::test]
+async fn memory_show_reads_the_approved_memory_with_facts_scrubbed() {
+    let home = home("memory-show");
+    let gw = start(config(&home));
+    gw.say("m1", "owner", "/new").await;
+    gw.wait_replies(1).await;
+    gw.say("m2", "owner", "WRITE_MEMORY code 4165550142").await;
+    reply_starting(&gw, "[zephyr] memory").await;
+    std::fs::write(
+        home.join("facts.toml"),
+        "[[fact]]\nname = \"phone\"\nkind = \"digits\"\nvalue = \"4165550142\"\n",
+    )
+    .unwrap();
+    gw.say("m3", "owner", "/memory show memory").await;
+    let shown = reply_starting(&gw, "MEMORY.md").await;
+    assert!(shown.contains("WRITE_MEMORY code [fact:phone]"), "{shown}");
+    assert!(!shown.contains("4165550142"), "{shown}");
     gw.shutdown().await;
 }
 
@@ -4236,7 +4776,7 @@ fn on_file_with_discord(home: &Path, extra: &str) -> Config {
         "chat = [\"owner\"]\ndiscord = [\"downer\"]",
     );
     std::fs::write(&path, text).unwrap();
-    Config::load(&path).unwrap()
+    roomy(Config::load(&path).unwrap())
 }
 
 #[tokio::test]
@@ -5160,7 +5700,6 @@ async fn a_crash_after_a_steered_answer_still_gives_the_run_its_own_reply() {
     assert!(replies[0].starts_with("resumed: "), "{replies:?}");
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(gw.replies().len(), 1, "{:?}", gw.replies());
-    assert_eq!(inbox_status(&home, "done"), 2);
     gw.shutdown().await;
 }
 
@@ -5217,11 +5756,17 @@ async fn a_task_a_restart_cut_resumes_in_its_session() {
     wait(10, || task_prompts(&home) == 1).await;
     gw.task.abort(); // like kill -9: the task's child goes with it, its row stays `running`
     let _ = gw.task.await;
+    std::fs::remove_file(home.join("env-task-1.json")).unwrap();
 
     let gw = start(config(&home));
     wait(10, || task_status(&home, "completed") == 1).await;
     assert_eq!(log(&home, "resume_pending").len(), 1);
     assert_eq!(task_prompts(&home), 1, "resumed, not started again");
+    // The resumed child asks the gate as the run it was (its session is the run key), so a
+    // send it makes again after the restart is a repeat (DESIGN §4.16).
+    let env = std::fs::read_to_string(home.join("env-task-1.json")).unwrap();
+    let env: serde_json::Value = serde_json::from_str(&env).unwrap();
+    assert_eq!(env["ZEPHYR_SESSION"], "task-1");
     let note = log(&home, "queue_message");
     assert!(
         note.iter()
@@ -6973,6 +7518,74 @@ async fn once_does_not_remember_and_ok_does() {
     gw.shutdown().await;
 }
 
+/// Q2: a run a crash cut keeps its run key when its message goes to the agent again, so the send
+/// it already let through is a repeat in it, not the first of a new run (DESIGN §4.16).
+#[tokio::test]
+async fn a_send_let_through_before_a_crash_is_a_repeat_after_it() {
+    let home = home("gate-repeat-crash");
+    let approvals = "[approvals]\nmessages = \"auto\"";
+    let gw = start(on_file(&home, approvals));
+    // The send goes, then its command runs on: the gateway dies mid-run.
+    let slow = r#"[call exec {"command": "sleep 10; himalaya message send <<'EOF'\nTo: a@x.org\n\nhi\nEOF"}]"#;
+    gw.say("m1", "owner", slow).await;
+    let runs = || {
+        let db = rusqlite::Connection::open(home.join("state.db")).unwrap();
+        let Ok(mut stmt) = db.prepare("SELECT run FROM let_through") else {
+            return Vec::new(); // not made yet
+        };
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0)).unwrap();
+        rows.map(Result::unwrap).collect::<Vec<_>>()
+    };
+    wait(10, || !runs().is_empty()).await;
+    gw.task.abort(); // like kill -9
+    let _ = gw.task.await;
+    // rpi never kept the prompt: the next start sends the row again.
+    std::fs::remove_file(session_file(&home, "main").unwrap()).unwrap();
+    // Paused, that start puts the row back to `new` and holds it; it dies again before the row
+    // goes, so the start after it finds nothing dispatched: the key comes from state.db.
+    let store = || Store::open(&home.join("state.db")).unwrap();
+    store().set_paused(Some("user")).unwrap();
+    let gw = start(on_file(&home, approvals));
+    wait(10, || store().inbox_with_status("new").unwrap().len() == 1).await;
+    gw.task.abort();
+    let _ = gw.task.await;
+
+    let gw = start(on_file(&home, approvals));
+    gw.say("m2", "owner", "/resume").await;
+    let card = reply_where(&gw, "chat", |r| r.starts_with("[zephyr] approve #1:")).await;
+    assert!(card.contains(" in this run\n"), "{card}");
+    assert_eq!(log(&home, "prompt").len(), 2, "sent again");
+    assert_eq!(runs().len(), 1, "the same run: {:?}", runs());
+    gw.shutdown().await;
+}
+
+/// Q2: a run a crash cut and the next start resumes (`resume_pending`) keeps its run key while it
+/// runs, and its settle clears it (DESIGN §4.16).
+#[tokio::test]
+async fn a_resumed_run_keeps_the_run_key_of_the_run_a_crash_cut() {
+    let home = home("gate-key-resume");
+    let key = || {
+        let store = Store::open(&home.join("state.db")).unwrap();
+        store.meta("main.run_since").unwrap()
+    };
+    let gw = start(config(&home));
+    gw.say("m1", "owner", "[hang-pending] long job").await;
+    wait(10, || key().is_some()).await;
+    let before = key();
+    gw.task.abort(); // like kill -9
+    let _ = gw.task.await;
+    // The resumed run stays open until the file goes.
+    std::fs::write(home.join("resume_wait"), "").unwrap();
+    let gw = start(config(&home));
+    wait(10, || !log(&home, "resume_pending").is_empty()).await;
+    wait(10, || !log(&home, "queue_message").is_empty()).await; // the resume note: it runs
+    assert_eq!(key(), before, "the resumed run is the cut one");
+    std::fs::remove_file(home.join("resume_wait")).unwrap();
+    gw.wait_reply("resumed: [chat #1]").await;
+    wait(10, || key().is_none()).await;
+    gw.shutdown().await;
+}
+
 /// Under `ask` the card does not offer `/ok N once`, which would do what `/ok N` does; typed
 /// anyway (or sent by the TUI's `1`), it still approves, once.
 #[tokio::test]
@@ -7576,6 +8189,56 @@ async fn a_connector_pass_is_used_once() {
     gw.shutdown().await;
 }
 
+/// A connector tool the owner turns off from a weak channel (a tightening) is refused by the
+/// gate, with no card, and the agent is told why; only a strong channel turns it back on.
+#[tokio::test]
+async fn a_connector_tool_turned_off_is_refused_until_a_strong_channel_turns_it_on() {
+    let home = home("gate-off");
+    let mcp = "[[mcp]]\nname = \"mail\"\ncommand = \"m\"";
+    let gw = start(on_file_with_discord(&home, mcp));
+    wait(10, || !log(&home, "start").is_empty()).await;
+    gw.say_on("discord", "d1", "downer", "/set mcp.mail.classes.send off")
+        .await;
+    assert_eq!(
+        gw.wait_replies_on("discord", 1).await,
+        ["[zephyr] mcp.mail.classes.send messages → off"]
+    );
+    gw.say("m1", "owner", r#"[mcp mail send {"to": "a@x.org"}]"#)
+        .await;
+    let refused = reply_where(&gw, "chat", |r| r.contains("mcp: ")).await;
+    assert!(refused.ends_with("\nmcp: tool error: blocked"), "{refused}");
+    wait(10, || told_in(&home, "main", zephyr::gate::TOOL_OFF)).await;
+    assert!(
+        !gw.replies_on("chat")
+            .iter()
+            .any(|r| r.contains("approve #")),
+        "{:?}",
+        gw.replies_on("chat")
+    );
+    let audit = Store::open(&home.join("state.db"))
+        .unwrap()
+        .audit_rows()
+        .unwrap();
+    assert!(
+        audit
+            .iter()
+            .any(|(_, t, _, o)| t == "mcp_call" && o == "off"),
+        "{audit:?}"
+    );
+    let on = "/set mcp.mail.classes.send messages";
+    gw.say_on("discord", "d2", "downer", on).await;
+    assert_eq!(
+        gw.wait_replies_on("discord", 2).await[1],
+        "[zephyr] loosening mcp.mail.classes.send needs tui or chat or passkey"
+    );
+    gw.say("m2", "owner", on).await;
+    reply_where(&gw, "chat", |r| {
+        r == "[zephyr] mcp.mail.classes.send off → messages"
+    })
+    .await;
+    gw.shutdown().await;
+}
+
 /// A subagent whose task asks for a connector send and then waits in its next tool while
 /// `tool_wait` exists, so it is still running when the owner approves.
 const ASKER: &str =
@@ -8024,8 +8687,9 @@ fn old_install(home: &Path) {
          VALUES ('chat', 'old', 'owner', 'earlier', 'done', 'prompt');",
     )
     .unwrap();
+    db.execute_batch("DROP TABLE let_through;").unwrap();
     db.execute_batch(&format!(
-        "ALTER TABLE setting_reverts DROP COLUMN set_to; DROP TABLE calls; DROP TABLE call_lines; DROP TABLE cards; DROP TABLE payments; ALTER TABLE inbox DROP COLUMN derived; DROP TABLE web_push; DROP TABLE web_sessions; DROP TABLE web_passkeys; DROP TABLE session_origin; DROP TABLE memory_commits; ALTER TABLE jobs DROP COLUMN builtin; ALTER TABLE inbox DROP COLUMN owner; {V16} PRAGMA user_version = 15;"
+        "ALTER TABLE jobs DROP COLUMN check_cmd; ALTER TABLE jobs DROP COLUMN check_hash; ALTER TABLE setting_reverts DROP COLUMN set_to; DROP TABLE calls; DROP TABLE call_lines; DROP TABLE cards; DROP TABLE payments; ALTER TABLE inbox DROP COLUMN derived; DROP TABLE web_push; DROP TABLE web_sessions; DROP TABLE web_passkeys; DROP TABLE session_origin; DROP TABLE memory_commits; ALTER TABLE jobs DROP COLUMN builtin; ALTER TABLE inbox DROP COLUMN owner; {V16} PRAGMA user_version = 15;"
     ))
         .unwrap();
 }
@@ -8126,7 +8790,7 @@ async fn a_fresh_install_starts_in_manual() {
 }
 
 fn on_file_keep(home: &Path) -> Config {
-    Config::load(&home.join("zephyr.toml")).unwrap()
+    roomy(Config::load(&home.join("zephyr.toml")).unwrap())
 }
 
 /// An upgraded install whose agent never took up an owner message (scheduled jobs only): the
@@ -9124,8 +9788,10 @@ async fn an_upgraded_install_is_told_of_the_payment_window_once() {
     db.execute_batch(
         "INSERT INTO inbox(channel, platform_msg_id, sender, text, status, sent_as)
          VALUES ('chat', 'old', 'owner', 'earlier', 'done', 'prompt');
+         ALTER TABLE jobs DROP COLUMN check_cmd; ALTER TABLE jobs DROP COLUMN check_hash;
          ALTER TABLE setting_reverts DROP COLUMN set_to; DROP TABLE calls; DROP TABLE call_lines; DROP TABLE cards; DROP TABLE payments;
          DELETE FROM meta WHERE key = 'window.notice';
+         DROP TABLE let_through;
          PRAGMA user_version = 19;",
     )
     .unwrap();

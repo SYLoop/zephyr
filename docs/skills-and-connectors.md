@@ -35,7 +35,8 @@ zephyr mcp add files -- npx -y @modelcontextprotocol/server-filesystem /zephyr/p
 This writes an `[[mcp]]` table to `zephyr.toml` (`name`, then `url` and `headers`, or `command`,
 `args` and `cwd`; also `env`, `timeout`, `enabled`), and the agent restarts after the reply in
 progress. Adding a connector of the same name again replaces it and keeps the classes you gave its
-tools. `${NAME}` is filled in from `secrets.env`; a connector whose secret is missing is left
+tools. `/set mcp.NAME.classes.TOOL off` turns one tool off while the rest of the connector stays
+(`mcp.NAME.enabled false` turns off the whole connector); see [approvals](approvals.md). `${NAME}` is filled in from `secrets.env`; a connector whose secret is missing is left
 out, and `zephyr doctor` and `/mcp` say so. zephyr's own secrets (`ZEPHYR_*`) and the channels' tokens can never be filled into a connector. The agent may also propose one in
 `connectors/drafts/<name>.json`: `/mcp ok NAME` adds it, `/mcp no NAME` drops it, `/mcp rm NAME`
 removes a connector, and `/mcp` lists them. The agent can use only these connectors: an MCP config

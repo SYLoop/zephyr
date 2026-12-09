@@ -69,6 +69,10 @@ it opens images with `read`. A message with only a photo works. Up to 10 files a
 each (20 MB on Telegram, its limit for bots): anything beyond is listed but not downloaded. Only
 owners' files are downloaded. iPhone photos arrive as JPEG (BlueBubbles converts HEIC). Files are deleted after 30 days.
 
+The [web app](web-app.md)'s **File** button does the same, one file at a time, 25 MB each: the
+file's line goes into your draft, and you send it. Audio sent there is saved as a file and not
+transcribed. The phone apps cannot send files yet.
+
 ## Voice
 
 A voice note you send on Discord, iMessage, Telegram or Signal is saved like any file and transcribed on the
@@ -135,6 +139,13 @@ what is said as it is said.
 - **Nothing is recorded.** zephyr keeps no audio and never asks Telnyx to record; only the text is
   kept, for `calls.keep_days` (30). What the other party said is treated like a file someone sent
   you: the agent reads it as data, and a memory change after a call waits for `/memory ok`.
+
+**Not yet tried on a real call.** The Telnyx side is built from Telnyx's published documents and
+tested only against a stand-in for Telnyx; no real call has been placed with it yet. Make your
+first call one you can watch, and check that the transcript starts at all (Telnyx sends the call's
+events to `calls.port`, and zephyr reads them), that the opening line is spoken in the voice for
+its language, that the `them:` lines are the other party and not zephyr's own lines, and, with
+`calls.speech = local`, that both sides hear each other clearly (the audio's framing).
 
 Setting it up, once:
 

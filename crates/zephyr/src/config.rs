@@ -146,6 +146,10 @@ pub struct Config {
     /// The clock the calling hours are read from. Not configurable, and the real one; tests fix it.
     #[serde(skip)]
     pub calls_now: Option<i64>,
+    /// The `(free, total)` bytes of the state folder's disk the hourly sweep reads
+    /// (`retention::sweep`). Not configurable, and the real one (`statvfs`); tests fix it.
+    #[serde(skip)]
+    pub disk: Option<(u64, u64)>,
     /// What a call's cap is counted in: a minute. Not configurable; tests shorten it.
     #[serde(skip, default = "calls_minute")]
     pub calls_minute: std::time::Duration,
@@ -765,7 +769,7 @@ impl Config {
 
     /// A reloaded file keeps the running daemon's values of the fields no file sets (`tick`,
     /// `stall_limit`, `min_until`, `job_timeout`, `exec_backstop`, `path`, `projects`,
-    /// `agent_browser`, `push_hosts`, `web_lockout`, `web_ping`, `voice_dir`, `voice_wait`): a reload changes settings,
+    /// `agent_browser`, `push_hosts`, `web_lockout`, `web_ping`, `voice_dir`, `voice_wait`, `disk`): a reload changes settings,
     /// never these (R30).
     pub fn keep_hidden(&mut self, running: &Config) {
         self.job_timeout = running.job_timeout;
@@ -809,6 +813,7 @@ impl Config {
         self.calls_silence = running.calls_silence;
         self.calls_now = running.calls_now;
         self.calls_minute = running.calls_minute;
+        self.disk = running.disk;
     }
 
     /// Account names become directory names, so each must be a plain, unique path segment.
@@ -1015,7 +1020,7 @@ impl Config {
                 (m.classes.iter()).find(|(_, c)| !classes.contains(&c.as_str()))
             {
                 anyhow::bail!(
-                    "connector {}: classes {tool} is {c:?}; use messages, posts, money or none",
+                    "connector {}: classes {tool} is {c:?}; use messages, posts, money, none or off",
                     m.name
                 );
             }

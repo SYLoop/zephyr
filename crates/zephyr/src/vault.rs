@@ -1407,7 +1407,11 @@ pub fn agent(
             };
             let (cfg, id) = (cfg.clone(), call_id.to_string());
             tokio::spawn(async move {
-                let text = fill(&cfg, &login, [user, password, totp]).await;
+                // The owner's Watch closes first: what is typed is never streamed.
+                let text = match filling.clear().await {
+                    true => fill(&cfg, &login, [user, password, totp]).await,
+                    false => crate::desktop::WATCHED.to_string(),
+                };
                 drop(filling);
                 crate::tools::answer_gateway(&cfg, &id, &text);
             });

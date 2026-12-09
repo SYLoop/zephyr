@@ -10,7 +10,7 @@ An always-on personal agent runtime written in Rust that runs in a single Docker
 
 Zephyr keeps one AI agent running around the clock and lets you talk to it from wherever you
 already are. Under the hood it drives the [`rpi`](https://github.com/bigfish1913/pi-rust) coding
-agent (the image bundles the upstream `rpi` 0.24.1 release) and adds what an agent needs to run
+agent (the image bundles the upstream `rpi` 1.0.1 release) and adds what an agent needs to run
 unattended: channels, a schedule, background work, account failover, crash recovery, and a gate
 that stops it before it sends, posts or pays on your behalf.
 
@@ -21,7 +21,7 @@ assistant.
 ## What it does
 
 - **Runs all the time.** It does scheduled jobs and long background tasks, survives crashes and
-  restarts, and moves to your next AI account when one hits its rate limit.
+  restarts, and moves to your next AI account when one hits its rate limit or its provider fails.
 - **Talks where you are.** A terminal UI (`zephyr attach`), Discord, iMessage, Telegram, Signal,
   a web app on your tailnet, and a phone app for Android and iOS ([`mobile/`](mobile/README.md)).
 - **Asks before it acts.** Messages, posts and payments wait for your `/ok`, as far as you choose
@@ -90,7 +90,7 @@ reference.
 | [Commands](docs/commands.md) | Every `zephyr` command and chat command, and the terminal UI's keys |
 | [Settings and limits](docs/settings.md) | `/set`, budgets and limits, standing rules, goals and persona |
 | [Approvals](docs/approvals.md) | Presets, what waits for you and how, and what you are told |
-| [Web app](docs/web-app.md) | The tailnet web app: passkeys, notifications, desktop takeover |
+| [Web app](docs/web-app.md) | The tailnet web app: passkeys, notifications, sending files, watching and taking over the desktop |
 | [Channels](docs/channels.md) | Telegram, Signal, sending files, voice notes, phone calls |
 | [Phone app](mobile/README.md) | The Android and iOS app: building it, enrolling, notifications |
 | [Skills and connectors](docs/skills-and-connectors.md) | Teaching the agent skills and giving it MCP servers |

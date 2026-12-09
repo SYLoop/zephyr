@@ -3049,6 +3049,12 @@ table inet zephyr {
             "5.6.7.8".parse().unwrap(),
         ];
         assert_eq!(dns_answers(&reply, 0xbeef), Some(ips.to_vec()));
+        // A pointer past byte 255, as in a longer reply, is still two bytes: its top two bits
+        // alone mark it, not the whole first byte.
+        let mut far = reply.clone();
+        let last = far.len() - 16;
+        far[last] = 0xc1;
+        assert_eq!(dns_answers(&far, 0xbeef), Some(ips.to_vec()));
         // Another query's answer, a query, an error and a cut-off packet are not answers.
         assert_eq!(dns_answers(&reply, 0xbeee), None);
         let mut question = reply.clone();

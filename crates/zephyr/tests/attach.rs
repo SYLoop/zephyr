@@ -533,7 +533,7 @@ async fn zephyr_hello_returns_the_snapshot() {
             "spend": {"tokens": 0, "cost": 0.0, "daily_tokens_limit": null, "daily_cost_limit": null},
             "queue": [],
             "failed_replies": 0,
-            "run": {"busy": false, "since_unix_ms": null, "origin": null, "current_tool": null, "tools_done": 0},
+            "run": {"busy": false, "since_unix_ms": null, "key_ms": null, "origin": null, "current_tool": null, "tools_done": 0},
             "proposals": 0,
             // No `$ZEPHYR_DESKTOP` here.
             "desktop": null,
@@ -903,7 +903,7 @@ fn skip_without_rpi(rpi: impl std::fmt::Display) {
 #[ignore = "drives the real rpi 0.21.2 --connect client"]
 async fn stock_rpi_connect_attaches_chats_and_detaches() {
     let rpi = std::env::var("RPI_BIN")
-        .unwrap_or_else(|_| "/home/user/Projects/.always-on/rpi-0.24.1/bin/rpi".into());
+        .unwrap_or_else(|_| "/home/user/Projects/.always-on/rpi-1.0.1/bin/rpi".into());
     let rpi = Path::new(&rpi);
     if !rpi.exists() {
         skip_without_rpi(rpi.display());

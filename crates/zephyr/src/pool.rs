@@ -10,9 +10,150 @@ use std::path::{Path, PathBuf};
 /// Cooldowns when the error names no reset time: 15 min, 1 h, then 4 h.
 const BACKOFF: [i64; 3] = [15 * 60, 60 * 60, 4 * 60 * 60];
 
+/// How long an account rests after a provider error: fixed, its backoff level untouched. The
+/// next turn on it after that is the probe.
+const PROVIDER_REST: i64 = 2 * 60;
+
+/// Why a turn failed, as far as the pool is concerned (DESIGN §4.9).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Failure {
+    /// A rate limit or quota, with the reset time the providers' marker carries.
+    RateLimit(Option<i64>),
+    /// The provider was overloaded, answered 5xx, or could not be reached.
+    Provider,
+    /// The account is out of credit: it rests on the rate-limit ladder until the owner tops it up.
+    Credit,
+    /// The account's sign-in was refused: the owner signs it in again.
+    Auth,
+    Other,
+}
+
+impl Failure {
+    /// Whether the pool moves to the next account.
+    pub fn fails_over(self) -> bool {
+        matches!(
+            self,
+            Failure::RateLimit(_) | Failure::Provider | Failure::Credit
+        )
+    }
+
+    /// The reset time to cool the account down with: the marker's, or the end of a provider
+    /// error's rest.
+    pub fn resets_at(self, now: i64) -> Option<i64> {
+        match self {
+            Failure::RateLimit(resets) => resets,
+            Failure::Provider => Some(now + PROVIDER_REST),
+            Failure::Credit | Failure::Auth | Failure::Other => None,
+        }
+    }
+}
+
+/// Classifies a failed turn's error, case-insensitively. When it carries rpi's HTTP status
+/// (`http error 503: ...`) that status alone decides, since a 400's text can name a message index
+/// such as `messages.503`; else a status code counts only as a whole word.
+pub fn classify(error: &str) -> Failure {
+    let lower = error.to_ascii_lowercase();
+    let has = |phrases: &[&str]| phrases.iter().any(|p| lower.contains(p));
+    // Out of credit: a 402, or the providers' own words on a 400 or 429 (Anthropic answers 400,
+    // OpenAI's `insufficient_quota` 429). Never on a 401 or 403, which are not about credit.
+    let status = http_status(&lower);
+    if status == Some("402")
+        || matches!(status, None | Some("400" | "429"))
+            && has(&[
+                "credit balance is too low",
+                "insufficient_quota",
+                "insufficient credits",
+                "insufficient balance",
+                "requires more credits",
+            ])
+    {
+        return Failure::Credit;
+    }
+    if let Some(resets) = rate_limit(error) {
+        return Failure::RateLimit(resets);
+    }
+    // 429 is a rate limit above; 408 is rpi's stream idle timeout.
+    match http_status(&lower) {
+        Some("401") => return Failure::Auth,
+        Some(s) if s == "408" || s.starts_with('5') => return Failure::Provider,
+        Some(_) => return Failure::Other,
+        None => {}
+    }
+    if names(&lower, &["401"])
+        || has(&[
+            "unauthorized",
+            "authentication",
+            "api key",
+            "api_key",
+            "api-key",
+            "token has expired",
+            "token expired",
+            "invalid_grant",
+        ])
+    {
+        Failure::Auth
+    } else if names(&lower, &["500", "502", "503", "504", "529"])
+        || has(&[
+            "overloaded",
+            "server error",
+            "server had an error",
+            "bad gateway",
+            "service unavailable",
+            "gateway timeout",
+            "upstream connect",
+            "connection error",
+            "connection reset",
+            "connection refused",
+            "econnreset",
+            "econnrefused",
+            "socket hang up",
+            "fetch failed",
+            "network error",
+            "request timed out",
+            // rpi 0.24's own: an unreachable endpoint, and a stream cut mid-reply.
+            "http transport error",
+            "error reading sse body",
+            "stream ended before",
+        ])
+    {
+        Failure::Provider
+    } else {
+        Failure::Other
+    }
+}
+
+/// The status of rpi's `http error NNN: ...`, as three digits.
+fn http_status(lower: &str) -> Option<&str> {
+    let rest = lower.split_once("http error ")?.1;
+    let end = rest
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(rest.len());
+    (end == 3).then(|| &rest[..3])
+}
+
+/// Whether the error's status is one of `codes`: rpi's status when it names one, else any
+/// whole word of the text.
+fn names(lower: &str, codes: &[&str]) -> bool {
+    match http_status(lower) {
+        Some(s) => codes.contains(&s),
+        None => lower
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|w| codes.contains(&w)),
+    }
+}
+
+/// What a turn that failed on `account`'s sign-in tells the owner to run.
+pub fn relogin(account: &Account) -> String {
+    format!(
+        "; sign in again with `zephyr login {} --account {}`",
+        account.provider(),
+        account.name
+    )
+}
+
 /// Whether a failed turn's error is a rate limit. `Some(resets_at)` when it is; `resets_at`
 /// comes from the providers' `rate_limited; resets_at=<unix>` marker, else a text match.
-pub fn rate_limit(error: &str) -> Option<Option<i64>> {
+fn rate_limit(error: &str) -> Option<Option<i64>> {
     let lower = error.to_ascii_lowercase();
     if lower.contains("rate_limited;") {
         let resets = lower
@@ -32,9 +173,7 @@ pub fn rate_limit(error: &str) -> Option<Option<i64>> {
                 .is_some_and(|c| rest[c.len_utf8()..].starts_with("limit"))
     });
     let hit = rate_limit
-        || lower
-            .split(|c: char| !c.is_ascii_alphanumeric())
-            .any(|w| w == "429")
+        || names(&lower, &["429"])
         || ["usage limit", "quota", "too many requests"]
             .iter()
             .any(|p| lower.contains(p));
@@ -174,12 +313,39 @@ pub fn status(cfg: &Config, store: &Store, now: i64) -> anyhow::Result<Vec<Strin
                 (state, None) => state.into(),
             };
             let (tokens, cost) = store.account_spend(&day, &a.name)?;
+            let uncounted = match no_cost(cfg, (tokens, cost)) {
+                true => "; its provider reports no cost, so daily_cost_usd does not count it",
+                false => "",
+            };
             Ok(format!(
-                "account {} ({}): {state}; today {tokens} tokens, ${cost:.4}",
+                "account {} ({}): {state}; today {tokens} tokens, ${cost:.4}{uncounted}",
                 a.name, a.model
             ))
         })
         .collect()
+}
+
+/// Whether `[budget] daily_cost_usd` is set and misses an account's usage today: tokens, but no
+/// cost, since its provider reports none (zephyr's Cursor provider, for one). Also the day's
+/// whole spend, when there is no `[[account]]`.
+pub fn no_cost(cfg: &Config, (tokens, cost): (i64, f64)) -> bool {
+    cfg.budget
+        .as_ref()
+        .is_some_and(|b| b.daily_cost_usd.is_some())
+        && tokens > 0
+        && cost == 0.0
+}
+
+/// The accounts `daily_cost_usd` does not count today, for `doctor`.
+pub fn uncounted(cfg: &Config, store: &Store) -> rusqlite::Result<Vec<String>> {
+    let day = store.today()?;
+    let mut names = Vec::new();
+    for a in &cfg.accounts {
+        if no_cost(cfg, store.account_spend(&day, &a.name)?) {
+            names.push(a.name.clone());
+        }
+    }
+    Ok(names)
 }
 
 #[cfg(test)]
@@ -221,6 +387,88 @@ mod tests {
         ] {
             assert_eq!(rate_limit(text), None, "{text}");
         }
+    }
+
+    #[test]
+    fn provider_errors_fail_over_and_sign_in_errors_do_not() {
+        assert_eq!(classify("HTTP 429"), Failure::RateLimit(None));
+        assert_eq!(
+            classify("rate_limited; resets_at=17"),
+            Failure::RateLimit(Some(17))
+        );
+        for text in [
+            "529 overloaded_error: Overloaded",
+            "503 Service Unavailable",
+            "500 server error",
+            r#"500 {"type":"api_error","message":"Internal server error"}"#,
+            "502 Bad Gateway",
+            "upstream connect error or disconnect/reset before headers",
+            "Connection error.",
+            "read ECONNRESET",
+            "fetch failed",
+            // The pinned rpi's own texts (rpi-ai 0.24.1 `AiError`'s Display).
+            r#"http error 529: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"#,
+            "http error 503: Service Unavailable",
+            "http error: http transport error: error sending request for url (https://api.anthropic.com/v1/messages)",
+            "http error 408: stream idle timeout: no response bytes received; retry the request or increase --stream-idle-timeout",
+            "sse error: error reading sse body: error decoding response body",
+            "sse error: Anthropic stream ended before message_stop",
+        ] {
+            assert_eq!(classify(text), Failure::Provider, "{text}");
+        }
+        // rpi's status decides: a 400 naming a message index is the run's own failure.
+        for text in [
+            r#"http error 400: {"type":"error","error":{"type":"invalid_request_error","message":"messages.503.content.1: unexpected `tool_use_id` found in `tool_result` blocks"}}"#,
+            "http error 400: messages.401.content.0: bad",
+            "http error 400: messages.429.content.0: bad",
+        ] {
+            assert_eq!(classify(text), Failure::Other, "{text}");
+        }
+        assert_eq!(
+            classify(r#"http error 401: {"error":{"type":"authentication_error"}}"#),
+            Failure::Auth
+        );
+        assert_eq!(
+            classify("http error 429: slow down"),
+            Failure::RateLimit(None)
+        );
+        for text in [
+            "401 authentication_error: invalid x-api-key",
+            "Incorrect API key provided",
+            "Unauthorized",
+            "OAuth token has expired",
+        ] {
+            assert_eq!(classify(text), Failure::Auth, "{text}");
+        }
+        for text in [
+            "invalid request: bad tool schema",
+            "prompt is too long: 204290 tokens",
+            "task #1429 failed: boom",
+            "max_tokens: 5000 > 4096",
+            "stalled: no progress for 600s",
+        ] {
+            assert_eq!(classify(text), Failure::Other, "{text}");
+        }
+        // Out of credit fails over on the rate-limit ladder; a 401 or 403 is never credit.
+        for text in [
+            r#"http error 400: {"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits."}}"#,
+            r#"http error 429: {"error":{"message":"You exceeded your current quota, please check your plan and billing details.","type":"insufficient_quota","code":"insufficient_quota"}}"#,
+            r#"http error 402: {"error":{"message":"Insufficient credits"}}"#,
+            "Insufficient Balance",
+        ] {
+            assert_eq!(classify(text), Failure::Credit, "{text}");
+        }
+        assert_eq!(
+            classify("http error 403: your credit balance is too low"),
+            Failure::Other
+        );
+        assert_eq!(classify("http error 403: Forbidden"), Failure::Other);
+        assert!(Failure::Credit.fails_over() && Failure::Credit.resets_at(1000).is_none());
+        assert!(Failure::RateLimit(None).fails_over() && Failure::Provider.fails_over());
+        assert!(!Failure::Auth.fails_over() && !Failure::Other.fails_over());
+        // A fixed rest, which `cool_down` takes as a reset time: the backoff level stays.
+        assert_eq!(Failure::Provider.resets_at(1000), Some(1000 + 2 * 60));
+        assert_eq!(Failure::RateLimit(Some(5)).resets_at(1000), Some(5));
     }
 
     #[test]
@@ -307,6 +555,16 @@ mod tests {
                 "account c (cursor/m): needs login; today 0 tokens, $0.0000",
             ]
         );
+        // Tokens with no cost: under a cost limit, the line says the limit misses them.
+        store.add_account_spend("c", (30, 0.0)).unwrap();
+        assert!(uncounted(&cfg, &store).unwrap().is_empty());
+        let mut cfg = cfg;
+        cfg.budget = Some(toml::from_str("daily_cost_usd = 5").unwrap());
+        assert_eq!(
+            status(&cfg, &store, 1000).unwrap()[2],
+            "account c (cursor/m): needs login; today 30 tokens, $0.0000; its provider reports no cost, so daily_cost_usd does not count it"
+        );
+        assert_eq!(uncounted(&cfg, &store).unwrap(), ["c"]);
     }
 
     #[test]

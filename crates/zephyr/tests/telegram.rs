@@ -277,6 +277,8 @@ fn config(home: &Path, api: &str, extra: &str) -> Config {
     ))
     .unwrap();
     cfg.telegram_api = api.into();
+    // A roomy disk whatever the machine's: a low one adds the sweep's notice to the replies.
+    cfg.disk = Some((1 << 50, 1 << 50));
     cfg.tick = Duration::from_millis(200);
     cfg
 }

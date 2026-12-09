@@ -71,9 +71,10 @@ pub const CLASS_KEYS: [&str; 4] = [
 ];
 
 /// A connector tool's class names (`mcp.NAME.classes.TOOL`); `none` takes the tool out of
-/// every class. Unordered: which class is stricter depends on the modes, so the registry counts
-/// only a move into a class from `none` as tightening (`Stricter::IntoClass`).
-pub const CLASS_CHOICES: [&str; 4] = ["messages", "posts", "money", "none"];
+/// every class, and `off` refuses every call to it. Unordered but for those two: which class is
+/// stricter depends on the modes, so the registry counts only a move into a class from `none`,
+/// and any move into `off`, as tightening (`Stricter::IntoClass`).
+pub const CLASS_CHOICES: [&str; 5] = ["messages", "posts", "money", "none", "off"];
 
 /// What `approvals.strong_only` may name.
 pub const STRONG_ONLY: [&str; 2] = ["loosen", "money"];

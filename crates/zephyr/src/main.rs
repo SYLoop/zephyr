@@ -14,7 +14,7 @@ use zephyr::rpc::{Child, USED_COMMANDS};
 use zephyr::store::Store;
 
 /// The rpi minor this build speaks (DESIGN §3).
-const RPI_PIN: &str = "rpi 0.24.";
+const RPI_PIN: &str = "rpi 1.0.";
 
 const USAGE: &str = "usage: zephyr <run|supervise|status|doctor|chat|tui|pause|resume|reload|skill|web|pair|card|signal-setup>  (config: $ZEPHYR_CONFIG or ~/agent/zephyr.toml)";
 
@@ -687,6 +687,26 @@ async fn doctor(cfg: &Config) -> anyhow::Result<()> {
         let _fs = zephyr::agent::fs();
         let _ = std::fs::remove_dir_all(&probe.home);
     }
+    // A warning: the cost limit cannot count an account whose provider reports no cost (§4.4).
+    if let Ok(store) = zephyr::store::Store::open(&cfg.db_path()) {
+        if let Ok(names) = zephyr::pool::uncounted(cfg, &store) {
+            if !names.is_empty() {
+                println!(
+                    "warn daily_cost_usd does not count today's usage on account {}: its \
+                     provider reports no cost, so set daily_tokens too",
+                    names.join(", ")
+                );
+            }
+        }
+        // Without accounts, the day's whole spend.
+        let spend = store.today().and_then(|day| store.spend(&day));
+        if cfg.accounts.is_empty() && spend.is_ok_and(|spend| zephyr::pool::no_cost(cfg, spend)) {
+            println!(
+                "warn daily_cost_usd does not count today's usage: the provider reports no \
+                 cost, so set daily_tokens too"
+            );
+        }
+    }
 
     // Names and presence only: a secret's value is never printed.
     let mut ok = version_ok
@@ -899,6 +919,10 @@ async fn doctor(cfg: &Config) -> anyhow::Result<()> {
     }
     // A warning, not a failure: the daemon backs state.db up daily (`retention::backup`).
     if let Some(w) = zephyr::retention::backup_warning(cfg, std::time::SystemTime::now()) {
+        println!("warn {w}");
+    }
+    // A warning too: a full disk stops state.db, so messages, replies and backups (DESIGN §4.8).
+    if let Some(w) = zephyr::retention::disk_warning(cfg) {
         println!("warn {w}");
     }
     // A warning too: the scheduler makes the review job again at its next start or config change.

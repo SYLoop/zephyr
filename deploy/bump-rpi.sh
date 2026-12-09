@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Moves every rpi pin to another upstream release (default: the newest on crates.io), the way
-# .github/workflows/rpi-bump.yml does each day:
+# Moves every rpi pin to another upstream release, the edits .github/workflows/rpi-bump.yml makes.
+# With no version it takes the newest on crates.io at any age (the daily run waits 5 days), and
+# unless RPI_BUMP_EDIT_ONLY=1 it unpacks that binary and runs it here:
 #   deploy/bump-rpi.sh            # the latest stable release
 #   deploy/bump-rpi.sh 0.22.0     # a given one
 # It edits the Dockerfile (version and both sha256s, from the release's own .sha256 files, checked

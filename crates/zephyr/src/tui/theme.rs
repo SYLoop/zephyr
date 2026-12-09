@@ -250,6 +250,7 @@ fn theme(p: &Palette) -> Theme {
         custom_message_bg: p.surface,
         custom_message_label: p.accent,
         custom_message_text: p.text,
+        user_message_text: p.text,
         tool_diff_added: p.success,
         tool_diff_removed: p.error,
         tool_diff_context: p.muted,

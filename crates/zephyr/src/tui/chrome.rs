@@ -1218,6 +1218,7 @@ mod tests {
         s.snapshot.run = Run {
             busy: true,
             since_unix_ms: Some(NOW - 12_400),
+            key_ms: None,
             origin: Some(Origin {
                 channel: "discord".into(),
                 ..Default::default()

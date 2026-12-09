@@ -23,7 +23,10 @@ search box, Enter in a login form and links are not caught (clicking a login for
 as a message), and neither is a label zephyr does not know or one in another language. A click
 zephyr cannot read at all waits for you whatever the mode. A connector tool goes by its name (one
 whose name starts with `get`, `list`, `search` and the like is a read); `/set
-mcp.NAME.classes.TOOL messages|posts|money|none` puts it in another class.
+mcp.NAME.classes.TOOL messages|posts|money|none` puts it in another class, and `/set
+mcp.NAME.classes.TOOL off` turns that one tool off: every call to it is refused, and the agent is
+told so. Turning a tool off works from any channel; turning it back on (any other class) needs a
+strong channel.
 
 Each class has a mode:
 
@@ -83,6 +86,14 @@ a delayed one (`sending at 14:05 unless /cancel 7`) before it goes, and `/held` 
   `/approvals on`, or saved a private fact it holds): you are told why and get its card. `/stop`
   also refuses every browser click still waiting, and a restart ends the ones that were waiting.
   Two `/ok` for the same action, from two channels, run it once.
+- The same message, post or payment a second time in one run (same kind, same recipients, same
+  content) waits for your `/ok`, even where `auto`, a known recipient, a delay or your own `/ok`
+  let the first one go: an agent that repeats a send by mistake does not mail or charge twice. A
+  task or job that starts over on another account after a rate limit is still the same run, and
+  so is a run that zephyr's restart cut and that goes on, or is sent to the agent again. Its
+  card says `the same was let through at HH:MM in this run`. Only a fingerprint of each send is
+  kept, for a day. Clicks on a page's Send or Post button are not compared, as they carry none of
+  what they send; a Pay click with the page's total is.
 - At most 3 actions wait from one run, and at most 20 held in a day that you did not approve
   with `/ok` (waiting, declined, expired, or delays that went by themselves); past either, the
   agent's further ones that would wait are refused, and you get one line about it. Sends you
@@ -101,6 +112,14 @@ a delayed one (`sending at 14:05 unless /cancel 7`) before it goes, and `/held` 
   allow phone mum@example.com`) goes to that recipient without a check, but only when the
   command does nothing but that send: anything else beside the mail (a `curl`, a script, even an
   `echo`) is checked as if it went somewhere unknown.
+- **Credentials**: an Anthropic key, an OpenAI project, service account or admin key (`sk-proj-`,
+  `sk-svcacct-`, `sk-admin-`; not the older plain `sk-` keys), a GitHub, AWS or Slack key, a
+  Stripe live key (`sk_live_`, `rk_live_`), a Google API key (`AIza`), or a PEM or PGP private key block, in what the agent sends counts as a private fact you saved, under
+  the same `hold`, `warn` or `off`: a send carrying one (a key the agent read from a config file,
+  put in a mail or a comment) waits for you, and its card shows `[credential]`, never the key. A
+  token saved in your vault counts too: the agent never holds its value, so one in a send came
+  from elsewhere. A placeholder (`EXAMPLE`, `xxxx`) is not a key, and a key in a file a command
+  sends, or in a plain download's URL, is not looked at.
 
 What it does not stop: an agent set on getting around it, which can run a copy of the real browser,
 send from a Python script or reach a mail API with `curl`. It stops a confused or misled agent
@@ -117,7 +136,8 @@ either elsewhere.
   `upload`, `eval`); plain browsing does not.
 - When the agent sends a message, posts or pays and your approval modes say to wait, you get its
   card (see [Approvals and presets](#approvals-and-presets)); under `warn`, a call holding a private
-  fact tells you `[zephyr] the agent sent your private fact NAME to …`.
+  fact tells you `[zephyr] the agent sent your private fact NAME to …` (or `a credential …` for a
+  key).
 - When the agent repeats a tool call that keeps failing the same way, zephyr tells it after 3 tries
   to change approach, and after 5 stops the run: `[zephyr] stopped a run that repeated a failing …
   call 5 times`. Jobs and background tasks end `failed` the same way.
@@ -126,7 +146,8 @@ either elsewhere.
 - When the agent changes its memory (`memory/USER.md`, `MEMORY.md`), you get the diff. The change
   reaches the agent's context only after `/memory ok` (if it changed after you were sent the diff,
   you are shown the new one first); `/memory undo` drops it, `/memory diff` shows
-  it again, `/memory log` lists commits. A web page cannot plant a lasting "preference" without you.
+  it again, `/memory log` lists commits, and `/memory show` shows the memory you approved. A web
+  page cannot plant a lasting "preference" without you.
 - Every memory change waits for `/memory ok`, and its notice says where it came from (`from
   your message`, `from task #7`, `from this conversation, which used exec at 14:02`). You can
   have zephyr save a change at once when it saw the change came from you alone: `/set
@@ -146,7 +167,7 @@ either elsewhere.
   extra `AGENTS*.md` the agent writes is renamed `*.ignored-by-zephyr` before the next start.
 - `/forget TEXT` removes every memory line holding TEXT (at least 3 characters, any case), saves
   that at once and lists what went; `/memory undo` puts it back. The reply says where the text is
-  still kept (the memory's git history, past conversations, the message log, your rules, goals or
-  persona). `/memory squash yes` then drops the memory's git history, keeping the files as they
-  are; `/memory undo` cannot go back past it.
+  still kept (the memory's git history, past conversations, the message log, the daily backups
+  (7 days), your rules, goals or persona). `/memory squash yes` then drops the memory's git
+  history, keeping the files as they are; `/memory undo` cannot go back past it.
 - When the agent drafts a skill or a connector, you get its diff the same way (below).

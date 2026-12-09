@@ -17,7 +17,7 @@ cargo test -p zephyr --test router some_name  # one test by name filter
 cargo clippy --all-targets && cargo fmt
 cargo deny check advisories bans               # what CI's deny job runs
 
-# Ignored tests need the pinned real binary at /home/user/Projects/.always-on/rpi-0.24.1/bin/rpi
+# Ignored tests need the pinned real binary at /home/user/Projects/.always-on/rpi-1.0.1/bin/rpi
 # (or RPI_BIN=<path>; deploy/bump-rpi.sh rewrites that default path)
 cargo test -p zephyr --test real_rpi -- --ignored
 cargo test -p zephyr-policy --test rpi_load -- --ignored
@@ -59,9 +59,9 @@ shells into the container. In the container it runs the daemon (`run`) and the c
   the outbox (client id = Discord nonce / BlueBubbles tempGuid), budgets, `/stop` `/pause` `/model`
   `/reload`, and crash reconcile (re-send rows whose text isn't in `get_messages`).
 - `rpc.rs` `Child` wraps one `rpi --mode rpc` child (JSONL). `USED_COMMANDS` must stay a subset of
-  rpi's `ready.supportedCommands`; `doctor` checks it. rpi is pinned to 0.24.x (`RPI_PIN` in
-  main.rs, `deploy/Dockerfile`, `rpi-plugin-sdk = "=0.24.1"` in zephyr-policy and zephyr-cursor,
-  and `rpi-tui = "=0.24.1"` in zephyr); `deploy/bump-rpi.sh` moves them all. `rpi-bump.yml` proposes
+  rpi's `ready.supportedCommands`; `doctor` checks it. rpi is pinned to 1.0.x (`RPI_PIN` in
+  main.rs, `deploy/Dockerfile`, `rpi-plugin-sdk = "=1.0.1"` in zephyr-policy and zephyr-cursor,
+  and `rpi-tui = "=1.0.1"` in zephyr); `deploy/bump-rpi.sh` moves them all. `rpi-bump.yml` proposes
   each bump as a PR (edits only, no build) and starts ci.yml on it, with its `real-rpi` check; a
   sweep fast-forwards main to that exact commit once `ci-ok` and `real-rpi` pass and the diff is a
   pure pin move (`.github/bump-check.py`). Anything else waits for a person, and a branch with a
@@ -114,14 +114,16 @@ shells into the container. In the container it runs the daemon (`run`) and the c
   `[approvals]` says. `approvals.rs` is pure: `Mode`/`FactsMode`/`Preset`, `effective` (hand-set
   class, else the preset's; an unparseable value reads as the strictest), `preset_edits` (a preset
   never loosens a hand-set class), `snapshot`/`restore_edits` for a timed preset; strictness is
-  `stricter` alone, never a derived order. `gate.rs` `decide` is the one decision (pass, facts,
-  unreadable control, mode, then the flood cap of 3 per run and 20 a day on calls that would wait),
+  `stricter` alone, never a derived order. `gate.rs` `decide` is the one decision (pass, facts
+  and credentials, unreadable control, mode, a repeat of a send already gone in the run, then the
+  flood cap of 3 per run and 20 a day on calls that would wait),
   fails closed, audits each outcome and builds the card from the payload (`card`; agent and page
   text quoted, cut, scrubbed of vault and fact values). It is reached from the router for main's
   `exec` and over `<state>-public/gate.sock` (`serve`: the agent's uid only, 32 connections, 10 s
   to send) for the plugin and the browser wrapper; a hold's note is steered into the asking run
   before the plugin hears `hold`. The `ZEPHYR_SESSION` a request names is the agent's to forge, so
-  no verdict may depend on it. `actions.rs` carries a held action out (`proposals` rows of
+  it may never loosen a verdict: the run key it gives is read only by the flood cap and the repeat
+  check, which only tighten. `actions.rs` carries a held action out (`proposals` rows of
   kind `run`/`pass`/`wait`, schema v16, one id space with proposed commands): `/ok N [once]` takes
   it once in one statement, then runs the stored payload through `procs` (report `action-<id>` to
   main), stores a 30-minute one-time pass, or answers the waiting wrapper (`Waits`); `/no`,
@@ -155,8 +157,11 @@ shells into the container. In the container it runs the daemon (`run`) and the c
 - `facts.rs` (DESIGN §4.18): private facts in `<state>/facts.toml` (root, 0600, read fresh).
   `found`/`scrub` match a value however it is written (NFKC, case, spacing, invisible characters,
   digit runs, percent and base64 forms; at least 6 digits or 4 characters); a fact's `allow` is
-  compared with recipient targets only. A value is never in `Debug`, a log, an audit row, a notice
-  or an error (`[fact:NAME]`); only the TUI, `zephyr facts` and the agent's `/facts add` take one.
+  compared with recipient targets only. `credentials` finds well-known key shapes (provider
+  prefixes, PEM and PGP private key blocks; no regex, linear), which the gate treats as a fact
+  with no allowed targets and `scrub` writes as `[credential]`. A value is never in `Debug`, a
+  log, an audit row, a notice or an error (`[fact:NAME]`); only the TUI, `zephyr facts` and the
+  agent's `/facts add` take one.
 - `activity.rs` (DESIGN §4.19): `/activity`, the record and grants views, rendered by the daemon
   from `Store::activity` (one `UNION ALL` over audit, settings_log, command proposals, runs, tasks
   and procs, keyset-paged by `store::Cursor`), every text scrubbed at read (`gate::Scrub`, then
