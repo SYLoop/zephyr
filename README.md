@@ -10,7 +10,7 @@ An always-on personal agent runtime written in Rust that runs in a single Docker
 
 Zephyr keeps one AI agent running around the clock and lets you talk to it from wherever you
 already are. Under the hood it drives the [`rpi`](https://github.com/bigfish1913/pi-rust) coding
-agent (the image bundles the upstream `rpi` 0.24.1 release) and adds what an agent needs to run
+agent (the image bundles the upstream `rpi` 1.0.1 release) and adds what an agent needs to run
 unattended: channels, a schedule, background work, account failover, crash recovery, and a gate
 that stops it before it sends, posts or pays on your behalf.
 
