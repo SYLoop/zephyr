@@ -60,6 +60,11 @@ pub fn disk_space(path: &Path) -> Option<(u64, u64)> {
     Some((fs.f_bavail as u64 * unit, fs.f_blocks as u64 * unit))
 }
 
+/// `disk_space` of the state folder, or the `(free, total)` a test fixed (`Config::disk`).
+fn state_disk(cfg: &Config) -> Option<(u64, u64)> {
+    cfg.disk.or_else(|| disk_space(cfg.state_dir()))
+}
+
 /// `"812 MiB of 250.0 GiB free"`.
 pub fn disk_free(free: u64, total: u64) -> String {
     let size = |bytes: u64| match bytes >= GIB {
@@ -71,11 +76,12 @@ pub fn disk_free(free: u64, total: u64) -> String {
 
 /// Tells the owner once that the disk holding state.db is running low (`disk_low`), while there
 /// is still room for the notice, itself a row of state.db; again only once it was back over the
-/// higher mark. Returns whether it told.
+/// higher mark. With no owner to tell yet, it is not told: the next sweep tries again. Returns
+/// whether it told.
 pub fn disk_notice(store: &Store, free: u64, total: u64) -> rusqlite::Result<bool> {
     let told = store.meta(DISK_TOLD)?.is_some();
     let low = disk_low(told, free, total);
-    if low == told {
+    if low == told || (low && store.last_owner()?.is_none()) {
         return Ok(false);
     }
     if low {
@@ -104,6 +110,17 @@ pub fn disk_warning(cfg: &Config) -> Option<String> {
 
 /// One sweep, as the agent (whose files these are). Returns how many files went.
 pub fn sweep(cfg: &Config, store: &Store, age: Duration) -> rusqlite::Result<usize> {
+    // First, while the notice still fits: what follows, the backup above all, takes room.
+    if let Some((free, total)) = state_disk(cfg) {
+        match disk_notice(store, free, total) {
+            Ok(false) => {}
+            Ok(true) => eprintln!(
+                "zephyr: the disk is almost full: {}",
+                disk_free(free, total)
+            ),
+            Err(e) => eprintln!("zephyr: telling the owner the disk is almost full failed: {e}"),
+        }
+    }
     let open = store.tasks(0)?; // queued or running, a resume included
     let tasks: HashSet<i64> = open.iter().map(|t| t.id).collect();
     let sessions: HashSet<String> = open.iter().filter_map(|t| t.session.clone()).collect();
@@ -134,16 +151,6 @@ pub fn sweep(cfg: &Config, store: &Store, age: Duration) -> rusqlite::Result<usi
     }
     if let Err(e) = ca_notice(cfg, store, crate::now()) {
         eprintln!("zephyr: telling the owner of the CA's end failed: {e}");
-    }
-    if let Some((free, total)) = disk_space(cfg.state_dir()) {
-        match disk_notice(store, free, total) {
-            Ok(false) => {}
-            Ok(true) => eprintln!(
-                "zephyr: the disk is almost full: {}",
-                disk_free(free, total)
-            ),
-            Err(e) => eprintln!("zephyr: telling the owner the disk is almost full failed: {e}"),
-        }
     }
     match sweep_copies(cfg, store) {
         Ok(0) => {}
@@ -254,7 +261,7 @@ fn backups_dir(cfg: &Config) -> PathBuf {
 /// of the `BACKED_UP` files as `<name>.YYYYMMDD` and the zephyr version that made them as
 /// `version.YYYYMMDD` (an older zephyr cannot read a newer state.db), all root's (dir 0700, files
 /// 0600), keeping the newest `BACKUPS_KEPT` of each. Returns false when today's backup was
-/// already there.
+/// already there; an error while the disk has under twice state.db's size free.
 pub fn backup(cfg: &Config, store: &Store) -> anyhow::Result<bool> {
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
     let dir = backups_dir(cfg);
@@ -262,6 +269,11 @@ pub fn backup(cfg: &Config, store: &Store) -> anyhow::Result<bool> {
     let db = dir.join(format!("state-{day}.db"));
     if db.exists() {
         return Ok(false);
+    }
+    // The copy is at most state.db's size: never one that would leave less than as much again.
+    let size = std::fs::metadata(cfg.db_path()).map_or(0, |m| m.len());
+    if let Some((free, total)) = state_disk(cfg).filter(|&(free, _)| free / 2 < size) {
+        anyhow::bail!("no room for the copy: {}", disk_free(free, total));
     }
     std::fs::DirBuilder::new()
         .recursive(true)
@@ -289,9 +301,15 @@ pub fn backup(cfg: &Config, store: &Store) -> anyhow::Result<bool> {
         .create_new(true)
         .mode(0o600)
         .open(&tmp)?;
-    store.copy_into(&tmp)?;
-    std::fs::File::open(&tmp)?.sync_all()?;
-    std::fs::rename(&tmp, &db)?;
+    // A partial copy would hold the disk's last room until the next sweep.
+    let copied = (|| -> anyhow::Result<()> {
+        store.copy_into(&tmp)?;
+        std::fs::File::open(&tmp)?.sync_all()?;
+        Ok(std::fs::rename(&tmp, &db)?)
+    })();
+    copied.inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })?;
     std::fs::File::open(&dir)?.sync_all()?;
     prune_backups(&dir);
     Ok(true)
@@ -634,6 +652,40 @@ mod tests {
         assert_eq!(std::fs::metadata(&db).unwrap().modified().unwrap(), before);
     }
 
+    /// A copy of state.db is not begun without twice its size free, and one that fails (here: a
+    /// path SQLite cannot be given) leaves no partial file to hold the disk's last room.
+    #[test]
+    fn a_backup_takes_no_room_it_cannot_fill() {
+        use std::os::unix::ffi::OsStrExt;
+        let home = crate::test_dir("retention-backup-room");
+        let mut cfg: Config = toml::from_str(&format!("rpi = '/r'\nhome = {home:?}\n")).unwrap();
+        let store = Store::open(&cfg.db_path()).unwrap();
+        let size = std::fs::metadata(cfg.db_path()).unwrap().len();
+        cfg.disk = Some((2 * size - 1, 100 * GIB));
+        let err = backup(&cfg, &store).unwrap_err().to_string();
+        assert!(err.starts_with("no room for the copy: "), "{err}");
+        let made = std::fs::read_dir(home.join("backups"))
+            .into_iter()
+            .flatten();
+        assert_eq!(made.count(), 0, "nothing begun");
+        cfg.disk = Some((2 * size, 100 * GIB));
+        assert!(backup(&cfg, &store).unwrap());
+
+        let home =
+            crate::test_dir("retention-backup-fail").join(std::ffi::OsStr::from_bytes(b"\xff"));
+        std::fs::create_dir_all(&home).unwrap();
+        cfg.home = home.clone();
+        cfg.disk = None;
+        let store = Store::open(&cfg.db_path()).unwrap();
+        assert!(backup(&cfg, &store).is_err());
+        let left: Vec<_> = std::fs::read_dir(home.join("backups"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .filter(|n| n.as_bytes().starts_with(b".state-"))
+            .collect();
+        assert_eq!(left, Vec::<std::ffi::OsString>::new());
+    }
+
     /// The broker's CA is renewed only at a container start: under 30 days left, the owner is
     /// told to run `zephyr up`, at most once a day.
     #[test]
@@ -710,6 +762,10 @@ mod tests {
         let cfg: Config = toml::from_str(&format!("rpi = '/r'\nhome = {home:?}\n")).unwrap();
         std::fs::create_dir_all(cfg.state_dir()).unwrap();
         let store = Store::open(&cfg.db_path()).unwrap();
+        let total = 100 * GIB;
+        // No owner yet (a fresh install): not told, so the next sweep tries again.
+        assert!(!disk_notice(&store, 4 * GIB, total).unwrap());
+        assert_eq!(store.meta(DISK_TOLD).unwrap(), None);
         let said = crate::channel::Inbound {
             channel: "discord".into(),
             platform_msg_id: "m1".into(),
@@ -728,7 +784,6 @@ mod tests {
                 .map(|r| r.text.clone())
                 .collect::<Vec<_>>()
         };
-        let total = 100 * GIB;
         assert!(!disk_notice(&store, 50 * GIB, total).unwrap());
         assert!(disk_notice(&store, 4 * GIB, total).unwrap());
         assert_eq!(

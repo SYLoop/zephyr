@@ -107,13 +107,16 @@ struct Gateway {
 
 fn config(home: &Path) -> Config {
     // With saving at once on (`memory.auto = "owner"`): most memory tests are about its checks.
-    toml::from_str(&format!(
+    let mut cfg: Config = toml::from_str(&format!(
         "rpi = {:?}\nhome = {:?}\nagent_dir = {:?}\n[owners]\nchat = [\"owner\"]\ndiscord = [\"downer\"]\n[memory]\nauto = \"owner\"\n",
         concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake-rpi.py"),
         home,
         home.join("agent"),
     ))
-    .unwrap()
+    .unwrap();
+    // A roomy disk whatever the machine's: a low one adds the sweep's notice to the replies.
+    cfg.disk = Some((1 << 50, 1 << 50));
+    cfg
 }
 
 /// A gateway with a `chat` and a `discord` test channel, both feeding one router.
@@ -2766,6 +2769,66 @@ async fn a_reply_queued_while_its_channel_is_paused_is_sent_after_it() {
     std::fs::remove_file(home.join("paused-chat")).unwrap();
     wait(10, || status().as_deref() == Some("sent")).await;
     gw.shutdown().await;
+}
+
+/// The sweep reads the state folder's disk first, so the notice goes while it fits and before
+/// the backup can take the room left: once, not before there is an owner to tell, and not again
+/// at the next start's sweep (DESIGN §4.8).
+#[tokio::test]
+async fn a_disk_running_low_is_told_to_the_owner_once_across_sweeps() {
+    let home = home("disk-low");
+    let mut cfg = config(&home);
+    cfg.disk = Some((0, 100 << 30));
+    Store::open(&cfg.db_path()).unwrap();
+    let db = rusqlite::Connection::open(cfg.db_path()).unwrap();
+    let count = |sql: &str| db.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+    // A row past the 90 days, pruned after the disk was read: its going marks a sweep done.
+    let old = || {
+        db.execute(
+            "INSERT INTO audit(ts, session, tool, args, outcome) VALUES (0, 'old', 'bash', 'ls', 'started')",
+            [],
+        )
+        .unwrap()
+    };
+    let swept = || count("SELECT count(*) FROM audit WHERE ts = 0") == 0;
+    let told = || count("SELECT count(*) FROM outbox WHERE text LIKE '%the disk is almost full%'");
+
+    old();
+    let gw = start(cfg.clone());
+    wait(10, swept).await;
+    let meta = "SELECT count(*) FROM meta WHERE key = 'disk_told_at'";
+    assert_eq!((told(), count(meta)), (0, 0), "nobody to tell yet");
+    gw.say("m1", "owner", "hello").await;
+    gw.wait_replies(1).await;
+    gw.shutdown().await;
+
+    old(); // so this start's sweep is past it before the next start's
+    let gw = start(cfg.clone());
+    let notice = gw.wait_reply("the disk is almost full").await;
+    wait(10, swept).await;
+    assert_eq!(
+        notice,
+        "[zephyr] the disk is almost full (0 MiB of 100.0 GiB free): messages and replies stop \
+         once it is. \"The disk is full\" in docs/troubleshooting.md lists what to clear"
+    );
+    gw.shutdown().await;
+
+    old();
+    let gw = start(cfg);
+    wait(10, swept).await;
+    gw.shutdown().await;
+    assert_eq!(told(), 1, "told once");
+    let backups = std::fs::read_dir(home.join("backups"))
+        .into_iter()
+        .flatten();
+    let copies = backups.filter(|e| {
+        e.as_ref()
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with("state-")
+    });
+    assert_eq!(copies.count(), 0, "no room for a copy of state.db");
 }
 
 #[tokio::test]
