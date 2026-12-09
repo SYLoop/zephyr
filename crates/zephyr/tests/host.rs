@@ -5240,9 +5240,14 @@ jq -r "$filter" "$FAKE_API/$f.json"
         let out_file = tmp.join("output");
         let _ = std::fs::remove_file(&out_file);
         let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+        // Only what the test sets: a CI job's own GITHUB_RUN_ATTEMPT, GITHUB_EVENT_NAME,
+        // RUNNER_ENVIRONMENT and the like would otherwise decide the plan (a re-run's attempt 2
+        // makes ci.sh read that run's earlier attempts).
         let out = Command::new("bash")
             .args([".github/ci.sh", cmd])
             .current_dir(&repo)
+            .env_clear()
+            .envs(std::env::var_os("TMPDIR").map(|v| ("TMPDIR", v)))
             .env("PATH", path)
             .env("FAKE_API", &api)
             .env("GITHUB_OUTPUT", &out_file)
@@ -5285,7 +5290,7 @@ jq -r "$filter" "$FAKE_API/$f.json"
             .to_string();
         (m, rescue)
     };
-    let all_local = r#"{"include":[{"check":"lint","runner":"zephyr-local"},{"check":"test","runner":"zephyr-local"}]}"#;
+    let all_local = r#"{"include":[{"check":"lint","runner":"zephyr-local"},{"check":"test","runner":"zephyr-local"},{"check":"mobile","runner":"zephyr-local"}]}"#;
     assert_eq!(
         matrix("pull_request", "both"),
         (all_local.to_string(), false)
@@ -7406,10 +7411,17 @@ fn up_in_bridge_mode_publishes_the_web_port_on_loopback() {
     env.ok(&["up"]);
     let calls = env.calls();
     let run = find(&calls, &["docker", "run", "-d", "--name", CONTAINER]);
-    assert!(
-        !run.iter().any(|a| a.contains("7793")),
-        "no [web], no port: {run:?}"
-    );
+    // The port's own arguments, not any "7793" (the temp dir's name is digits too).
+    let published = |port: &str| {
+        run.windows(2)
+            .any(|w| w[0] == "-p" && w[1].ends_with(&format!(":{port}")))
+            || run.iter().any(|a| {
+                a.strip_prefix("ZEPHYR_PUBLISHED=")
+                    .is_some_and(|l| l.split(',').any(|p| p == port))
+            })
+    };
+    assert!(published("7790"), "{run:?}");
+    assert!(!published("7793"), "no [web], no port: {run:?}");
     // A port the owner chose is kept: setup serves and publishes that one.
     let path = env.daemon().join("zephyr.toml");
     let text = format!(

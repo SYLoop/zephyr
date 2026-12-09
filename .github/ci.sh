@@ -4,6 +4,7 @@
 #   .github/ci.sh skip          why this ci run needs no checks (docs only, or main's merge of a
 #                               PR that already passed on the same tree); nothing when it does
 #   .github/ci.sh run CHECK     one check: lint (shellcheck, fmt, clippy, cargo deny) | test |
+#                               mobile (the phone app: tsc, jest, the Playwright flow) |
 #                               real-rpi (the ignored tests against the pinned rpi binary)
 #   .github/ci.sh rescue-plan   which checks GitHub refused to start on its own runners
 #   .github/ci.sh rescue        run those (CHECKS) here, with no GitHub token
@@ -76,7 +77,8 @@ real_rpi_due() {
   echo "the rpi pin moves from ${was:-nothing} to ${now:-nothing}"
 }
 
-# Two checks, each compiling once: lint and test. The test job goes to GitHub's runner only on
+# Two checks, each compiling once: lint and test, and mobile beside lint, which compiles nothing.
+# The test job goes to GitHub's runner only on
 # the nightly run (its minutes are scarce, and a refused job costs a rescue), so its clean 2-CPU
 # environment, and the path ZEPHYR_CI=hosted falls back on, are still tested daily. `hosted` is
 # where a job that wants GitHub's runner goes (image.yml reads it), unless GitHub
@@ -119,7 +121,7 @@ plan() {
     echo "hosted=$hosted"
     # Rescue is possible only when a check went to hosted and zephyr-local is up.
     echo "rescue=$([ "$test" = "$HOSTED" ] && [ "$local" = "$LOCAL" ] && echo true || echo false)"
-    echo "matrix={\"include\":[{\"check\":\"lint\",\"runner\":\"$local\"},{\"check\":\"test\",\"runner\":\"$test\"}$real]}"
+    echo "matrix={\"include\":[{\"check\":\"lint\",\"runner\":\"$local\"},{\"check\":\"test\",\"runner\":\"$test\"},{\"check\":\"mobile\",\"runner\":\"$local\"}$real]}"
   } >> "${GITHUB_OUTPUT:-/dev/stdout}"
 }
 
@@ -242,6 +244,26 @@ check() {
       [ -z "$flaky" ] || summary "$(printf '### Flaky (passed on retry)\n%s' "$flaky")"
       [ -z "$failed" ] || summary "$(printf '### Failed\n%s' "$failed")"
       return "$status" ;;
+    mobile)
+      # The phone app (mobile/README.md): types, the jest tests and the Playwright flow against
+      # test/ui/stub-server.js, in the Chromium of the Playwright mobile/package.json pins. The
+      # runner image holds that Chromium (deploy/runner/Dockerfile); GitHub's runners fetch it.
+      local want have
+      want=$(node -p 'require("./mobile/package.json").devDependencies.playwright')
+      if [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ]; then
+        have=$(cat "${PLAYWRIGHT_BROWSERS_PATH:-/opt/pw-browsers}/version" 2>/dev/null) || have=none
+        [ "$have" = "$want" ] ||
+          die "this runner's Chromium is for Playwright $have, mobile/package.json pins $want: rebuild the runners (deploy/runner/start.sh up)"
+      fi
+      # A subshell, so a rescue's next check starts where this one did.
+      (
+        cd mobile
+        npm ci --no-audit --no-fund
+        [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ] || npx playwright install --with-deps chromium
+        npx tsc --noEmit
+        npm test
+        CI=1 SHOTS=$TMPDIR/mobile-shots npm run test:ui
+      ) ;;
     real-rpi)
       # The ignored tests, against the release the Dockerfile pins: fetched and checked as the
       # image build checks it (and as deploy/release.sh does), then run as release.sh runs them.
@@ -273,7 +295,7 @@ check() {
 rescue_plan() {
   local jobs refused bad id name list=
   jobs=$(api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/${GITHUB_RUN_ATTEMPT:-1}/jobs?per_page=100" \
-    --jq '.jobs[] | select(.name | test("^(lint|test|real-rpi) \\("))')
+    --jq '.jobs[] | select(.name | test("^(lint|test|mobile|real-rpi) \\("))')
   bad=$(jq -r "select(.conclusion != \"success\") | select(. as \$j | [\$j | $NOT_STARTED] | length == 0) | .name" <<<"$jobs")
   [ -z "$bad" ] || die "not rescued, these ran (or were cancelled) and did not pass: $(echo "$bad" | paste -sd, -)"
   refused=$(jq -r "$NOT_STARTED | \"\(.id)\t\(.name)\"" <<<"$jobs")

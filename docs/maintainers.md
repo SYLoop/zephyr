@@ -76,6 +76,14 @@ with either. `.github/ci.sh` holds the placement and the checks; the jobs are:
   `cargo deny check advisories bans`, clippy) and `test`, the whole suite in one `cargo nextest
   run` (`.config/nextest.toml` profile `ci`). A test that passes only on its one retry is listed
   as flaky in the job summary; one that hangs is killed after 3 minutes.
+- `mobile`, beside `lint` on its runner, checks the phone app (`mobile/`): `npm ci`, `tsc
+  --noEmit`, the jest tests and the Playwright flow in `mobile/test/ui` against its stub server,
+  in the Chromium of the Playwright `mobile/package.json` pins. On `zephyr-local` that Chromium is
+  the runner image's (`/opt/pw-browsers`), and the check fails, saying to rebuild the runners
+  (`deploy/runner/start.sh up`), when the image's version (`/opt/pw-browsers/version`) is not
+  the pin; on GitHub's runners `ci.sh` fetches it (`npx playwright install --with-deps
+  chromium`). It builds no Rust. A Playwright bump in `mobile/package.json` needs the same version
+  in `deploy/runner/Dockerfile` (`ARG PLAYWRIGHT`) and a rebuild of the runners before it merges.
 - `real-rpi`, a third check, runs the ignored tests against the pinned rpi release: `ci.sh` fetches
   the Dockerfile's x86_64 tarball, checks it against its sha256 and that `rpi --version` is the pin,
   then runs `ZEPHYR_REAL_RPI=1 cargo test --workspace -- --ignored` with `RPI_BIN` set to it. It is
