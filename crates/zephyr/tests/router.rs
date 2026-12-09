@@ -7498,6 +7498,38 @@ async fn once_does_not_remember_and_ok_does() {
     gw.shutdown().await;
 }
 
+/// Q2: a run a crash cut keeps its run key when its message goes to the agent again, so the send
+/// it already let through is a repeat in it, not the first of a new run (DESIGN §4.16).
+#[tokio::test]
+async fn a_send_let_through_before_a_crash_is_a_repeat_after_it() {
+    let home = home("gate-repeat-crash");
+    let approvals = "[approvals]\nmessages = \"auto\"";
+    let gw = start(on_file(&home, approvals));
+    // The send goes, then its command runs on: the gateway dies mid-run.
+    let slow = r#"[call exec {"command": "sleep 10; himalaya message send <<'EOF'\nTo: a@x.org\n\nhi\nEOF"}]"#;
+    gw.say("m1", "owner", slow).await;
+    let runs = || {
+        let db = rusqlite::Connection::open(home.join("state.db")).unwrap();
+        let Ok(mut stmt) = db.prepare("SELECT run FROM let_through") else {
+            return Vec::new(); // not made yet
+        };
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0)).unwrap();
+        rows.map(Result::unwrap).collect::<Vec<_>>()
+    };
+    wait(10, || !runs().is_empty()).await;
+    gw.task.abort(); // like kill -9
+    let _ = gw.task.await;
+    // rpi never kept the prompt: the next start sends the row again.
+    std::fs::remove_file(session_file(&home, "main").unwrap()).unwrap();
+
+    let gw = start(on_file(&home, approvals));
+    let card = reply_where(&gw, "chat", |r| r.starts_with("[zephyr] approve #1:")).await;
+    assert!(card.contains(" in this run\n"), "{card}");
+    assert_eq!(log(&home, "prompt").len(), 2, "sent again");
+    assert_eq!(runs().len(), 1, "the same run: {:?}", runs());
+    gw.shutdown().await;
+}
+
 /// Under `ask` the card does not offer `/ok N once`, which would do what `/ok N` does; typed
 /// anyway (or sent by the TUI's `1`), it still approves, once.
 #[tokio::test]

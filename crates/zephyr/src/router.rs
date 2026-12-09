@@ -21,6 +21,9 @@ const MAX_RESUMES: u32 = 3;
 /// `meta`, each a JSON object of starter skill to `added|updated DIGEST` (DESIGN §4.23): those
 /// seeded and not told yet, and what the owner was told of each.
 const SEED_PENDING: &str = "skills.seed_pending";
+/// meta: when main's run in progress started (ms), its run key, cleared at its settle. A run a
+/// crash cut keeps it when reconcile resumes it or sends its rows again (DESIGN §4.16).
+const RUN_META: &str = "main.run_since";
 const SEED_TOLD: &str = "skills.seed_told";
 
 /// A `meta` value that is a JSON object of strings; empty when absent or another shape.
@@ -580,6 +583,9 @@ struct Router<'a> {
     run_taint: bool,
     /// When the current run of main started (`begin_run`), for what ran beside it.
     run_since: Option<i64>,
+    /// The run key of a run a crash cut, which reconcile resumes or sends again: the next run
+    /// takes it, so what that run let through is still a repeat (DESIGN §4.16).
+    carried_run: Option<i64>,
     /// Taints `session_origin` could not take, by session: they hold for this process's life.
     tainted: HashMap<String, String>,
     /// A run cut off by a restart whose conversation could not be read: no run of main is the
@@ -777,6 +783,7 @@ impl<'a> Router<'a> {
             trust: Trust::Not(crate::memory::LEGACY.into()),
             run_taint: false,
             run_since: None,
+            carried_run: None,
             tainted: HashMap::new(),
             unplaced: false,
             last_event: Instant::now(),
@@ -1431,16 +1438,22 @@ impl<'a> Router<'a> {
 
     /// Keeps `Snapshot.run` in step with the child's run events. The origin comes from
     /// `user_turn`, set before the run starts.
-    fn track(&self, ev: &Value) {
+    fn track(&mut self, ev: &Value) {
         match ev["type"].as_str().unwrap_or_default() {
-            "agent_start" => update(&self.snap, |s| {
-                s.run = Run {
-                    busy: true,
-                    since_unix_ms: Some(crate::unix_millis() as i64),
-                    origin: s.run.origin.take(),
-                    ..Run::default()
+            "agent_start" => {
+                let since = (self.carried_run.take()).unwrap_or(crate::unix_millis() as i64);
+                if let Err(e) = self.store.set_meta(RUN_META, Some(&since.to_string())) {
+                    eprintln!("zephyr: recording the run's start failed: {e}");
                 }
-            }),
+                update(&self.snap, |s| {
+                    s.run = Run {
+                        busy: true,
+                        since_unix_ms: Some(since),
+                        origin: s.run.origin.take(),
+                        ..Run::default()
+                    }
+                })
+            }
             "tool_execution_start" => update(&self.snap, |s| {
                 s.run.current_tool = ev["toolName"].as_str().map(Into::into)
             }),
@@ -1448,7 +1461,12 @@ impl<'a> Router<'a> {
                 s.run.current_tool = None;
                 s.run.tools_done += 1;
             }),
-            "agent_settled" => update(&self.snap, |s| s.run = Run::default()),
+            "agent_settled" => {
+                if let Err(e) = self.store.set_meta(RUN_META, None) {
+                    eprintln!("zephyr: clearing the run's start failed: {e}");
+                }
+                update(&self.snap, |s| s.run = Run::default())
+            }
             _ => false,
         };
     }
@@ -5095,6 +5113,16 @@ impl<'a> Router<'a> {
         self.respawn_at = Instant::now();
     }
 
+    /// The run a crash cut is going on again (resumed, or its rows sent again): the next run
+    /// takes its key, so what it let through is still a repeat. Only stricter: a run that never
+    /// settled is the one whose rows these are.
+    fn carry_run(&mut self) {
+        match self.store.meta(RUN_META) {
+            Ok(v) => self.carried_run = v.and_then(|v| v.parse().ok()),
+            Err(e) => eprintln!("zephyr: reading the cut run's start failed: {e}"),
+        }
+    }
+
     /// Matches `dispatched` rows against the session: replies to the ones rpi has
     /// answered, resumes an interrupted run, and re-sends rows rpi never got (once).
     /// Runs after every settle and after every (re)spawn, so it is also crash recovery.
@@ -5109,6 +5137,7 @@ impl<'a> Router<'a> {
             }
             if self.resumes < MAX_RESUMES {
                 self.resumes += 1;
+                self.carry_run();
                 // Judged, and the file checked, before rpi starts writing it again.
                 self.begin_run().await;
                 self.call(json!({"type": "resume_pending"})).await?;
@@ -5206,6 +5235,7 @@ impl<'a> Router<'a> {
                 self.store.reply(&row, text, "failed")?;
             } else {
                 self.store.set_status(row.id, "new")?;
+                self.carry_run();
             }
         }
         self.forget_steers();
