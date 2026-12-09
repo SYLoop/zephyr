@@ -1,4 +1,4 @@
-# Each day, proposes moving the rpi pins to the newest upstream release at least 7 days old (its
+# Each day, proposes moving the rpi pins to the newest upstream release at least 5 days old (its
 # crate and its binaries), has ordinary CI test the proposal, and merges it when that passed. Red,
 # or not a pure pin move, the PR stays open with its run for a person to fix. A manual run can name
 # a version, any age (`gh workflow run rpi-bump.yml -f version=0.22.0`), which the daily run then
@@ -37,7 +37,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "rpi version to propose (default: the newest at least 7 days old)"
+        description: "rpi version to propose (default: the newest at least 5 days old)"
         required: false
       merge:
         description: "only look for a tested bump to merge"
@@ -90,16 +90,16 @@ jobs:
             --jq '.[] | select(.head.repo.full_name == "'"$R"'") | "\(.number) \(.head.sha) \(.head.ref) \(.created_at)"')
           v=$VERSION
           if [ -z "$v" ]; then
-            # The highest release that is not yanked and was published at least 7 days ago, so a
-            # bad release has a week to be noticed and yanked before it runs here, or a higher one
+            # The highest release that is not yanked and was published at least 5 days ago, so a
+            # bad release has 5 days to be noticed and yanked before it runs here, or a higher one
             # whose bump PR is open: a version named by hand (`-f version=`) skips the wait, and
             # is kept up to date here rather than undercut by a lower PR beside it.
             bumps=$(sed -nE 's|^[0-9]+ [0-9a-f]{40} rpi-bump/v([0-9]+\.[0-9]+\.[0-9]+) .*|\1|p' <<<"$prs")
             v=$(curl -fsS -A zephyr-rpi-bump https://crates.io/api/v1/crates/rpi-tui/versions |
               jq -r --arg open "$bumps" '.versions[] | select(.yanked == false and (.num | test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))
-                and ((.created_at[:19] + "Z" | fromdateiso8601) <= now - 7 * 86400 or (.num | IN($open | split("\n")[])))) | .num' |
+                and ((.created_at[:19] + "Z" | fromdateiso8601) <= now - 5 * 86400 or (.num | IN($open | split("\n")[])))) | .num' |
               sort -V | tail -1)
-            [ -n "$v" ] || { note "no rpi release is 7 days old yet: nothing to do"; exit 0; }
+            [ -n "$v" ] || { note "no rpi release is 5 days old yet: nothing to do"; exit 0; }
           fi
           [[ $v =~ $re ]] || { echo "not a release version: $v" >&2; exit 1; }
           old=$(sed -n 's/^ARG RPI_VERSION=//p' deploy/Dockerfile)
@@ -107,16 +107,16 @@ jobs:
           above "$v" "$old" || { note "rpi $old is pinned, and $v is not above it: nothing to do"; exit 0; }
           if [ -z "$VERSION" ]; then
             # The binaries and .sha256 files the bump pins are uploaded apart from the crate and
-            # can be replaced: all four unchanged for 7 days too, or since this version's open PR
+            # can be replaced: all four unchanged for 5 days too, or since this version's open PR
             # was opened (they were pinned then).
             at=$(awk -v b="rpi-bump/v$v" '$3 == b { print $4; exit }' <<<"$prs")
             kept=$(api "repos/bigfish1913/pi-rust/releases/tags/v$v" | jq --arg v "$v" --arg at "$at" '
               def t: .[:19] + "Z" | fromdateiso8601;
-              ([now - 7 * 86400, ($at | select(. != "") | t)] | max) as $cut
+              ([now - 5 * 86400, ($at | select(. != "") | t)] | max) as $cut
               | [.assets[] | select(.name | IN(("x86_64", "aarch64") | "rpi-v\($v)-\(.)-unknown-linux-gnu.tar.gz" | ., . + ".sha256"))
                 | select(all(.created_at, .updated_at; t <= $cut))] | length')
             [ "$kept" = 4 ] || {
-              note "the v$v release's binaries changed in the last 7 days: nothing to do (-f version=$v takes them as they are)"
+              note "the v$v release's binaries changed in the last 5 days: nothing to do (-f version=$v takes them as they are)"
               exit 0
             }
           fi

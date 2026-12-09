@@ -3868,7 +3868,7 @@ fn no_step_that_runs_cargo_holds_a_github_token() {
             // What starts it, and what each job may do, to the letter.
             let on = "\non:\n  schedule:\n    - cron: \"17 21 * * *\"\n    - cron: \"47 22 * * *\"\n    \
                       - cron: \"47 0 * * *\"\n    - cron: \"47 3 * * *\"\n  workflow_dispatch:\n    inputs:\n      \
-                      version:\n        description: \"rpi version to propose (default: the newest at least 7 days old)\"\n        \
+                      version:\n        description: \"rpi version to propose (default: the newest at least 5 days old)\"\n        \
                       required: false\n      merge:\n        description: \"only look for a tested bump to merge\"\n        \
                       type: boolean\n        default: false\npermissions:\n  contents: read\ndefaults:\n";
             assert!(all.contains(on), "{all}");
@@ -6411,7 +6411,7 @@ esac
     let b = "rpi-bump/v9.9.0";
     let (day1, day2) = ("2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z");
 
-    // propose waits a week for a release: while every one, or every one above the pin, is
+    // propose waits 5 days for a release: while every one, or every one above the pin, is
     // younger, nothing is proposed, and only a run that names a version takes it at once.
     prs(&[]);
     runs(&[]);
@@ -6420,7 +6420,7 @@ esac
     versions(&young);
     assets([(2, 2); 4]);
     let said = propose(&[]).unwrap();
-    assert!(said.contains("no rpi release is 7 days old yet"), "{said}");
+    assert!(said.contains("no rpi release is 5 days old yet"), "{said}");
     assert_eq!((tip(b), told()), (String::new(), String::new()), "{said}");
     versions(&[&young[..], &[(old, false, 60)]].concat());
     let said = propose(&[]).unwrap();
@@ -6431,29 +6431,29 @@ esac
     assert!(told().starts_with("pr create "), "{said}");
     set(b, "");
     // Nor while its binaries or their .sha256 files, which the bump pins, were uploaded again or
-    // changed in the last week, however old the crate.
-    versions(&[(old, false, 60), (new, false, 8)]);
+    // changed in the last 5 days, however old the crate.
+    versions(&[(old, false, 60), (new, false, 6)]);
     for ages in [
-        [(8, 8), (8, 8), (1, 1), (8, 8)],
-        [(8, 8), (8, 8), (8, 8), (8, 1)],
+        [(6, 6), (6, 6), (1, 1), (6, 6)],
+        [(6, 6), (6, 6), (6, 6), (6, 1)],
     ] {
         assets(ages);
         let said = propose(&[]).unwrap();
         assert!(
-            said.contains("the v9.9.0 release's binaries changed in the last 7 days"),
+            said.contains("the v9.9.0 release's binaries changed in the last 5 days"),
             "{said}"
         );
         assert_eq!((tip(b), told()), (String::new(), String::new()), "{said}");
     }
-    assets([(8, 8); 4]);
+    assets([(6, 6); 4]);
 
-    // Nothing there yet: the highest release published a week ago or more that is not yanked
+    // Nothing there yet: the highest release published 5 days ago or more that is not yanked
     // (not the newer one of three days, nor an older yanked one or a pre-release above it), as
     // one commit by the bot on main, a PR that says it is a pure pin move, and ci.yml started on
     // the branch with its real-rpi check. The release's binary was never run.
     let week_old = [
         (old, false, 60),
-        (new, false, 8),
+        (new, false, 6),
         ("9.9.1", false, 3),
         ("9.9.2", true, 30),
         ("9.10.0-rc.1", false, 30),
@@ -6485,9 +6485,9 @@ esac
     let dispatch = format!("workflow run ci.yml --repo o/r --ref {b} -f real_rpi=true\n");
 
     // From here to the PR a person closes below, 9.9.0 is two days old, as when its PR was named
-    // by hand, and 9.8.8 the highest release a week old: the daily run keeps the open PR for
+    // by hand, and 9.8.8 the highest release 5 days old: the daily run keeps the open PR for
     // 9.9.0 as it would its own, and never proposes 9.8.8 beside it.
-    versions(&[(old, false, 60), ("9.8.8", false, 8), (new, false, 2)]);
+    versions(&[(old, false, 60), ("9.8.8", false, 6), (new, false, 2)]);
     assets([(2, 2); 4]);
 
     // The PR is open on this main with a CI run waiting, running or finished: nothing to do.
@@ -6571,7 +6571,7 @@ esac
     assets([(2, 2), (2, 2), (2, 2), (2, 0)]);
     untouched(
         &first,
-        "the v9.9.0 release's binaries changed in the last 7 days",
+        "the v9.9.0 release's binaries changed in the last 5 days",
     );
     assets([(2, 2); 4]);
     let said = propose(&[]).unwrap();
@@ -6591,7 +6591,7 @@ esac
     assert_eq!((tip(b), told()), (m0.clone(), String::new()), "{err}");
     set(b, &second);
     versions(&week_old);
-    assets([(8, 8); 4]);
+    assets([(6, 6); 4]);
 
     // Only a release above the pin, by its number.
     for version in [old, "9.8.6", "9.8.10-rc1", "9.9", "9.9.0; id"] {
