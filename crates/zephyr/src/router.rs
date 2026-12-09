@@ -21,8 +21,8 @@ const MAX_RESUMES: u32 = 3;
 /// `meta`, each a JSON object of starter skill to `added|updated DIGEST` (DESIGN §4.23): those
 /// seeded and not told yet, and what the owner was told of each.
 const SEED_PENDING: &str = "skills.seed_pending";
-/// meta: when main's run in progress started (ms), its run key, cleared at its settle. A run a
-/// crash cut keeps it when reconcile resumes it or sends its rows again (DESIGN §4.16).
+/// meta: main's run key (ms) while a run goes, cleared at its settle. One still set at a run's
+/// start is a run a crash cut, which reconcile resumed or sent again: the run takes it (§4.16).
 const RUN_META: &str = "main.run_since";
 const SEED_TOLD: &str = "skills.seed_told";
 
@@ -190,6 +190,8 @@ pub struct Waiting {
 pub struct Run {
     pub busy: bool,
     pub since_unix_ms: Option<i64>,
+    /// The gate's run key (`main:<key>`): the start, or a cut run's carried over (DESIGN §4.16).
+    pub key_ms: Option<i64>,
     pub origin: Option<Origin>,
     pub current_tool: Option<String>,
     pub tools_done: u32,
@@ -583,9 +585,6 @@ struct Router<'a> {
     run_taint: bool,
     /// When the current run of main started (`begin_run`), for what ran beside it.
     run_since: Option<i64>,
-    /// The run key of a run a crash cut, which reconcile resumes or sends again: the next run
-    /// takes it, so what that run let through is still a repeat (DESIGN §4.16).
-    carried_run: Option<i64>,
     /// Taints `session_origin` could not take, by session: they hold for this process's life.
     tainted: HashMap<String, String>,
     /// A run cut off by a restart whose conversation could not be read: no run of main is the
@@ -783,7 +782,6 @@ impl<'a> Router<'a> {
             trust: Trust::Not(crate::memory::LEGACY.into()),
             run_taint: false,
             run_since: None,
-            carried_run: None,
             tainted: HashMap::new(),
             unplaced: false,
             last_event: Instant::now(),
@@ -1027,7 +1025,7 @@ impl<'a> Router<'a> {
             if let Some((id, args)) = crate::procs::call(ev, "card") {
                 // Main only, like the vault; a call the plugin refused waits for nothing.
                 if let Ok(action) = zephyr_policy::tools::card_action(args) {
-                    let since = self.snap.borrow().run.since_unix_ms.unwrap_or_default();
+                    let since = self.snap.borrow().run.key_ms.unwrap_or_default();
                     let reason = args.get("reason").and_then(Value::as_str);
                     let req = crate::gate::Request {
                         session: session.clone().unwrap_or_default(),
@@ -1088,7 +1086,7 @@ impl<'a> Router<'a> {
     ) {
         use crate::gate::Verdict;
         let session = self.child.as_ref().and_then(|c| c.session.clone());
-        let since = self.snap.borrow().run.since_unix_ms.unwrap_or_default();
+        let since = self.snap.borrow().run.key_ms.unwrap_or_default();
         let req = crate::gate::Request {
             session: session.unwrap_or_default(),
             call_id: Some(id.into()),
@@ -1132,7 +1130,7 @@ impl<'a> Router<'a> {
             return "no owner; not run".into();
         };
         let session = self.child.as_ref().and_then(|c| c.session.clone());
-        let since = self.snap.borrow().run.since_unix_ms.unwrap_or_default();
+        let since = self.snap.borrow().run.key_ms.unwrap_or_default();
         let req = crate::gate::Request {
             session: session.unwrap_or_default(),
             call_id: Some(id.into()),
@@ -1438,17 +1436,27 @@ impl<'a> Router<'a> {
 
     /// Keeps `Snapshot.run` in step with the child's run events. The origin comes from
     /// `user_turn`, set before the run starts.
-    fn track(&mut self, ev: &Value) {
+    fn track(&self, ev: &Value) {
         match ev["type"].as_str().unwrap_or_default() {
             "agent_start" => {
-                let since = (self.carried_run.take()).unwrap_or(crate::unix_millis() as i64);
-                if let Err(e) = self.store.set_meta(RUN_META, Some(&since.to_string())) {
-                    eprintln!("zephyr: recording the run's start failed: {e}");
+                let now = crate::unix_millis() as i64;
+                // Only stricter: every settle clears it, so one still set is a cut run's.
+                let key = match self.store.meta(RUN_META) {
+                    Ok(v) => v.and_then(|v| v.parse().ok()),
+                    Err(e) => {
+                        eprintln!("zephyr: reading the run key failed: {e}");
+                        None
+                    }
+                };
+                let key = key.unwrap_or(now);
+                if let Err(e) = self.store.set_meta(RUN_META, Some(&key.to_string())) {
+                    eprintln!("zephyr: recording the run key failed: {e}");
                 }
                 update(&self.snap, |s| {
                     s.run = Run {
                         busy: true,
-                        since_unix_ms: Some(since),
+                        since_unix_ms: Some(now),
+                        key_ms: Some(key),
                         origin: s.run.origin.take(),
                         ..Run::default()
                     }
@@ -1463,7 +1471,7 @@ impl<'a> Router<'a> {
             }),
             "agent_settled" => {
                 if let Err(e) = self.store.set_meta(RUN_META, None) {
-                    eprintln!("zephyr: clearing the run's start failed: {e}");
+                    eprintln!("zephyr: clearing the run key failed: {e}");
                 }
                 update(&self.snap, |s| s.run = Run::default())
             }
@@ -5113,16 +5121,6 @@ impl<'a> Router<'a> {
         self.respawn_at = Instant::now();
     }
 
-    /// The run a crash cut is going on again (resumed, or its rows sent again): the next run
-    /// takes its key, so what it let through is still a repeat. Only stricter: a run that never
-    /// settled is the one whose rows these are.
-    fn carry_run(&mut self) {
-        match self.store.meta(RUN_META) {
-            Ok(v) => self.carried_run = v.and_then(|v| v.parse().ok()),
-            Err(e) => eprintln!("zephyr: reading the cut run's start failed: {e}"),
-        }
-    }
-
     /// Matches `dispatched` rows against the session: replies to the ones rpi has
     /// answered, resumes an interrupted run, and re-sends rows rpi never got (once).
     /// Runs after every settle and after every (re)spawn, so it is also crash recovery.
@@ -5137,7 +5135,6 @@ impl<'a> Router<'a> {
             }
             if self.resumes < MAX_RESUMES {
                 self.resumes += 1;
-                self.carry_run();
                 // Judged, and the file checked, before rpi starts writing it again.
                 self.begin_run().await;
                 self.call(json!({"type": "resume_pending"})).await?;
@@ -5235,7 +5232,6 @@ impl<'a> Router<'a> {
                 self.store.reply(&row, text, "failed")?;
             } else {
                 self.store.set_status(row.id, "new")?;
-                self.carry_run();
             }
         }
         self.forget_steers();
@@ -6054,6 +6050,27 @@ mod tests {
     const OWNER: Actor = Actor::Owner { channel: "chat" };
     const AGENT: Actor = Actor::Agent { session: "main" };
 
+    /// A run that starts with a cut run's key still in state.db takes it as the gate's key, but
+    /// counts its own time from now (DESIGN §4.16): a progress note never adds the downtime.
+    #[test]
+    fn a_carried_run_key_is_the_gates_and_never_the_runs_start() {
+        let cfg = on_file("run-key", "");
+        let jobs = Default::default();
+        let r = router(&cfg, &jobs);
+        let cut = crate::unix_millis() as i64 - 2 * 3_600_000;
+        r.store.set_meta(RUN_META, Some(&cut.to_string())).unwrap();
+        r.track(&json!({"type": "agent_start"}));
+        let run = r.snap.borrow().run.clone();
+        assert_eq!(run.key_ms, Some(cut));
+        assert!(run.since_unix_ms.unwrap() > cut + 3_600_000, "{run:?}");
+        r.track(&json!({"type": "agent_settled"}));
+        assert_eq!(r.store.meta(RUN_META).unwrap(), None);
+        // The next run is its own.
+        r.track(&json!({"type": "agent_start"}));
+        let run = r.snap.borrow().run.clone();
+        assert_eq!(run.key_ms, run.since_unix_ms);
+    }
+
     #[test]
     fn every_owner_on_a_running_channel_is_told_but_the_one_left_out() {
         let cfg = on_file("notify-owners", "[telegram]\ntoken_env = 'T'\n");
@@ -6298,6 +6315,7 @@ mod tests {
         Run {
             busy: true,
             since_unix_ms: Some(1_000),
+            key_ms: Some(1_000),
             origin: Some(o.clone()),
             current_tool: tool.map(Into::into),
             tools_done: done,

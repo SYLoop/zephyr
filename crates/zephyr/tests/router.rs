@@ -7521,12 +7521,48 @@ async fn a_send_let_through_before_a_crash_is_a_repeat_after_it() {
     let _ = gw.task.await;
     // rpi never kept the prompt: the next start sends the row again.
     std::fs::remove_file(session_file(&home, "main").unwrap()).unwrap();
+    // Paused, that start puts the row back to `new` and holds it; it dies again before the row
+    // goes, so the start after it finds nothing dispatched: the key comes from state.db.
+    let store = || Store::open(&home.join("state.db")).unwrap();
+    store().set_paused(Some("user")).unwrap();
+    let gw = start(on_file(&home, approvals));
+    wait(10, || store().inbox_with_status("new").unwrap().len() == 1).await;
+    gw.task.abort();
+    let _ = gw.task.await;
 
     let gw = start(on_file(&home, approvals));
+    gw.say("m2", "owner", "/resume").await;
     let card = reply_where(&gw, "chat", |r| r.starts_with("[zephyr] approve #1:")).await;
     assert!(card.contains(" in this run\n"), "{card}");
     assert_eq!(log(&home, "prompt").len(), 2, "sent again");
     assert_eq!(runs().len(), 1, "the same run: {:?}", runs());
+    gw.shutdown().await;
+}
+
+/// Q2: a run a crash cut and the next start resumes (`resume_pending`) keeps its run key while it
+/// runs, and its settle clears it (DESIGN §4.16).
+#[tokio::test]
+async fn a_resumed_run_keeps_the_run_key_of_the_run_a_crash_cut() {
+    let home = home("gate-key-resume");
+    let key = || {
+        let store = Store::open(&home.join("state.db")).unwrap();
+        store.meta("main.run_since").unwrap()
+    };
+    let gw = start(config(&home));
+    gw.say("m1", "owner", "[hang-pending] long job").await;
+    wait(10, || key().is_some()).await;
+    let before = key();
+    gw.task.abort(); // like kill -9
+    let _ = gw.task.await;
+    // The resumed run stays open until the file goes.
+    std::fs::write(home.join("resume_wait"), "").unwrap();
+    let gw = start(config(&home));
+    wait(10, || !log(&home, "resume_pending").is_empty()).await;
+    wait(10, || !log(&home, "queue_message").is_empty()).await; // the resume note: it runs
+    assert_eq!(key(), before, "the resumed run is the cut one");
+    std::fs::remove_file(home.join("resume_wait")).unwrap();
+    gw.wait_reply("resumed: [chat #1]").await;
+    wait(10, || key().is_none()).await;
     gw.shutdown().await;
 }
 
