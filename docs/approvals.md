@@ -114,7 +114,7 @@ a delayed one (`sending at 14:05 unless /cancel 7`) before it goes, and `/held` 
   `echo`) is checked as if it went somewhere unknown.
 - **Credentials**: an Anthropic key, an OpenAI project, service account or admin key (`sk-proj-`,
   `sk-svcacct-`, `sk-admin-`; not the older plain `sk-` keys), a GitHub, AWS or Slack key, a
-  Stripe live key (`sk_live_`, `rk_live_`), a Google API key (`AIza`), or a PEM or PGP private key block, in what the agent sends counts as a private fact you saved, under
+  Stripe key (`sk_live_`, `rk_live_`, `sk_test_`, `rk_test_`), a Google API key (`AIza`), or a PEM or PGP private key block, in what the agent sends counts as a private fact you saved, under
   the same `hold`, `warn` or `off`: a send carrying one (a key the agent read from a config file,
   put in a mail or a comment) waits for you, and its card shows `[credential]`, never the key. A
   token saved in your vault counts too: the agent never holds its value, so one in a send came

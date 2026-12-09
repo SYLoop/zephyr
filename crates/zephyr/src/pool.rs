@@ -14,6 +14,18 @@ const BACKOFF: [i64; 3] = [15 * 60, 60 * 60, 4 * 60 * 60];
 /// next turn on it after that is the probe.
 const PROVIDER_REST: i64 = 2 * 60;
 
+/// The `until` of an account out of credit: it rests until the owner sends
+/// `/account ready NAME` (or a turn on it completes), not until a time.
+pub const TOPPED_UP: i64 = i64::MAX;
+
+/// When a rest ends, as the owner reads it.
+pub fn until(at: i64) -> String {
+    match at {
+        TOPPED_UP => "it is topped up (/account ready NAME)".into(),
+        at => iso(at),
+    }
+}
+
 /// Why a turn failed, as far as the pool is concerned (DESIGN §4.9).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Failure {
@@ -21,7 +33,7 @@ pub enum Failure {
     RateLimit(Option<i64>),
     /// The provider was overloaded, answered 5xx, or could not be reached.
     Provider,
-    /// The account is out of credit: it rests on the rate-limit ladder until the owner tops it up.
+    /// The account is out of credit: it rests until the owner tops it up and says so.
     Credit,
     /// The account's sign-in was refused: the owner signs it in again.
     Auth,
@@ -43,7 +55,8 @@ impl Failure {
         match self {
             Failure::RateLimit(resets) => resets,
             Failure::Provider => Some(now + PROVIDER_REST),
-            Failure::Credit | Failure::Auth | Failure::Other => None,
+            Failure::Credit => Some(TOPPED_UP),
+            Failure::Auth | Failure::Other => None,
         }
     }
 }
@@ -295,6 +308,7 @@ pub fn state<'a>(
     now: i64,
 ) -> (&'static str, Option<&'a Cooldown>) {
     match cooling.get(&a.name) {
+        Some(c) if c.until == TOPPED_UP => ("out of credit", Some(c)),
         Some(c) if c.until > now => ("cooling", Some(c)),
         _ if !logged_in(&cfg.account_dir(a), a.provider()) => ("needs login", None),
         _ => ("ready", None),
@@ -309,6 +323,10 @@ pub fn status(cfg: &Config, store: &Store, now: i64) -> anyhow::Result<Vec<Strin
         .iter()
         .map(|a| {
             let state = match state(cfg, &cooling, a, now) {
+                (_, Some(c)) if c.until == TOPPED_UP => format!(
+                    "out of credit until you top it up and send /account ready {} ({})",
+                    a.name, c.reason
+                ),
                 (_, Some(c)) => format!("cooling until {} ({})", iso(c.until), c.reason),
                 (state, None) => state.into(),
             };
@@ -449,7 +467,7 @@ mod tests {
         ] {
             assert_eq!(classify(text), Failure::Other, "{text}");
         }
-        // Out of credit fails over on the rate-limit ladder; a 401 or 403 is never credit.
+        // Out of credit fails over and rests until topped up; a 401 or 403 is never credit.
         for text in [
             r#"http error 400: {"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits."}}"#,
             r#"http error 429: {"error":{"message":"You exceeded your current quota, please check your plan and billing details.","type":"insufficient_quota","code":"insufficient_quota"}}"#,
@@ -463,7 +481,8 @@ mod tests {
             Failure::Other
         );
         assert_eq!(classify("http error 403: Forbidden"), Failure::Other);
-        assert!(Failure::Credit.fails_over() && Failure::Credit.resets_at(1000).is_none());
+        assert!(Failure::Credit.fails_over());
+        assert_eq!(Failure::Credit.resets_at(1000), Some(TOPPED_UP));
         assert!(Failure::RateLimit(None).fails_over() && Failure::Provider.fails_over());
         assert!(!Failure::Auth.fails_over() && !Failure::Other.fails_over());
         // A fixed rest, which `cool_down` takes as a reset time: the backoff level stays.
@@ -522,6 +541,12 @@ mod tests {
             pick(&accounts, &cool(&[("a", 30), ("b", 20)]), 10).unwrap_err(),
             20
         );
+        // An account out of credit never comes back by itself: the other's reset is the wait.
+        let topped = cool(&[("a", TOPPED_UP), ("b", 20)]);
+        assert_eq!(pick(&accounts, &topped, 1 << 40).unwrap().name, "b");
+        assert_eq!(pick(&accounts, &topped, 10).unwrap_err(), 20);
+        let both = cool(&[("a", TOPPED_UP), ("b", TOPPED_UP)]);
+        assert_eq!(pick(&accounts, &both, 1 << 40).unwrap_err(), TOPPED_UP);
     }
 
     #[test]
@@ -565,6 +590,17 @@ mod tests {
             "account c (cursor/m): needs login; today 30 tokens, $0.0000; its provider reports no cost, so daily_cost_usd does not count it"
         );
         assert_eq!(uncounted(&cfg, &store).unwrap(), ["c"]);
+        // Out of credit rests until the owner says it is topped up.
+        let low = "http error 400: credit balance is too low";
+        cool_down(&store, "a", low, Failure::Credit.resets_at(1000), 1000).unwrap();
+        assert_eq!(
+            status(&cfg, &store, 1000).unwrap()[0],
+            format!("account a (anthropic/m): out of credit until you top it up and send /account ready a ({low}); today 12 tokens, $0.5000")
+        );
+        assert_eq!(
+            state(&cfg, &store.cooldowns().unwrap(), &cfg.accounts[0], 1 << 40).0,
+            "out of credit"
+        );
     }
 
     #[test]

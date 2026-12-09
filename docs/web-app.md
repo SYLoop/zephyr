@@ -13,7 +13,8 @@ A phone-first app the daemon serves itself, reached over your tailnet through `t
   while zephyr cannot be reached a banner says so and Send waits. **File** sends a photo or a
   document (25 MB each) for the agent: it is saved as on the other channels and its
   `[attached …]` line goes into your message, which you then send. Audio is saved as a plain
-  file, not transcribed; send voice notes on Telegram, Signal, Discord or iMessage.
+  file, not transcribed; send voice notes on Telegram, Signal, Discord or iMessage. The phone apps
+  do the same with their **+** button (Attach a file).
 - **Approvals**: the same cards your other channels get, in full. Approvals are made on the
   card: a `/ok` typed into the app's chat is refused. Approve and Approve once take
   your passkey, and what you sign is that exact card: if it changes before you sign, the signature

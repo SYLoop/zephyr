@@ -1,5 +1,6 @@
 // The daemon's HTTP + WebSocket JSON-RPC, as app.js speaks it (DESIGN §4.3.3). The daemon's
-// `admit` wants an `Origin: https://<host>` on every POST/DELETE and on the socket, and JSON bodies.
+// `admit` wants an `Origin: https://<host>` on every POST/DELETE and on the socket, and JSON bodies
+// (but an upload's raw bytes).
 import { AppState } from 'react-native';
 
 export type Reply = { ok: boolean; status: number; body: any };
@@ -60,6 +61,21 @@ export class Client {
       headers['Content-Type'] = 'application/json';
       init.body = JSON.stringify(body);
     }
+    return this.request(path, init);
+  }
+
+  /** One file, as app.js's "File" sends it: the raw bytes, the name in `X-Zephyr-Name`; the daemon answers the draft line. */
+  async upload(name: string, body: Blob): Promise<string> {
+    const r = await this.request('/api/upload', {
+      method: 'POST',
+      headers: { Origin: this.origin, 'Content-Type': 'application/octet-stream', 'X-Zephyr-Name': encodeURIComponent(name) },
+      body,
+    });
+    if (!r.ok || !r.body.line) throw { message: r.body.error || 'the file was not sent' };
+    return String(r.body.line);
+  }
+
+  private async request(path: string, init: RequestInit): Promise<Reply> {
     let res: Response;
     try {
       res = await fetch(this.base + path, init);

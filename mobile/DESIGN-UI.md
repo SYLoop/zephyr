@@ -309,6 +309,9 @@ code block radius 14 with its copy glyph inside the top-right; no row touches th
   (`c.glassInk` on the glass). Enter is a newline; Ctrl/⌘+Enter sends (web).
 - `Send message`: `IconButton` accent 44 (`send` 22). Disabled (no text or offline): white 6% fill
   (`c.glassOff`, white 12%, on the glass), `c.faint` arrow. With two or more lines the buttons sit at the bottom.
+- `Attach a file`: plain `IconButton` 44 (`plus` 22), first of the buttons; disabled offline and while
+  a file is going up. It picks files, refuses one over 25 MB, sends each (`session.upload`) and adds its
+  `[attached …]` line to the draft, as the web app's File; a failure is a notice naming the file.
 - While busy: `Stop the agent` 44 circle `c.strong` with a 14 `c.bg` square, before Send (Send
   shows only when there is text); `Stopping` at 50% while it waits; disabled at 50% while offline.
 - Focused: the rim turns accent 45%; on the glass, whose rim is already bright, kit's `glassFocus`
@@ -587,7 +590,7 @@ scrolling at 412x915 and 360x780 (at 320x640 it follows the fields).
 - Don't add borders to cards or rows; separate with surface steps and inset dividers.
 - Don't use `c.faint` or opacity for text that must be read; disabled controls dim to 40%.
 - Don't use a react-native-web `Modal` for new overlays; use `Layer` (`Sheet` does).
-- Don't add features zephyr lacks (attachments, voice, ratings, a conversation list).
+- Don't add features zephyr lacks (voice, ratings, a conversation list).
 - Don't show the accent gradient anywhere but the mark and the send button.
 
 ## 6. Files (one owner each)
@@ -651,7 +654,7 @@ Chat
 - offline: an alert `not connected; trying again`, Send disabled
 - paused: `zephyr is paused; messages wait until you resume.` and a button `Resume zephyr`
 - composer: textbox `message`, placeholder `Ask zephyr`, multi-line (Enter is a newline); round
-  button `Send message` enabled only with text and a link; while a run is busy a round button
+  button `Attach a file` (disabled offline and while sending a file); round button `Send message` enabled only with text and a link; while a run is busy a round button
   `Stop the agent` (`Stopping` after a tap), and Send still shown when there is text
 - `Jump to latest` when scrolled up
 - this channel's queued messages: one muted line above the composer `N queued: …`

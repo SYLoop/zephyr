@@ -1648,7 +1648,7 @@ impl<'a> Router<'a> {
                             name: a.name.clone(),
                             model: a.model.clone(),
                             state: state.into(),
-                            until_unix: c.map(|c| c.until),
+                            until_unix: c.map(|c| c.until).filter(|&u| u != crate::pool::TOPPED_UP),
                         }
                     })
                     .collect(),
@@ -2126,9 +2126,11 @@ impl<'a> Router<'a> {
                 // Every account is cooling down: rows wait in the inbox until the first reset.
                 eprintln!(
                     "zephyr: every account is cooling down until {}",
-                    crate::pool::iso(until)
+                    crate::pool::until(until)
                 );
-                let wait = Duration::from_secs((until - crate::now()).max(1) as u64);
+                // At most a day: an account out of credit rests until `/account ready`.
+                let wait = (until.saturating_sub(crate::now())).clamp(1, 24 * 3600);
+                let wait = Duration::from_secs(wait as u64);
                 self.respawn_at = Instant::now() + wait;
                 return;
             }
@@ -2951,23 +2953,25 @@ impl<'a> Router<'a> {
         let until = crate::pool::cool_down(&self.store, &account.name, error, resets_at, now)?;
         let rows = self.store.inbox_with_status("dispatched")?;
         self.reconcile(Some(fallback), true).await?;
+        let name = &account.name;
         let why = match failure {
-            crate::pool::Failure::RateLimit(_) => "is rate-limited",
-            crate::pool::Failure::Credit => {
-                "is out of credit (top it up with its provider), so it rests"
-            }
-            _ => "got a provider error, so it rests",
-        };
-        let (name, until) = (&account.name, crate::pool::iso(until));
-        let text = match crate::pool::pick(&self.cfg.accounts, &self.store.cooldowns()?, now) {
-            Ok(next) => format!(
-                "[zephyr] account {name} {why} until {until}; switched to {}",
-                next.name
+            crate::pool::Failure::RateLimit(_) => "is rate-limited until".into(),
+            crate::pool::Failure::Credit => format!(
+                "is out of credit, so it rests until you top it up with its provider and send \
+                 /account ready {name}"
             ),
+            _ => "got a provider error, so it rests until".into(),
+        };
+        let why = match until {
+            crate::pool::TOPPED_UP => why,
+            until => format!("{why} {}", crate::pool::iso(until)),
+        };
+        let text = match crate::pool::pick(&self.cfg.accounts, &self.store.cooldowns()?, now) {
+            Ok(next) => format!("[zephyr] account {name} {why}; switched to {}", next.name),
             Err(at) => format!(
-                "[zephyr] account {name} {why} until {until}; every account is cooling down, \
+                "[zephyr] account {name} {why}; every account is cooling down, \
                  so messages wait in the inbox until {}",
-                crate::pool::iso(at)
+                crate::pool::until(at)
             ),
         };
         eprintln!("zephyr: {text}");
@@ -2986,6 +2990,7 @@ impl<'a> Router<'a> {
             ("/reload", "") => self.reload().await,
             ("/help", "") => help(),
             ("/status", "") => self.status(),
+            ("/account", arg) => self.account_ready(arg),
             ("/model", "") => self.models(),
             ("/model", model) => self.owner_set("model", model, from.0, |a| a).await,
             ("/thinking", level) => self.thinking_level(level, from.0).await,
@@ -4324,7 +4329,7 @@ impl<'a> Router<'a> {
             (Some(a), _) => Some(a.clone()),
             (None, Ok(a)) => a,
             (None, Err(until)) => {
-                let until = crate::pool::iso(until);
+                let until = crate::pool::until(until);
                 return format!(
                     "[zephyr] /btw failed: every account is cooling down until {until}"
                 );
@@ -4829,6 +4834,25 @@ impl<'a> Router<'a> {
             Ok(when) => format!("[zephyr] back to {id} {when}"),
             Err(e) => format!("[zephyr] could not switch to {id}: {e}"),
         }
+    }
+
+    /// `/account ready NAME`: the owner topped NAME up, or wants it tried now. Its rest ends,
+    /// and a pool waiting on every account starts again.
+    fn account_ready(&mut self, arg: &str) -> String {
+        let name = match arg.strip_prefix("ready").map(str::trim) {
+            Some(name) if !name.is_empty() && !name.contains(' ') => name,
+            _ => return "[zephyr] usage: /account ready NAME".into(),
+        };
+        if !self.cfg.accounts.iter().any(|a| a.name == name) {
+            return format!("[zephyr] no account {name} (zephyr accounts list shows them)");
+        }
+        if let Err(e) = self.store.clear_cooldown(name) {
+            return format!("[zephyr] account {name} was not changed: {e}");
+        }
+        if self.child.is_none() {
+            self.respawn_at = Instant::now();
+        }
+        format!("[zephyr] account {name} is ready again")
     }
 
     fn status(&self) -> String {
