@@ -326,8 +326,9 @@ pub fn status(cfg: &Config, store: &Store, now: i64) -> anyhow::Result<Vec<Strin
 }
 
 /// Whether `[budget] daily_cost_usd` is set and misses an account's usage today: tokens, but no
-/// cost, since its provider reports none (zephyr's Cursor provider, for one).
-fn no_cost(cfg: &Config, (tokens, cost): (i64, f64)) -> bool {
+/// cost, since its provider reports none (zephyr's Cursor provider, for one). Also the day's
+/// whole spend, when there is no `[[account]]`.
+pub fn no_cost(cfg: &Config, (tokens, cost): (i64, f64)) -> bool {
     cfg.budget
         .as_ref()
         .is_some_and(|b| b.daily_cost_usd.is_some())
