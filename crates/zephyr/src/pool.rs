@@ -43,19 +43,23 @@ impl Failure {
     }
 }
 
-/// Classifies a failed turn's error, case-insensitively, a status code only as a whole word.
+/// Classifies a failed turn's error, case-insensitively. When it carries rpi's HTTP status
+/// (`http error 503: ...`) that status alone decides, since a 400's text can name a message index
+/// such as `messages.503`; else a status code counts only as a whole word.
 pub fn classify(error: &str) -> Failure {
     if let Some(resets) = rate_limit(error) {
         return Failure::RateLimit(resets);
     }
     let lower = error.to_ascii_lowercase();
     let has = |phrases: &[&str]| phrases.iter().any(|p| lower.contains(p));
-    let code = |codes: &[&str]| {
-        lower
-            .split(|c: char| !c.is_ascii_alphanumeric())
-            .any(|w| codes.contains(&w))
-    };
-    if code(&["401"])
+    // 429 is a rate limit above; 408 is rpi's stream idle timeout.
+    match http_status(&lower) {
+        Some("401") => return Failure::Auth,
+        Some(s) if s == "408" || s.starts_with('5') => return Failure::Provider,
+        Some(_) => return Failure::Other,
+        None => {}
+    }
+    if names(&lower, &["401"])
         || has(&[
             "unauthorized",
             "authentication",
@@ -68,7 +72,7 @@ pub fn classify(error: &str) -> Failure {
         ])
     {
         Failure::Auth
-    } else if code(&["500", "502", "503", "504", "529"])
+    } else if names(&lower, &["500", "502", "503", "504", "529"])
         || has(&[
             "overloaded",
             "server error",
@@ -86,11 +90,35 @@ pub fn classify(error: &str) -> Failure {
             "fetch failed",
             "network error",
             "request timed out",
+            // rpi 0.24's own: an unreachable endpoint, and a stream cut mid-reply.
+            "http transport error",
+            "error reading sse body",
+            "stream ended before",
         ])
     {
         Failure::Provider
     } else {
         Failure::Other
+    }
+}
+
+/// The status of rpi's `http error NNN: ...`, as three digits.
+fn http_status(lower: &str) -> Option<&str> {
+    let rest = lower.split_once("http error ")?.1;
+    let end = rest
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(rest.len());
+    (end == 3).then(|| &rest[..3])
+}
+
+/// Whether the error's status is one of `codes`: rpi's status when it names one, else any
+/// whole word of the text.
+fn names(lower: &str, codes: &[&str]) -> bool {
+    match http_status(lower) {
+        Some(s) => codes.contains(&s),
+        None => lower
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|w| codes.contains(&w)),
     }
 }
 
@@ -125,9 +153,7 @@ fn rate_limit(error: &str) -> Option<Option<i64>> {
                 .is_some_and(|c| rest[c.len_utf8()..].starts_with("limit"))
     });
     let hit = rate_limit
-        || lower
-            .split(|c: char| !c.is_ascii_alphanumeric())
-            .any(|w| w == "429")
+        || names(&lower, &["429"])
         || ["usage limit", "quota", "too many requests"]
             .iter()
             .any(|p| lower.contains(p));
@@ -359,9 +385,32 @@ mod tests {
             "Connection error.",
             "read ECONNRESET",
             "fetch failed",
+            // The pinned rpi's own texts (rpi-ai 0.24.1 `AiError`'s Display).
+            r#"http error 529: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"#,
+            "http error 503: Service Unavailable",
+            "http error: http transport error: error sending request for url (https://api.anthropic.com/v1/messages)",
+            "http error 408: stream idle timeout: no response bytes received; retry the request or increase --stream-idle-timeout",
+            "sse error: error reading sse body: error decoding response body",
+            "sse error: Anthropic stream ended before message_stop",
         ] {
             assert_eq!(classify(text), Failure::Provider, "{text}");
         }
+        // rpi's status decides: a 400 naming a message index is the run's own failure.
+        for text in [
+            r#"http error 400: {"type":"error","error":{"type":"invalid_request_error","message":"messages.503.content.1: unexpected `tool_use_id` found in `tool_result` blocks"}}"#,
+            "http error 400: messages.401.content.0: bad",
+            "http error 400: messages.429.content.0: bad",
+        ] {
+            assert_eq!(classify(text), Failure::Other, "{text}");
+        }
+        assert_eq!(
+            classify(r#"http error 401: {"error":{"type":"authentication_error"}}"#),
+            Failure::Auth
+        );
+        assert_eq!(
+            classify("http error 429: slow down"),
+            Failure::RateLimit(None)
+        );
         for text in [
             "401 authentication_error: invalid x-api-key",
             "Incorrect API key provided",
