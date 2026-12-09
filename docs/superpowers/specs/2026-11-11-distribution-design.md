@@ -314,6 +314,18 @@ in one `docker restart`, as today. The one addition is the `Change the web app?`
 - [ ] Release assets: CLI binaries for amd64 and arm64 with sha256 files, a multi-arch image,
       cosign signatures and an SBOM. Only then a hosted `install.sh` that checks a checksum, and
       a one-line install in the README.
+- [ ] Build provenance, checked at upgrade. `fetch_cli` runs the image's own `zephyr` on the host
+      as the user, so an image swapped in the registry gets the host, not only the container.
+      `image.yml` attests each release image (`actions/attest-build-provenance`, SHA-pinned, after
+      the manifest job, with `id-token: write` and `attestations: write`); `zephyr upgrade`, `up`
+      and `install.sh` run `gh attestation verify oci://<image>` right after the pull and before
+      `derive` or `fetch_cli`, against an identity fixed in code (the repository and
+      `.github/workflows/image.yml`, not an environment variable), and stop on any failure. Only an
+      image named by `ZEPHYR_IMAGE` or built here (`up --build`) skips it; decide what a
+      `ZEPHYR_REPO` elsewhere does. `docs/install.md` "Upgrading" and `docs/maintainers.md`
+      "Releasing" give the command, and `tests/host.rs` has a fake `gh` that refuses and an upgrade
+      that leaves the CLI as it was. It needs the repository public (attestations on a private
+      one need GitHub Enterprise Cloud), and it makes `gh` a requirement of `zephyr upgrade`.
 - [ ] `SECURITY.md` with a way to report vulnerabilities; CI on forks' PRs; drop
       `PROVIDER_REPOS_TOKEN` once no pin is private.
 - [ ] Rewrite the Quick start for strangers, and update DESIGN.md:5 ("private").
