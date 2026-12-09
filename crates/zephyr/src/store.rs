@@ -5,7 +5,7 @@ use crate::config::Budget;
 use rusqlite::{params, Connection, OptionalExtension};
 use std::path::Path;
 
-const SCHEMA_VERSION: i64 = 24;
+const SCHEMA_VERSION: i64 = 22;
 
 /// Queued and running tasks allowed at once (DESIGN §4.12); a start past this is refused.
 pub const MAX_OPEN_TASKS: i64 = 64;
@@ -1282,15 +1282,13 @@ impl Store {
                  PRAGMA user_version = 22;",
             )?;
         }
-        if version < 24 {
-            // The messages, posts and payments a run's mode let through, by digest alone, so a
-            // second one the same in that run waits for the owner (DESIGN §4.16).
-            db.execute_batch(
-                "CREATE TABLE let_through(run TEXT NOT NULL, digest TEXT NOT NULL,
-                    at INTEGER NOT NULL, PRIMARY KEY (run, digest));
-                 PRAGMA user_version = 24;",
-            )?;
-        }
+        // The messages, posts and payments a run let go, by digest alone, so a second one the
+        // same in that run waits for the owner (DESIGN §4.16). Made at every open, not by a
+        // numbered step: a new table no older build reads needs no version of its own.
+        db.execute_batch(
+            "CREATE TABLE IF NOT EXISTS let_through(run TEXT NOT NULL, digest TEXT NOT NULL,
+                at INTEGER NOT NULL, PRIMARY KEY (run, digest));",
+        )?;
         // A database made by a build that has the token broker (DESIGN §4.21): its remote
         // connectors were never published with a real secret by default, so there is nothing
         // of before to keep (`made_with_broker`). The broker adds no schema step, so this
@@ -5419,7 +5417,8 @@ mod tests {
     fn older_databases_migrate_in_order_and_keep_their_rows() {
         // Each case undoes the steps after `version`, as a db made by that build would look:
         // v14's first, while the tables its indexes are on still exist.
-        const V24: &str = "DROP TABLE let_through;";
+        // Made at any version: every case drops it.
+        const LET_THROUGH: &str = "DROP TABLE let_through;";
         const V22: &str = "ALTER TABLE setting_reverts DROP COLUMN set_to;";
         const V21: &str = "DROP TABLE calls; DROP TABLE call_lines;";
         const V20: &str = "DROP TABLE cards; DROP TABLE payments;";
@@ -5470,7 +5469,7 @@ mod tests {
             let v21 = if version < 21 { V21 } else { "" };
             let v22 = if version < 22 { V22 } else { "" };
             db.execute_batch(&format!(
-                "{V24} {v22} {v21} {v20} {v19} {v18} {v17} {v16} {v15} {v14} {undo} PRAGMA user_version = {version};"
+                "{LET_THROUGH} {v22} {v21} {v20} {v19} {v18} {v17} {v16} {v15} {v14} {undo} PRAGMA user_version = {version};"
             ))
             .unwrap();
             drop(db);
@@ -5575,7 +5574,7 @@ mod tests {
             let said: Vec<_> = lines.iter().map(|(_, w, t)| (w.as_str(), t.as_str())).collect();
             assert_eq!(said, [("them", "Hello."), ("held", "[a fact]")]);
             assert_eq!(store.call_status(9).unwrap().unwrap().0, "dialing");
-            // v24: what a run let through, by digest.
+            // What a run let through, by digest.
             assert_eq!(store.let_through("task-1", "d", 5).unwrap(), None);
             assert_eq!(store.let_through("task-1", "d", 6).unwrap(), Some(5));
             let now: i64 = store
