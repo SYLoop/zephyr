@@ -1,8 +1,8 @@
-# Each day, proposes moving the rpi pins to the newest upstream release at least 7 days old, has
-# ordinary CI test the proposal, and merges it when that passed. Red, or not a pure pin move, the
-# PR stays open with its run for a person to fix. A manual run can name a version, any age (`gh
-# workflow run rpi-bump.yml -f version=0.22.0`), or only look for a tested bump to merge (`-f
-# merge=true`).
+# Each day, proposes moving the rpi pins to the newest upstream release at least 7 days old (its
+# crate and its binaries), has ordinary CI test the proposal, and merges it when that passed. Red,
+# or not a pure pin move, the PR stays open with its run for a person to fix. A manual run can name
+# a version, any age (`gh workflow run rpi-bump.yml -f version=0.22.0`), which the daily run then
+# keeps up to date while its PR is open, or only look for a tested bump to merge (`-f merge=true`).
 # Merging does not release: tag as usual (docs/maintainers.md "Releasing") to publish an image with the new rpi.
 # Needs, in the repo's Settings > Actions > General, "Allow GitHub Actions to create and approve pull
 # requests". No secret: a PR opened with GITHUB_TOKEN starts no `pull_request` run, so `propose`
@@ -86,14 +86,18 @@ jobs:
           above() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" = "$1" ]; }
           R=$GITHUB_REPOSITORY
           re='^[0-9]+\.[0-9]+\.[0-9]+$'
+          prs=$(api "repos/$R/pulls?state=open&base=main&per_page=100" \
+            --jq '.[] | select(.head.repo.full_name == "'"$R"'") | "\(.number) \(.head.sha) \(.head.ref) \(.created_at)"')
           v=$VERSION
           if [ -z "$v" ]; then
             # The highest release that is not yanked and was published at least 7 days ago, so a
-            # bad release has a week to be noticed and yanked before it runs here. A version named
-            # by hand (`-f version=`) skips the wait.
+            # bad release has a week to be noticed and yanked before it runs here, or a higher one
+            # whose bump PR is open: a version named by hand (`-f version=`) skips the wait, and
+            # is kept up to date here rather than undercut by a lower PR beside it.
+            bumps=$(sed -nE 's|^[0-9]+ [0-9a-f]{40} rpi-bump/v([0-9]+\.[0-9]+\.[0-9]+) .*|\1|p' <<<"$prs")
             v=$(curl -fsS -A zephyr-rpi-bump https://crates.io/api/v1/crates/rpi-tui/versions |
-              jq -r '.versions[] | select(.yanked == false and (.num | test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))
-                and (.created_at[:19] + "Z" | fromdateiso8601) <= now - 7 * 86400) | .num' |
+              jq -r --arg open "$bumps" '.versions[] | select(.yanked == false and (.num | test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))
+                and ((.created_at[:19] + "Z" | fromdateiso8601) <= now - 7 * 86400 or (.num | IN($open | split("\n")[])))) | .num' |
               sort -V | tail -1)
             [ -n "$v" ] || { note "no rpi release is 7 days old yet: nothing to do"; exit 0; }
           fi
@@ -101,6 +105,21 @@ jobs:
           old=$(sed -n 's/^ARG RPI_VERSION=//p' deploy/Dockerfile)
           [[ $old =~ $re ]] || { echo "deploy/Dockerfile pins no rpi version" >&2; exit 1; }
           above "$v" "$old" || { note "rpi $old is pinned, and $v is not above it: nothing to do"; exit 0; }
+          if [ -z "$VERSION" ]; then
+            # The binaries and .sha256 files the bump pins are uploaded apart from the crate and
+            # can be replaced: all four unchanged for 7 days too, or since this version's open PR
+            # was opened (they were pinned then).
+            at=$(awk -v b="rpi-bump/v$v" '$3 == b { print $4; exit }' <<<"$prs")
+            kept=$(api "repos/bigfish1913/pi-rust/releases/tags/v$v" | jq --arg v "$v" --arg at "$at" '
+              def t: .[:19] + "Z" | fromdateiso8601;
+              ([now - 7 * 86400, ($at | select(. != "") | t)] | max) as $cut
+              | [.assets[] | select(.name | IN(("x86_64", "aarch64") | "rpi-v\($v)-\(.)-unknown-linux-gnu.tar.gz" | ., . + ".sha256"))
+                | select(all(.created_at, .updated_at; t <= $cut))] | length')
+            [ "$kept" = 4 ] || {
+              note "the v$v release's binaries changed in the last 7 days: nothing to do (-f version=$v takes them as they are)"
+              exit 0
+            }
+          fi
           main=$(git rev-parse HEAD)
           state() {
             api "repos/$R/compare/$main...$1" --jq '
@@ -119,9 +138,7 @@ jobs:
                 if . == null then "none" elif .status != "completed" then "running"
                 elif .conclusion == "success" then "passed" else "failed" end'
           }
-          prs=$(api "repos/$R/pulls?state=open&base=main&per_page=100" \
-            --jq '.[] | select(.head.repo.full_name == "'"$R"'") | "\(.number) \(.head.sha) \(.head.ref)"')
-          while read -r n sha ref; do
+          while read -r n sha ref _; do
             [[ $n =~ ^[0-9]+$ ]] && [[ $sha =~ ^[0-9a-f]{40}$ ]] &&
               [[ $ref =~ ^rpi-bump/v([0-9]+\.[0-9]+\.[0-9]+)$ ]] || continue
             above "$v" "${BASH_REMATCH[1]}" || continue
