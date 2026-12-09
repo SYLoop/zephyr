@@ -415,8 +415,8 @@ fn turn_off_failing(store: &Store, job: &crate::store::Job) {
 
 /// Whether a failed run, by its `output` (which starts with its `label`, words the agent never
 /// writes), counts toward turning its job off: not one that could not start, that a pause cut,
-/// or that failed on something the pool fails over on, a rate limit or a provider error
-/// (`pool::classify` on its error's line alone, since a stalled run's report goes on with the
+/// or that failed on something the pool fails over on, a rate limit, a provider error or an
+/// empty balance (`pool::classify` on its error's line alone, since a stalled run's report goes on with the
 /// agent's words).
 fn counts(label: &str, output: &str) -> bool {
     let rest = output.strip_prefix(label).unwrap_or_default();

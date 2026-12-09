@@ -2702,6 +2702,32 @@ async fn an_overloaded_account_fails_over_to_the_next() {
 }
 
 #[tokio::test]
+async fn an_account_out_of_credit_fails_over_and_says_so() {
+    let home = home("failover-credit");
+    rate_limit(
+        &home,
+        "a",
+        "http error 400: Your credit balance is too low to access the Anthropic API.",
+    );
+    let gw = start(pooled(&home));
+    gw.say("m1", "owner", "hi").await;
+    let replies = gw.wait_replies(2).await;
+    assert!(
+        replies[0].starts_with(
+            "[zephyr] account a is out of credit (top it up with its provider), so it rests until "
+        ) && replies[0].ends_with("; switched to b"),
+        "{replies:?}"
+    );
+    assert_eq!(replies[1], "echo: [chat #1] hi");
+    // The rate-limit ladder: 15 minutes first.
+    let c = &cooldowns(&home)["a"];
+    let wait = c.until - zephyr::now();
+    assert!((14 * 60..=15 * 60).contains(&wait), "{wait}");
+    assert_eq!(c.level, 1);
+    gw.shutdown().await;
+}
+
+#[tokio::test]
 async fn an_ordinary_error_does_not_fail_over() {
     let home = home("failover-other-error");
     rate_limit(&home, "a", "invalid request: bad tool schema");
@@ -7469,6 +7495,74 @@ async fn once_does_not_remember_and_ok_does() {
     assert!(ran.contains("\nexec: exited 127\n"), "{ran}");
     let store = Store::open(&home.join("state.db")).unwrap();
     assert!(store.held_actions().unwrap().is_empty());
+    gw.shutdown().await;
+}
+
+/// Q2: a run a crash cut keeps its run key when its message goes to the agent again, so the send
+/// it already let through is a repeat in it, not the first of a new run (DESIGN §4.16).
+#[tokio::test]
+async fn a_send_let_through_before_a_crash_is_a_repeat_after_it() {
+    let home = home("gate-repeat-crash");
+    let approvals = "[approvals]\nmessages = \"auto\"";
+    let gw = start(on_file(&home, approvals));
+    // The send goes, then its command runs on: the gateway dies mid-run.
+    let slow = r#"[call exec {"command": "sleep 10; himalaya message send <<'EOF'\nTo: a@x.org\n\nhi\nEOF"}]"#;
+    gw.say("m1", "owner", slow).await;
+    let runs = || {
+        let db = rusqlite::Connection::open(home.join("state.db")).unwrap();
+        let Ok(mut stmt) = db.prepare("SELECT run FROM let_through") else {
+            return Vec::new(); // not made yet
+        };
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0)).unwrap();
+        rows.map(Result::unwrap).collect::<Vec<_>>()
+    };
+    wait(10, || !runs().is_empty()).await;
+    gw.task.abort(); // like kill -9
+    let _ = gw.task.await;
+    // rpi never kept the prompt: the next start sends the row again.
+    std::fs::remove_file(session_file(&home, "main").unwrap()).unwrap();
+    // Paused, that start puts the row back to `new` and holds it; it dies again before the row
+    // goes, so the start after it finds nothing dispatched: the key comes from state.db.
+    let store = || Store::open(&home.join("state.db")).unwrap();
+    store().set_paused(Some("user")).unwrap();
+    let gw = start(on_file(&home, approvals));
+    wait(10, || store().inbox_with_status("new").unwrap().len() == 1).await;
+    gw.task.abort();
+    let _ = gw.task.await;
+
+    let gw = start(on_file(&home, approvals));
+    gw.say("m2", "owner", "/resume").await;
+    let card = reply_where(&gw, "chat", |r| r.starts_with("[zephyr] approve #1:")).await;
+    assert!(card.contains(" in this run\n"), "{card}");
+    assert_eq!(log(&home, "prompt").len(), 2, "sent again");
+    assert_eq!(runs().len(), 1, "the same run: {:?}", runs());
+    gw.shutdown().await;
+}
+
+/// Q2: a run a crash cut and the next start resumes (`resume_pending`) keeps its run key while it
+/// runs, and its settle clears it (DESIGN §4.16).
+#[tokio::test]
+async fn a_resumed_run_keeps_the_run_key_of_the_run_a_crash_cut() {
+    let home = home("gate-key-resume");
+    let key = || {
+        let store = Store::open(&home.join("state.db")).unwrap();
+        store.meta("main.run_since").unwrap()
+    };
+    let gw = start(config(&home));
+    gw.say("m1", "owner", "[hang-pending] long job").await;
+    wait(10, || key().is_some()).await;
+    let before = key();
+    gw.task.abort(); // like kill -9
+    let _ = gw.task.await;
+    // The resumed run stays open until the file goes.
+    std::fs::write(home.join("resume_wait"), "").unwrap();
+    let gw = start(config(&home));
+    wait(10, || !log(&home, "resume_pending").is_empty()).await;
+    wait(10, || !log(&home, "queue_message").is_empty()).await; // the resume note: it runs
+    assert_eq!(key(), before, "the resumed run is the cut one");
+    std::fs::remove_file(home.join("resume_wait")).unwrap();
+    gw.wait_reply("resumed: [chat #1]").await;
+    wait(10, || key().is_none()).await;
     gw.shutdown().await;
 }
 

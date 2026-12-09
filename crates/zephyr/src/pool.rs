@@ -21,6 +21,8 @@ pub enum Failure {
     RateLimit(Option<i64>),
     /// The provider was overloaded, answered 5xx, or could not be reached.
     Provider,
+    /// The account is out of credit: it rests on the rate-limit ladder until the owner tops it up.
+    Credit,
     /// The account's sign-in was refused: the owner signs it in again.
     Auth,
     Other,
@@ -29,7 +31,10 @@ pub enum Failure {
 impl Failure {
     /// Whether the pool moves to the next account.
     pub fn fails_over(self) -> bool {
-        matches!(self, Failure::RateLimit(_) | Failure::Provider)
+        matches!(
+            self,
+            Failure::RateLimit(_) | Failure::Provider | Failure::Credit
+        )
     }
 
     /// The reset time to cool the account down with: the marker's, or the end of a provider
@@ -38,7 +43,7 @@ impl Failure {
         match self {
             Failure::RateLimit(resets) => resets,
             Failure::Provider => Some(now + PROVIDER_REST),
-            Failure::Auth | Failure::Other => None,
+            Failure::Credit | Failure::Auth | Failure::Other => None,
         }
     }
 }
@@ -47,11 +52,26 @@ impl Failure {
 /// (`http error 503: ...`) that status alone decides, since a 400's text can name a message index
 /// such as `messages.503`; else a status code counts only as a whole word.
 pub fn classify(error: &str) -> Failure {
+    let lower = error.to_ascii_lowercase();
+    let has = |phrases: &[&str]| phrases.iter().any(|p| lower.contains(p));
+    // Out of credit: a 402, or the providers' own words on a 400 or 429 (Anthropic answers 400,
+    // OpenAI's `insufficient_quota` 429). Never on a 401 or 403, which are not about credit.
+    let status = http_status(&lower);
+    if status == Some("402")
+        || matches!(status, None | Some("400" | "429"))
+            && has(&[
+                "credit balance is too low",
+                "insufficient_quota",
+                "insufficient credits",
+                "insufficient balance",
+                "requires more credits",
+            ])
+    {
+        return Failure::Credit;
+    }
     if let Some(resets) = rate_limit(error) {
         return Failure::RateLimit(resets);
     }
-    let lower = error.to_ascii_lowercase();
-    let has = |phrases: &[&str]| phrases.iter().any(|p| lower.contains(p));
     // 429 is a rate limit above; 408 is rpi's stream idle timeout.
     match http_status(&lower) {
         Some("401") => return Failure::Auth,
@@ -306,8 +326,9 @@ pub fn status(cfg: &Config, store: &Store, now: i64) -> anyhow::Result<Vec<Strin
 }
 
 /// Whether `[budget] daily_cost_usd` is set and misses an account's usage today: tokens, but no
-/// cost, since its provider reports none (zephyr's Cursor provider, for one).
-fn no_cost(cfg: &Config, (tokens, cost): (i64, f64)) -> bool {
+/// cost, since its provider reports none (zephyr's Cursor provider, for one). Also the day's
+/// whole spend, when there is no `[[account]]`.
+pub fn no_cost(cfg: &Config, (tokens, cost): (i64, f64)) -> bool {
     cfg.budget
         .as_ref()
         .is_some_and(|b| b.daily_cost_usd.is_some())
@@ -428,6 +449,21 @@ mod tests {
         ] {
             assert_eq!(classify(text), Failure::Other, "{text}");
         }
+        // Out of credit fails over on the rate-limit ladder; a 401 or 403 is never credit.
+        for text in [
+            r#"http error 400: {"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits."}}"#,
+            r#"http error 429: {"error":{"message":"You exceeded your current quota, please check your plan and billing details.","type":"insufficient_quota","code":"insufficient_quota"}}"#,
+            r#"http error 402: {"error":{"message":"Insufficient credits"}}"#,
+            "Insufficient Balance",
+        ] {
+            assert_eq!(classify(text), Failure::Credit, "{text}");
+        }
+        assert_eq!(
+            classify("http error 403: your credit balance is too low"),
+            Failure::Other
+        );
+        assert_eq!(classify("http error 403: Forbidden"), Failure::Other);
+        assert!(Failure::Credit.fails_over() && Failure::Credit.resets_at(1000).is_none());
         assert!(Failure::RateLimit(None).fails_over() && Failure::Provider.fails_over());
         assert!(!Failure::Auth.fails_over() && !Failure::Other.fails_over());
         // A fixed rest, which `cool_down` takes as a reset time: the backoff level stays.

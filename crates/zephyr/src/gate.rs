@@ -2349,7 +2349,7 @@ fn whose(store: &Store, snap: &Snapshot, session: &str) -> ((String, String), St
                 .is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit())));
     if main {
         let to = (snap.run.origin.as_ref()).map(|o| (o.channel.clone(), o.sender.clone()));
-        let since = snap.run.since_unix_ms.unwrap_or_default();
+        let since = snap.run.key_ms.unwrap_or_default();
         return (to.unwrap_or_default(), format!("main:{since}"));
     }
     // `task-7`, `task-7-1` (a retry on another account); `job-2-5`, `job-2-5-1`.

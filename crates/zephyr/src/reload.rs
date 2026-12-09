@@ -123,13 +123,18 @@ pub fn status_lines(cfg: &Config, store: &Store) -> anyhow::Result<Vec<String>> 
     let (tokens, cost) = store.spend(&day)?;
     let budget = cfg.budget.clone().unwrap_or_default();
     let limit = |v: Option<String>| v.unwrap_or_else(|| "none".into());
+    // With accounts, each account's line says it; without, this one does.
+    let uncounted = match cfg.accounts.is_empty() && crate::pool::no_cost(cfg, (tokens, cost)) {
+        true => "; the provider reports no cost, so daily_cost_usd does not count it",
+        false => "",
+    };
     let mut lines = vec![
         format!(
             "paused: {}",
             paused.map_or("no".into(), |r| format!("yes ({r})"))
         ),
         format!(
-            "spend:  {day} UTC: {tokens} tokens (limit {}), ${cost:.4} (limit {})",
+            "spend:  {day} UTC: {tokens} tokens (limit {}), ${cost:.4} (limit {}){uncounted}",
             limit(budget.daily_tokens.map(|v| v.to_string())),
             limit(budget.daily_cost_usd.map(|v| v.to_string()))
         ),
@@ -151,6 +156,35 @@ mod tests {
 
     fn first(c: &Config) -> Option<&Account> {
         c.accounts.first()
+    }
+
+    /// Without accounts, the day's spend line says when the cost limit cannot count it.
+    #[test]
+    fn the_spend_line_notes_usage_with_no_cost() {
+        let home = crate::test_dir("reload-spend");
+        let text = format!("rpi = '/r'\nhome = {home:?}\n[budget]\ndaily_cost_usd = 5\n");
+        let mut c: Config = toml::from_str(&text).unwrap();
+        let store = Store::open(&c.db_path()).unwrap();
+        let spend = |c: &Config| status_lines(c, &store).unwrap()[1].clone();
+        assert!(!spend(&c).contains("does not count"), "no tokens yet");
+        let day = store.today().unwrap();
+        store.add_spend(&day, 30, 0.0).unwrap();
+        assert!(
+            spend(&c).ends_with(
+                ", $0.0000 (limit 5); the provider reports no cost, so daily_cost_usd does not count it"
+            ),
+            "{}",
+            spend(&c)
+        );
+        // With accounts, each account's line says it instead.
+        c.accounts = cfg(POOL).accounts;
+        assert!(!spend(&c).contains("does not count"));
+        c.accounts.clear();
+        // A cost counted, or no cost limit: nothing to say.
+        store.add_spend(&day, 0, 0.01).unwrap();
+        assert!(!spend(&c).contains("does not count"));
+        c.budget = None;
+        assert!(!spend(&c).contains("does not count"));
     }
 
     #[test]

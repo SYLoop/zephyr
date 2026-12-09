@@ -533,7 +533,7 @@ async fn zephyr_hello_returns_the_snapshot() {
             "spend": {"tokens": 0, "cost": 0.0, "daily_tokens_limit": null, "daily_cost_limit": null},
             "queue": [],
             "failed_replies": 0,
-            "run": {"busy": false, "since_unix_ms": null, "origin": null, "current_tool": null, "tools_done": 0},
+            "run": {"busy": false, "since_unix_ms": null, "key_ms": null, "origin": null, "current_tool": null, "tools_done": 0},
             "proposals": 0,
             // No `$ZEPHYR_DESKTOP` here.
             "desktop": null,
