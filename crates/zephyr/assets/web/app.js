@@ -1039,7 +1039,7 @@
 
   // ---- the agent's desktop ----
 
-  const desk = { RFB: null, rfb: null };
+  const desk = { RFB: null, rfb: null, watching: false };
 
   // noVNC, loaded when the screen is first used. The page's CSP (img-src 'self') refuses the
   // `data:` images noVNC builds for JPEG and PNG tiles and for the pointer's shape, so the
@@ -1061,10 +1061,13 @@
     const held = Boolean(desktop && desktop.owner);
     // The daemon closes the socket at the hand back, which clears `desk.rfb`.
     const shown = Boolean(desk.rfb);
-    $("desktop-take").hidden = shown;
+    const watching = shown && desk.watching;
+    $("desktop-take").hidden = shown && !watching;
+    $("desktop-watch").hidden = shown || held;
+    $("desktop-unwatch").hidden = !watching;
     $("desktop-give").hidden = !held;
-    $("desktop-keys").hidden = !shown;
-    $("desktop-typed").hidden = !shown;
+    $("desktop-keys").hidden = !shown || watching;
+    $("desktop-typed").hidden = !shown || watching;
     const taken = "taken over since ";
     if (held) {
       const since = new Date(desktop.since_unix * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -1074,26 +1077,36 @@
     }
   }
 
-  // "Take over" is signed with the passkey; its ticket opens the socket, once.
-  async function takeDesktop() {
+  // "Take over" and "Watch" are each signed with the passkey; the ticket opens the socket, once.
+  // A Watch only looks (the daemon's x11vnc takes no input from it) and holds nothing, so the
+  // agent's browser goes on; a take, a vault or card fill, or an hour closes it.
+  async function openDesktop(verb) {
     $("desktop-note").textContent = "";
     try {
       const RFB = await loadRFB();
-      const signed = await sign({ op: "desktop", verb: "take" });
-      const took = await rpc("zephyr.desktop", Object.assign({ verb: "take" }, signed));
+      if (desk.rfb) desk.rfb.disconnect();
+      const signed = await sign({ op: "desktop", verb });
+      const got = await rpc("zephyr.desktop", Object.assign({ verb }, signed));
       const scheme = location.protocol === "https:" ? "wss://" : "ws://";
       const rfb = new RFB($("desktop-screen"), scheme + location.host + "/api/vnc", {
-        wsProtocols: ["zephyr-vnc", "zt." + took.ticket],
+        wsProtocols: ["zephyr-vnc", "zt." + got.ticket],
       });
+      rfb.viewOnly = verb === "watch";
       rfb.scaleViewport = true;
       rfb.addEventListener("disconnect", () => {
-        if (desk.rfb === rfb) desk.rfb = null;
+        if (desk.rfb === rfb) {
+          desk.rfb = null;
+          if (desk.watching) $("desktop-note").textContent = "the view closed";
+        }
         renderDesktop();
       });
       desk.rfb = rfb;
+      desk.watching = verb === "watch";
+      if (desk.watching) $("desktop-note").textContent = "watching; the agent goes on working";
       renderDesktop();
     } catch (error) {
-      $("desktop-note").textContent = clean(String((error && error.message) || "the desktop was not taken over"));
+      const failed = verb === "watch" ? "the desktop could not be watched" : "the desktop was not taken over";
+      $("desktop-note").textContent = clean(String((error && error.message) || failed));
     }
   }
 
@@ -1133,7 +1146,11 @@
 
   function wireDesktop() {
     const field = $("desktop-typed");
-    $("desktop-take").addEventListener("click", takeDesktop);
+    $("desktop-take").addEventListener("click", () => openDesktop("take"));
+    $("desktop-watch").addEventListener("click", () => openDesktop("watch"));
+    $("desktop-unwatch").addEventListener("click", () => {
+      if (desk.rfb && desk.watching) desk.rfb.disconnect();
+    });
     $("desktop-give").addEventListener("click", giveDesktop);
     $("desktop-keys").addEventListener("click", () => field.focus());
     field.addEventListener("input", (event) => {

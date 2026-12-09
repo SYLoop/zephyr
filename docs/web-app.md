@@ -118,6 +118,12 @@ without a key or a tap, after 60 minutes, or a minute after the app closes, and 
 a phone, **Keyboard** opens a field, and what you type in it is typed on the agent's screen. One
 device at a time; another can still hand it back.
 
+**Watch the desktop.** To see what the agent is doing without stopping it, tap **Watch** on the
+Desktop screen and approve with your passkey. You only look: taps and keys do nothing, and the
+agent's browser goes on working. The view closes when you tap **Stop watching**, when anyone takes
+over, when the vault or a card starts filling in a page (a card number would be on screen), and
+after 60 minutes. One device watches at a time.
+
 The screen is the agent's: it sees what is shown and can read what you type there. Sign in to
 sites through [the vault](vault-and-cards.md#the-vault) rather than by typing a password. The picture comes through
 the app's own connection; nothing listens for a VNC viewer, inside the container or out.
@@ -125,7 +131,7 @@ the app's own connection; nothing listens for a VNC viewer, inside the container
 **Before a release that touches `crates/zephyr/assets/web/`**, check by hand, on iOS Safari as a
 Home Screen app and on Android Chrome (a real browser is not part of the tests): enrol with
 `/web enrol`, sign in, chat, send a photo with **File**, approve a held message with the passkey, deny one from a
-notification, swipe one away on Android (it is denied), take over the desktop, type into the
+notification, swipe one away on Android (it is denied), watch the desktop while the agent browses, take over the desktop, type into the
 agent's browser with **Keyboard** (English and Korean), hand back, and `/web rm` from another
 channel signs the phone out. The browser's console must show no Content-Security-Policy errors,
 on the Desktop screen too, with a photo on the agent's screen.

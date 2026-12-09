@@ -201,6 +201,9 @@ pub struct Control {
     cfg: Config,
     /// Fills running now. Every change to `held` is made holding this lock.
     fills: Mutex<usize>,
+    /// Moves as each fill starts: the owner's Watch closes (`web::vnc`), since a card's number
+    /// is typed in plain sight.
+    started: watch::Sender<u64>,
     held: watch::Sender<Option<Held>>,
     /// Every take and hand back, in order, for the router's notes: a `watch` would fold a take
     /// and a quick hand back into no change at all.
@@ -244,6 +247,7 @@ impl Control {
         let control = Control {
             cfg: cfg.clone(),
             fills: Mutex::new(0),
+            started: watch::channel(0).0,
             held: watch::channel(None).0,
             events,
             taken: Mutex::new(Some(taken)),
@@ -439,7 +443,18 @@ impl Control {
             return None;
         }
         *fills += 1;
+        self.started.send_modify(|n| *n += 1);
         Some(Fill(self.clone()))
+    }
+
+    /// Whether a fill is typing now.
+    pub fn filling(&self) -> bool {
+        *self.fills.lock().unwrap_or_else(|e| e.into_inner()) > 0
+    }
+
+    /// Moves as each fill starts.
+    pub fn fills(&self) -> watch::Receiver<u64> {
+        self.started.subscribe()
     }
 
     pub fn changes(&self) -> watch::Receiver<Option<Held>> {

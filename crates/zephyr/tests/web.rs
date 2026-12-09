@@ -2836,6 +2836,22 @@ impl Ws {
             .await
     }
 
+    /// A signed "Watch": the whole answer.
+    async fn watch(&mut self, auth: &Authenticator) -> Value {
+        let signed = self
+            .sign(auth, json!({"op": "desktop", "verb": "watch"}))
+            .await;
+        self.rpc("zephyr.desktop", with(signed, json!({"verb": "watch"})))
+            .await
+    }
+
+    /// A signed "Watch" that works: its ticket.
+    async fn watch_ticket(&mut self, auth: &Authenticator) -> String {
+        let watched = self.watch(auth).await;
+        let ticket = watched["result"]["ticket"].as_str();
+        ticket.unwrap_or_else(|| panic!("{watched}")).to_string()
+    }
+
     /// A signed "Take over" that works: its ticket.
     async fn ticket(&mut self, auth: &Authenticator) -> String {
         let took = self.take(auth).await;
@@ -3025,7 +3041,7 @@ async fn take_over_needs_a_passkey_signature_and_give_does_not() {
     ws.desktop(false).await;
     assert!(!gw.held_flag().exists());
     let odd = ws.rpc("zephyr.desktop", json!({"verb": "keep"})).await;
-    assert_eq!(odd["error"]["message"], "verb is take or give");
+    assert_eq!(odd["error"]["message"], "verb is take, watch or give");
     gw.shutdown().await;
 }
 
@@ -3474,6 +3490,123 @@ async fn snapshot_shows_who_holds_the_desktop() {
         ws.desktop(false).await,
         json!({"owner": false, "since_unix": 0})
     );
+    gw.shutdown().await;
+}
+
+/// Whether one of the agent's commands could take its place on the desktop now, as the
+/// `agent-browser` and `xdotool` wrappers do: a shared lock on `desktop.lock`, not waited for.
+fn agent_may_run(gw: &Gateway) -> bool {
+    let lock = gw.held_flag().with_file_name("desktop.lock");
+    let script =
+        "import fcntl, sys\nf = open(sys.argv[1])\nfcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB)\n";
+    let status = std::process::Command::new("python3")
+        .args(["-I", "-c", script])
+        .arg(&lock)
+        .stderr(std::process::Stdio::null())
+        .status()
+        .unwrap();
+    status.success()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn watch_is_signed_apart_holds_nothing_and_a_take_ends_it() {
+    let (gw, phone, mut ws, cookie) = with_desktop("watch-sign", |_| {}).await;
+    let unsigned = ws.rpc("zephyr.desktop", json!({"verb": "watch"})).await;
+    assert_eq!(
+        unsigned["error"]["message"], "approve with your passkey",
+        "{unsigned}"
+    );
+    // A takeover's signature does not watch, nor a Watch's take over.
+    let take = ws
+        .sign(&phone, json!({"op": "desktop", "verb": "take"}))
+        .await;
+    let answer = ws
+        .rpc("zephyr.desktop", with(take, json!({"verb": "watch"})))
+        .await;
+    assert_eq!(answer["error"]["message"], OTHER, "{answer}");
+    let watch = ws
+        .sign(&phone, json!({"op": "desktop", "verb": "watch"}))
+        .await;
+    let answer = ws
+        .rpc("zephyr.desktop", with(watch, json!({"verb": "take"})))
+        .await;
+    assert_eq!(answer["error"]["message"], OTHER, "{answer}");
+    assert!(!gw.held_flag().exists());
+    // Signed: the screen comes through an x11vnc that takes no key or pointer.
+    let ticket = ws.watch_ticket(&phone).await;
+    let mut first = gw.vnc(&cookie, Some(&ticket)).await.expect("it opens");
+    assert_eq!(echoed(&mut first, b"RFB 003.008\n").await, b"RFB 003.008\n");
+    let auth = gw.home.join(".zephyr-xauthority");
+    assert_eq!(
+        gw.x11vnc("argv"),
+        [format!(
+            "-inetd -once -norc -nocmds -noremote -nossl -quiet -viewonly -display :99 -auth {}",
+            auth.display()
+        )]
+    );
+    // Nothing is held: no flag, nobody in the snapshot, and the agent's commands run on.
+    assert!(!gw.held_flag().exists());
+    assert_eq!(
+        ws.rpc("zephyr.hello", json!({})).await["result"]["desktop"],
+        json!({"owner": false, "since_unix": 0})
+    );
+    assert!(agent_may_run(&gw), "the agent's browser would wait");
+    // One Watch at a time: a new one ends the old (a phone that loaded the page anew).
+    let ticket = ws.watch_ticket(&phone).await;
+    let mut second = gw.vnc(&cookie, Some(&ticket)).await.expect("it opens");
+    vnc_closed(&mut first).await;
+    assert_eq!(echoed(&mut second, b"still").await, b"still");
+    // A take ends it, and is a takeover as ever, with an x11vnc that takes input.
+    let ticket = ws.ticket(&phone).await;
+    vnc_closed(&mut second).await;
+    let refused = ws.watch(&phone).await;
+    assert_eq!(
+        refused["error"]["message"],
+        "the desktop is taken over; watch it once it is handed back"
+    );
+    let mut held = gw.vnc(&cookie, Some(&ticket)).await.expect("it opens");
+    assert_eq!(echoed(&mut held, b"mine").await, b"mine");
+    assert!(!gw.x11vnc("argv").last().unwrap().contains("-viewonly"));
+    assert!(!agent_may_run(&gw), "the takeover holds the desktop");
+    ws.rpc("zephyr.desktop", json!({"verb": "give"})).await;
+    vnc_closed(&mut held).await;
+    gw.shutdown().await;
+}
+
+/// A card's number shows on the page as it is typed: a fill starting closes the Watch.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fill_starting_closes_a_watch() {
+    let (gw, phone, mut ws, cookie) = with_desktop("watch-fill", |_| {}).await;
+    let vault = "[[login]]\nname = \"github\"\nsite = \"https://github.com\"\n\
+                 username = \"aiden\"\npassword = \"hunter2-secret\"\ngranted = true\n";
+    std::fs::write(gw.home.join("vault.toml"), vault).unwrap();
+    let ticket = ws.watch_ticket(&phone).await;
+    let mut sock = gw.vnc(&cookie, Some(&ticket)).await.expect("it opens");
+    assert_eq!(echoed(&mut sock, b"up").await, b"up");
+    ws.say(r##"[call vault {"action": "fill", "name": "github", "password": "#pw"}]"##)
+        .await;
+    vnc_closed(&mut sock).await;
+    // The fill itself went on: a Watch never stops the agent.
+    let reply = ws
+        .event(|e| e["type"] == "message_end" && e.to_string().contains("vault: "))
+        .await;
+    assert!(
+        !reply.to_string().contains("the owner has the desktop"),
+        "{reply}"
+    );
+    gw.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_watch_ends_at_its_cap() {
+    let (gw, phone, mut ws, cookie) = with_desktop("watch-cap", |cfg| {
+        cfg.desktop_cap = Duration::from_millis(300);
+    })
+    .await;
+    let ticket = ws.watch_ticket(&phone).await;
+    let mut sock = gw.vnc(&cookie, Some(&ticket)).await.expect("it opens");
+    vnc_closed(&mut sock).await;
+    assert!(!gw.held_flag().exists());
     gw.shutdown().await;
 }
 

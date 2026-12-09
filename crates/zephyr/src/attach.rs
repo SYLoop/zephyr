@@ -943,6 +943,7 @@ impl Conn {
                 }
             }
             Some("desktop") if params["verb"] == "take" => Signed::Desktop,
+            Some("desktop") if params["verb"] == "watch" => Signed::Watch,
             _ => return refuse("op is decide, set or desktop"),
         };
         let cfg = self.cfgs.borrow().clone();
@@ -964,24 +965,34 @@ impl Conn {
     /// `zephyr.desktop` (DESIGN §4.3.3), the web app's alone: `{"verb": "take", challengeId,
     /// assertion}` takes the agent's desktop over and answers the ticket that opens `/api/vnc`.
     /// It is signed with the passkey, over a preimage of its own: the desktop holds the agent's
-    /// signed-in browser. `{"verb": "give"}` hands it back, unsigned: that only takes away.
+    /// signed-in browser. `{"verb": "watch", challengeId, assertion}` answers a ticket to look
+    /// only, signed over another preimage, since the screen shows that browser too; it holds
+    /// nothing. `{"verb": "give"}` hands it back, unsigned: that only takes away.
     async fn desktop(&mut self, id: &Value, params: &Value) -> Reply {
         let refuse = |why: &str| (vec![error(id, -32602, why)], false);
         let Some((session, _, hub)) = self.web.clone() else {
             return refuse("not available here");
         };
         match params["verb"].as_str() {
-            Some("take") => {
+            Some(verb @ ("take" | "watch")) => {
                 if params["assertion"].is_null() {
                     return refuse("approve with your passkey");
                 }
-                if let Err(why) = self.signed(params, |s| *s == Signed::Desktop) {
+                let want = match verb {
+                    "take" => Signed::Desktop,
+                    _ => Signed::Watch,
+                };
+                if let Err(why) = self.signed(params, |s| *s == want) {
                     return refuse(why);
                 }
                 if self.cfgs.borrow().desktop.is_none() {
                     return refuse("there is no desktop");
                 }
-                match crate::web::vnc::take(&hub, session).await {
+                let ticket = match want {
+                    Signed::Desktop => crate::web::vnc::take(&hub, session).await,
+                    _ => crate::web::vnc::watch(&hub, session).await,
+                };
+                match ticket {
                     Ok(ticket) => (vec![ok(id, json!({ "ticket": ticket }))], false),
                     Err(why) => refuse(why),
                 }
@@ -990,7 +1001,7 @@ impl Conn {
                 hub.desktop.give(crate::now());
                 (vec![ok(id, json!({}))], false)
             }
-            _ => refuse("verb is take or give"),
+            _ => refuse("verb is take, watch or give"),
         }
     }
 

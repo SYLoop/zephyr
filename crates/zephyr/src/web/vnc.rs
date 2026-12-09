@@ -2,6 +2,8 @@
 //! `take` is passkey-signed (`attach`), answers a ticket, and `GET /api/vnc` joins a WebSocket
 //! to an `x11vnc -inetd` whose only socket is one end of an unnamed socketpair: it listens
 //! nowhere, so the agent has nothing to connect to. `watchdog` gives the desktop back by itself.
+//! `watch` is the same socket for looking only (`x11vnc -viewonly`): it holds nothing, so the
+//! agent's browser goes on, and a take, a fill or its own cap closes it.
 
 use super::{App, Res};
 use crate::config::Config;
@@ -48,58 +50,67 @@ const X11VNC_ARGS: [&str; 7] = [
     "-quiet",
 ];
 
+/// What a ticket opens: the takeover's socket, or one that only looks (`watch`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Take,
+    Watch,
+}
+
 /// What opens `/api/vnc` once: 32 random bytes, of which only the SHA-256 is kept, for 30 s,
-/// bound to the session that asked.
+/// bound to the session that asked and to what it was asked for.
 #[derive(Default)]
 pub struct Tickets(Mutex<Vec<Ticket>>);
 
-/// A waiting ticket: its SHA-256, its session, and when it was made.
-type Ticket = ([u8; 32], [u8; 32], Instant);
+/// A waiting ticket: its SHA-256, its session, when it was made, and what it opens.
+type Ticket = ([u8; 32], [u8; 32], Instant, Mode);
 
 impl Tickets {
     /// A new ticket for `session`: base64url of 32 random bytes.
-    pub fn issue(&self, session: [u8; 32]) -> String {
-        self.issue_at(session, Instant::now())
+    pub fn issue(&self, session: [u8; 32], mode: Mode) -> String {
+        self.issue_at(session, mode, Instant::now())
     }
 
-    fn issue_at(&self, session: [u8; 32], now: Instant) -> String {
+    fn issue_at(&self, session: [u8; 32], mode: Mode, now: Instant) -> String {
         let ticket = super::random::<32>();
         let mut waiting = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        waiting.retain(|(_, _, at)| now.duration_since(*at) < TICKET_LIFE);
+        waiting.retain(|(_, _, at, _)| now.duration_since(*at) < TICKET_LIFE);
         if waiting.len() >= MAX_TICKETS {
             waiting.remove(0);
         }
-        waiting.push((super::passkey::sha256(&ticket), session, now));
+        waiting.push((super::passkey::sha256(&ticket), session, now, mode));
         data_encoding::BASE64URL_NOPAD.encode(&ticket)
     }
 
-    /// Whether `ticket` is `session`'s and under 30 s old. It is spent either way.
-    pub fn redeem(&self, ticket: &str, session: [u8; 32]) -> bool {
+    /// What `ticket` opens, when it is `session`'s and under 30 s old. It is spent either way.
+    pub fn redeem(&self, ticket: &str, session: [u8; 32]) -> Option<Mode> {
         self.redeem_at(ticket, session, Instant::now())
     }
 
-    fn redeem_at(&self, ticket: &str, session: [u8; 32], now: Instant) -> bool {
-        let Ok(ticket) = data_encoding::BASE64URL_NOPAD.decode(ticket.as_bytes()) else {
-            return false;
-        };
+    fn redeem_at(&self, ticket: &str, session: [u8; 32], now: Instant) -> Option<Mode> {
+        let ticket = data_encoding::BASE64URL_NOPAD
+            .decode(ticket.as_bytes())
+            .ok()?;
         let hash = super::passkey::sha256(&ticket);
         let mut waiting = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(at) = (waiting.iter()).position(|(h, _, _)| bool::from(h.ct_eq(&hash))) else {
-            return false;
-        };
-        let (_, owner, made) = waiting.remove(at);
-        bool::from(owner.ct_eq(&session)) && now.duration_since(made) < TICKET_LIFE
+        let at = (waiting.iter()).position(|(h, _, _, _)| bool::from(h.ct_eq(&hash)))?;
+        let (_, owner, made, mode) = waiting.remove(at);
+        (bool::from(owner.ct_eq(&session)) && now.duration_since(made) < TICKET_LIFE)
+            .then_some(mode)
     }
 }
 
 /// What the hub keeps of the takeover beside `desktop::Control`: the tickets, the one socket,
-/// and what the watchdog counts from.
+/// and what the watchdog counts from; and the one Watch socket, apart.
 pub struct Vnc {
     pub tickets: Tickets,
     /// Whether the one socket is open.
     open: watch::Sender<bool>,
     /// Moves when the holder takes over again: its old socket, if any, ends.
     again: watch::Sender<u64>,
+    /// The same two for the one Watch socket: a new watch ends the old one.
+    watching: watch::Sender<bool>,
+    watch_again: watch::Sender<u64>,
     seen: Mutex<Seen>,
     moved: tokio::sync::Notify,
 }
@@ -112,14 +123,16 @@ struct Seen {
     closed: Option<Instant>,
 }
 
-/// The one VNC socket, counted until dropped.
-struct Open(Arc<super::Hub>);
+/// The one VNC socket of its mode, counted until dropped.
+struct Open(Arc<super::Hub>, Mode);
 
 impl Drop for Open {
     fn drop(&mut self) {
         let vnc = &self.0.vnc;
-        vnc.note(|seen| seen.closed = Some(Instant::now()));
-        vnc.open.send_replace(false);
+        if self.1 == Mode::Take {
+            vnc.note(|seen| seen.closed = Some(Instant::now()));
+        }
+        vnc.slot(self.1).0.send_replace(false);
     }
 }
 
@@ -133,6 +146,8 @@ impl Vnc {
             tickets: Tickets::default(),
             open: watch::channel(false).0,
             again: watch::channel(0).0,
+            watching: watch::channel(false).0,
+            watch_again: watch::channel(0).0,
             seen: Mutex::new(seen),
             moved: tokio::sync::Notify::new(),
         }
@@ -154,6 +169,24 @@ impl Vnc {
     fn seen(&self) -> Seen {
         *self.seen.lock().unwrap_or_else(|e| e.into_inner())
     }
+
+    /// The socket of `mode`: whether it is open, and what ends it for a new one.
+    fn slot(&self, mode: Mode) -> (&watch::Sender<bool>, &watch::Sender<u64>) {
+        match mode {
+            Mode::Take => (&self.open, &self.again),
+            Mode::Watch => (&self.watching, &self.watch_again),
+        }
+    }
+
+    /// Ends the open socket of `mode`, if any, and waits a little for it to close.
+    async fn replace(&self, mode: Mode) {
+        let (open, again) = self.slot(mode);
+        let mut open = open.subscribe();
+        if *open.borrow() {
+            again.send_modify(|n| *n += 1);
+            let _ = tokio::time::timeout(REPLACE_WAIT, open.wait_for(|open| !open)).await;
+        }
+    }
 }
 
 impl Default for Vnc {
@@ -171,13 +204,25 @@ pub async fn take(hub: &super::Hub, session: [u8; 32]) -> Result<String, &'stati
     // The hold is published, so new commands wait; those already running end, or are ended,
     // before the owner gets a ticket.
     hub.desktop.drain().await;
-    let mut open = hub.vnc.open.subscribe();
-    if *open.borrow() {
-        hub.vnc.again.send_modify(|n| *n += 1);
-        let _ = tokio::time::timeout(REPLACE_WAIT, open.wait_for(|open| !open)).await;
-    }
+    hub.vnc.replace(Mode::Take).await;
     hub.vnc.note(|seen| seen.closed = None);
-    Ok(hub.vnc.tickets.issue(session))
+    Ok(hub.vnc.tickets.issue(session, Mode::Take))
+}
+
+pub const TAKEN: &str = "the desktop is taken over; watch it once it is handed back";
+
+/// The owner (signed, `attach`) watches the desktop: the ticket that opens `/api/vnc` to look
+/// only, or why not. Nothing is held, flagged or drained, so the agent's browser goes on. Not
+/// while the desktop is taken over or a fill types into it; an older Watch socket is ended.
+pub async fn watch(hub: &super::Hub, session: [u8; 32]) -> Result<String, &'static str> {
+    if hub.desktop.held().is_some() {
+        return Err(TAKEN);
+    }
+    if hub.desktop.filling() {
+        return Err(crate::desktop::FILLING);
+    }
+    hub.vnc.replace(Mode::Watch).await;
+    Ok(hub.vnc.tickets.issue(session, Mode::Watch))
 }
 
 /// Whether a client's frame is the owner acting: RFB's KeyEvent (4) or PointerEvent (5).
@@ -246,9 +291,10 @@ pub(super) async fn watchdog(app: Arc<App>) {
     }
 }
 
-/// `GET /api/vnc`: the takeover's WebSocket, for the signed-in session that holds the desktop
-/// (`admit` has checked its Origin). It offers `Sec-WebSocket-Protocol: zephyr-vnc, zt.<ticket>`
-/// and is answered `zephyr-vnc`. One at a time, outside the chat sockets' count.
+/// `GET /api/vnc`: the takeover's WebSocket, for the signed-in session that holds the desktop,
+/// or a Watch's, while nobody holds it and nothing fills (`admit` has checked its Origin). It
+/// offers `Sec-WebSocket-Protocol: zephyr-vnc, zt.<ticket>` and is answered `zephyr-vnc`. One of
+/// each at a time, outside the chat sockets' count.
 pub(super) fn ws(mut req: Request<Incoming>, app: &Arc<App>) -> Res {
     let Some(session) = app.session(req.headers()) else {
         return super::text(StatusCode::UNAUTHORIZED, "");
@@ -266,29 +312,36 @@ pub(super) fn ws(mut req: Request<Incoming>, app: &Arc<App>) -> Res {
     let mine = |held: Option<crate::desktop::Held>| {
         held.is_some_and(|h| bool::from(h.session.ct_eq(&session.token_hash)))
     };
-    if !offered.iter().any(|p| p == PROTOCOL)
-        || !ticket.is_some_and(|t| hub.vnc.tickets.redeem(t, session.token_hash))
-        || !mine(hub.desktop.held())
-    {
+    let mode = match offered.iter().any(|p| p == PROTOCOL) {
+        true => ticket.and_then(|t| hub.vnc.tickets.redeem(t, session.token_hash)),
+        false => None,
+    };
+    // Listening for a fill before looking: one that starts after the look closes the Watch.
+    let fills = hub.desktop.fills();
+    let allowed = match mode {
+        Some(Mode::Take) => mine(hub.desktop.held()),
+        Some(Mode::Watch) => hub.desktop.held().is_none() && !hub.desktop.filling(),
+        None => false,
+    };
+    let Some(mode) = mode.filter(|_| allowed) else {
         return super::text(StatusCode::UNAUTHORIZED, "");
-    }
+    };
     // Listening before the socket counts as open: a take that finds it open has then been
     // heard, however early in the bridge's setup it comes.
-    let again = hub.vnc.again.subscribe();
-    if !hub
-        .vnc
-        .open
-        .send_if_modified(|open| !std::mem::replace(open, true))
-    {
+    let (slot, again) = hub.vnc.slot(mode);
+    let again = again.subscribe();
+    if !slot.send_if_modified(|open| !std::mem::replace(open, true)) {
         return super::text(StatusCode::SERVICE_UNAVAILABLE, "");
     }
-    let open = Open(hub.clone());
-    hub.vnc.note(|seen| seen.closed = None);
+    let open = Open(hub.clone(), mode);
+    if mode == Mode::Take {
+        hub.vnc.note(|seen| seen.closed = None);
+    }
     let (upgrade, app) = (hyper::upgrade::on(&mut req), app.clone());
     tokio::spawn(async move {
         // Fails when the client went away before the 101 reached it.
         match upgrade.await {
-            Ok(upgraded) => bridge(TokioIo::new(upgraded), session, &app, open, again).await,
+            Ok(upgraded) => bridge(TokioIo::new(upgraded), session, &app, open, again, fills).await,
             Err(_) => drop(open),
         }
     });
@@ -306,12 +359,17 @@ pub(super) fn ws(mut req: Request<Incoming>, app: &Arc<App>) -> Res {
 
 /// Starts x11vnc for one client, as the agent: it is an X client of the agent's own server, and
 /// root speaking X to that would hand the agent a parser inside a root process. Its stdin and
-/// stdout are one end of an unnamed socketpair; the other end is what comes back.
-fn x11vnc(cfg: &Config) -> std::io::Result<(tokio::process::Child, tokio::net::UnixStream)> {
+/// stdout are one end of an unnamed socketpair; the other end is what comes back. A Watch's
+/// takes no key or pointer from its viewer (`-viewonly`), whatever the page sends.
+fn x11vnc(
+    cfg: &Config,
+    mode: Mode,
+) -> std::io::Result<(tokio::process::Child, tokio::net::UnixStream)> {
     let display = cfg.desktop.as_deref().unwrap_or_default();
     let (ours, theirs) = std::os::unix::net::UnixStream::pair()?;
     let mut cmd = std::process::Command::new(&cfg.x11vnc);
     cmd.args(X11VNC_ARGS)
+        .args((mode == Mode::Watch).then_some("-viewonly"))
         .args(["-display", display, "-auth"])
         .arg(cfg.home.join(crate::desktop::XAUTHORITY))
         .stdin(Stdio::from(std::os::fd::OwnedFd::from(theirs.try_clone()?)))
@@ -326,13 +384,16 @@ fn x11vnc(cfg: &Config) -> std::io::Result<(tokio::process::Child, tokio::net::U
 
 /// Joins the WebSocket's binary frames to x11vnc, with no cap on how many (a pointer drag sends
 /// hundreds). Closed by a text frame, a frame over 1 MiB, x11vnc ending, the session ending,
-/// the hand back, and the holder taking over again (`again`); x11vnc is killed with it.
+/// the hand back, and the holder taking over again (`again`); x11vnc is killed with it. A Watch
+/// is closed by a take (anyone's), a fill starting (a card's number shows on the page), a newer
+/// Watch, and `Config::desktop_cap`: it sends no input, so there is no idle to count.
 async fn bridge<S>(
     io: S,
     session: WebSession,
     app: &App,
     open: Open,
     mut again: watch::Receiver<u64>,
+    mut fills: watch::Receiver<u64>,
 ) where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
@@ -344,9 +405,12 @@ async fn bridge<S>(
     let ws = WebSocketStream::from_raw_socket(io, Role::Server, Some(limits)).await;
     let (mut sink, mut frames) = ws.split();
     let hub = &app.hub;
-    let started = x11vnc(&app.cfg());
+    let watching = open.1 == Mode::Watch;
+    let cap = tokio::time::sleep(app.cfg().desktop_cap);
+    tokio::pin!(cap);
+    let started = x11vnc(&app.cfg(), open.1);
     if let Err(e) = &started {
-        eprintln!("zephyr: starting x11vnc for the takeover: {e}");
+        eprintln!("zephyr: starting x11vnc for the desktop: {e}");
     }
     if let Ok((child, sock)) = started {
         let (mut from_vnc, mut to_vnc) = sock.into_split();
@@ -358,15 +422,19 @@ async fn bridge<S>(
             (held.as_ref()).is_some_and(|h| h.session == session.token_hash)
         };
         loop {
-            // Looked at before each wait: a hand back while this socket was being set up came
-            // before `held` was listening for it.
-            if !mine(&held.borrow_and_update()) {
+            // Looked at before each wait: a hand back (or, for a Watch, a take or a fill) while
+            // this socket was being set up came before `held` was listening for it.
+            let ended = match watching {
+                false => !mine(&held.borrow_and_update()),
+                true => held.borrow_and_update().is_some() || fills.has_changed().unwrap_or(true),
+            };
+            if ended {
                 break;
             }
             tokio::select! {
                 frame = frames.next() => match frame {
                     Some(Ok(Message::Binary(bytes))) => {
-                        if is_input(&bytes) {
+                        if is_input(&bytes) && !watching {
                             hub.vnc.input();
                         }
                         // A write can block for as long as x11vnc or the client does not
@@ -377,6 +445,7 @@ async fn bridge<S>(
                             }
                             _ = again.changed() => false,
                             _ = held.changed() => false,
+                            _ = fills.changed(), if watching => false,
                         };
                         if !sent {
                             break;
@@ -396,6 +465,7 @@ async fn bridge<S>(
                             }
                             _ = again.changed() => false,
                             _ = held.changed() => false,
+                            _ = fills.changed(), if watching => false,
                         };
                         if !sent {
                             break;
@@ -408,6 +478,8 @@ async fn bridge<S>(
                         break;
                     }
                 }
+                _ = fills.changed(), if watching => break,
+                () = &mut cap, if watching => break,
                 _ = checks.tick() => {
                     if app.live(&session.token_hash).is_none() {
                         break;
@@ -437,7 +509,8 @@ mod tests {
         let tickets = Tickets::default();
         let now = Instant::now();
         let (me, other) = ([1; 32], [2; 32]);
-        let ticket = tickets.issue_at(me, now);
+        let take = Mode::Take;
+        let ticket = tickets.issue_at(me, take, now);
         let raw = data_encoding::BASE64URL_NOPAD
             .decode(ticket.as_bytes())
             .unwrap();
@@ -448,23 +521,28 @@ mod tests {
             assert_eq!(kept[0].0, crate::web::passkey::sha256(&raw));
             assert_ne!(&kept[0].0[..], &raw[..], "the ticket itself is kept");
         }
-        assert!(tickets.redeem_at(&ticket, me, now + Duration::from_secs(29)));
-        assert!(!tickets.redeem_at(&ticket, me, now), "used");
+        let later = now + Duration::from_secs(29);
+        assert_eq!(tickets.redeem_at(&ticket, me, later), Some(take));
+        assert_eq!(tickets.redeem_at(&ticket, me, now), None, "used");
         // Another session's is refused, and spent.
-        let ticket = tickets.issue_at(me, now);
-        assert!(!tickets.redeem_at(&ticket, other, now));
-        assert!(!tickets.redeem_at(&ticket, me, now));
+        let ticket = tickets.issue_at(me, take, now);
+        assert_eq!(tickets.redeem_at(&ticket, other, now), None);
+        assert_eq!(tickets.redeem_at(&ticket, me, now), None);
         // 31 s old.
-        let ticket = tickets.issue_at(me, now);
-        assert!(!tickets.redeem_at(&ticket, me, now + Duration::from_secs(31)));
+        let ticket = tickets.issue_at(me, take, now);
+        let late = now + Duration::from_secs(31);
+        assert_eq!(tickets.redeem_at(&ticket, me, late), None);
         for junk in ["", "zt.", "not base64!", &"A".repeat(43)] {
-            assert!(!tickets.redeem_at(junk, me, now), "{junk}");
+            assert_eq!(tickets.redeem_at(junk, me, now), None, "{junk}");
         }
+        // A Watch's ticket opens a Watch, never a takeover.
+        let ticket = tickets.issue_at(me, Mode::Watch, now);
+        assert_eq!(tickets.redeem_at(&ticket, me, now), Some(Mode::Watch));
         // A flood of asking keeps 16, the newest.
-        let all: Vec<String> = (0..20).map(|_| tickets.issue_at(me, now)).collect();
+        let all: Vec<String> = (0..20).map(|_| tickets.issue_at(me, take, now)).collect();
         assert_eq!(tickets.0.lock().unwrap().len(), MAX_TICKETS);
-        assert!(!tickets.redeem_at(&all[0], me, now));
-        assert!(tickets.redeem_at(&all[19], me, now));
+        assert_eq!(tickets.redeem_at(&all[0], me, now), None);
+        assert_eq!(tickets.redeem_at(&all[19], me, now), Some(take));
     }
 
     #[test]
