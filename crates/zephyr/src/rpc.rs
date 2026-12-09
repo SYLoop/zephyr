@@ -687,6 +687,8 @@ pub struct Tally {
     pub outbound: Vec<String>,
     /// Model turns taken (`turn_end`), for `budget.run_turns`.
     pub turns: u32,
+    /// Tool calls started: a run with any may have acted, so it is never run again blind.
+    pub tools: u32,
     /// `send_file` and `schedule` calls that succeeded, as `(tool, args)`: the daemon carries
     /// them out when the run settles (`crate::tools`, DESIGN §4.11).
     pub requests: Vec<(String, Value)>,
@@ -794,6 +796,9 @@ impl Tally {
         }
         if ev["type"] == "turn_end" {
             self.turns += 1;
+        }
+        if ev["type"] == "tool_execution_start" {
+            self.tools += 1;
         }
         if let (Some(id), Some(tool @ ("send_file" | "schedule"))) =
             (ev["toolCallId"].as_str(), ev["toolName"].as_str())

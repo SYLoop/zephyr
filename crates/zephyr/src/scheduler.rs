@@ -374,8 +374,9 @@ pub async fn execute(
         _ => cfg,
     };
     // A job runs on the first account not cooling down. An attempt that hit a rate limit or a
-    // provider error cools that account and retries on the next one, in a fresh session; each
-    // account is tried once.
+    // provider error cools that account and retries on the next one, in a fresh session, unless
+    // it called a tool: that may have acted, and the fresh session would not know to check.
+    // Each account is tried once.
     let mut crossed = false;
     for attempt in 0.. {
         let session = match attempt {
@@ -391,7 +392,7 @@ pub async fn execute(
                 Err(until) => {
                     let which = provider.map_or(String::new(), |p| format!("{p} "));
                     let why = format!(
-                        "every {which}account is rate-limited until {}",
+                        "every {which}account is cooling down until {}",
                         crate::pool::iso(until)
                     );
                     return ("failed", format!("{label} could not start: {why}"), crossed);
@@ -400,7 +401,7 @@ pub async fn execute(
         };
         // Only the first attempt reopens the stored session; a failover starts fresh.
         let resume = spec.resume && attempt == 0;
-        let (status, text, over, error) =
+        let (status, text, over, error, acted) =
             attempt_once(cfg, store, spec, &session, account, resume).await;
         crossed |= over;
         // Only the run's own error: the label holds ids ("task #429") and a cut-short report
@@ -418,14 +419,15 @@ pub async fn execute(
             eprintln!("zephyr: recording a cooldown failed: {e}");
             return (status, text, crossed);
         }
-        if attempt + 1 >= accounts.len() {
+        if acted || attempt + 1 >= accounts.len() {
             return (status, text, crossed);
         }
     }
     unreachable!("the attempt loop always returns")
 }
 
-/// One attempt of a run on `account`, in its own fresh child.
+/// One attempt of a run on `account`, in its own fresh child. Returns `(status, output, crossed
+/// the budget, the run's own error, whether it called a tool)`.
 async fn attempt_once(
     cfg: &Config,
     store: &mut Store,
@@ -433,7 +435,7 @@ async fn attempt_once(
     session: &str,
     account: Option<&crate::config::Account>,
     resume: bool,
-) -> (&'static str, String, bool, Option<String>) {
+) -> (&'static str, String, bool, Option<String>, bool) {
     let label = &spec.label;
     if let Some(id) = spec.task {
         // Recorded first, so a restart during this attempt resumes this session.
@@ -452,6 +454,7 @@ async fn attempt_once(
                 format!("{label} could not start: {e:#}"),
                 false,
                 None,
+                false,
             )
         }
     };
@@ -508,7 +511,7 @@ async fn attempt_once(
     crate::tools::apply(store, cfg, &tally.requests, Some(spec.to.clone()));
     let crossed = book(store, cfg, account, tally.used);
     child.stop().await;
-    (out.0, out.1, crossed, error)
+    (out.0, out.1, crossed, error, tally.tools > 0)
 }
 
 /// The most a cut-short run's last message adds to its report, as `tasks::MAX_REPORT` is for a
