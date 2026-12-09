@@ -824,12 +824,18 @@ pub fn check_command(command: &str) -> Result<(), String> {
     if command.is_empty() {
         return Err("`check` is empty".into());
     }
-    if let Some(p) = crate::policy::programs(command)
-        .into_iter()
-        .find(|p| DRIVERS.contains(&p.as_str()))
-    {
+    // Any word that names a driver, once quotes, backslashes and line continuations are taken
+    // out, so no runner (`find -exec`, `script -c`, `coproc`) or quote trick hides one.
+    // shortcut: a name put together at run time (`$P`, `a${x}gent-browser`) is not seen; the
+    // owner reads the check before `/job ok`.
+    let plain = command
+        .replace("\\\n", "")
+        .replace(['\'', '"', '`', '\\'], "");
+    let word = |c: char| c.is_alphanumeric() || "-_.".contains(c);
+    if let Some(p) = plain.split(|c| !word(c)).find(|w| DRIVERS.contains(w)) {
         return Err(format!(
-            "a check is a cheap read and may not drive the browser or the desktop ({p})"
+            "a check is a cheap read and may not drive the browser or the desktop, nor name \
+             the program that does ({p})"
         ));
     }
     let args = json!({ "command": command });
@@ -1433,11 +1439,19 @@ mod tests {
             "test -f x && sh -c 'xdotool key Return'",
             "echo $(camoufox-python -c 'print(1)')",
             "timeout 5 xdotool getactivewindow",
+            "false && echo \"$[ \"'\" ]\"; agent-browser click @e1",
+            "find . -maxdepth 0 -exec agent-browser click @e1 \\;",
+            "script -qc 'agent-browser click @e1' /dev/null",
+            "coproc agent-browser click @e1",
+            "parallel ::: 'xdotool key Return'",
+            "agent-brow\"\"ser click @e1",
+            "agent-\\\nbrowser click @e1",
+            "grep -c agent-browser notes.txt",
         ] {
             let why = check_command(drives).unwrap_err();
             assert!(why.contains("may not drive the browser"), "{drives}: {why}");
         }
-        assert!(check_command("grep -c agent-browser notes.txt").is_ok());
+        assert!(check_command("grep -c agent-browser-notes notes.txt").is_ok());
         assert!(
             schedule(&json!({ "name": "n", "schedule": "s", "prompt": "p", "check": 1 })).is_err()
         );
