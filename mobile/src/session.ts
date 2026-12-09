@@ -268,6 +268,19 @@ export class Session {
     }
   }
 
+  /** A file picked to send (app.js's "File"): saved for the agent, its line returned for the draft; a failure is a notice naming the file. */
+  async upload(name: string, uri: string, size?: number): Promise<string | null> {
+    try {
+      if (!this.client) throw { message: 'not connected; trying again' };
+      if ((size ?? 0) > 25 * 1024 * 1024) throw { message: 'over 25 MB' };
+      const body = await (await fetch(uri)).blob();
+      return await this.client.upload(name, body);
+    } catch (e) {
+      this.add({ kind: 'notice', text: clean(name + ': ' + said(e)) });
+      return null;
+    }
+  }
+
   /** `/new`: the daemon starts a fresh conversation (memory and rules are kept); its reply follows. */
   async newChat(): Promise<boolean> {
     // An empty conversation is already new: another /new would only leave an empty session behind.

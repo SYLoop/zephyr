@@ -25,7 +25,7 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'applic
 function createStub({ dist, port = 0 }) {
   const st = {
     host: '', code: 'ABCD-1234', challenges: new Map(), signs: new Map(), keys: [], cookies: new Set(),
-    sockets: new Set(), blocked: false, proposals: [], decided: [], prompts: [], loginCount: 0, busy: false,
+    sockets: new Set(), blocked: false, proposals: [], decided: [], prompts: [], uploads: [], loginCount: 0, busy: false,
     stopped: 0, paused: false, log: [], model: 'test-model', failures: [],
     history: [{ role: 'user', content: 'earlier question', origin: { channel: 'chat' } }, { role: 'assistant', content: [{ type: 'text', text: 'earlier answer' }] }],
   };
@@ -112,6 +112,16 @@ function createStub({ dist, port = 0 }) {
         status();
         return send(res, 200, {});
       }
+    }
+    // The daemon's upload (web/mod.rs `upload`): raw bytes, the name percent-encoded in X-Zephyr-Name.
+    if (req.method === 'POST' && p === '/api/upload') {
+      if (!authed(req)) return send(res, 401, { error: 'sign in first' });
+      if (req.headers['content-type'] !== 'application/octet-stream') return send(res, 415, { error: 'raw bytes only' });
+      const name = decodeURIComponent(req.headers['x-zephyr-name'] || 'file');
+      let bytes = 0;
+      for await (const chunk of req) bytes += chunk.length;
+      st.uploads.push({ name, bytes });
+      return send(res, 200, { line: `[attached file: /home/zephyr/inbox/${name}]` });
     }
     if (req.method === 'POST' && p.startsWith('/api/')) {
       if (req.headers['content-type'] !== 'application/json') return send(res, 415, { error: 'json only' });
