@@ -64,7 +64,7 @@ sudo rm -f $Z/state.db-wal $Z/state.db-shm
 sudo mkdir -p $Z/approved
 sudo cp $B/approved-USER.md.$D $Z/approved/USER.md
 sudo cp $B/approved-MEMORY.md.$D $Z/approved/MEMORY.md
-# The rest; leave out any you want to keep as it is now.
+# The rest; leave out any you want to keep as it is now, and vault.toml and zephyr.toml unless lost (below).
 for f in zephyr.toml vault.toml facts.toml host.toml secrets.env RULES.md GOALS.md PERSONA.md; do
   sudo test -e $B/$f.$D && sudo cp $B/$f.$D $Z/$f
 done
@@ -74,9 +74,13 @@ zephyr up                                        # with the CLI of the version t
 A newer `state.db` cannot be read by an older zephyr (migrations only go forward), so restore a
 backup made by the version you start, or start a newer one. Put `approved/` back before the first
 start: a start that finds none takes whatever the agent's working memory (`~/.zephyr/memory`)
-holds as approved. A restored `state.db` also brings back what it held that day: recipients you
-approved and actions that were waiting for `/ok`, even ones you removed or refused since. Look at
-`/held` and `/activity grants` once it is up.
+holds as approved. A restored `state.db` also brings back what it held that day, even what you
+removed, refused or took back since: recipients you approved, actions that were waiting for `/ok`,
+your jobs (one whose time has passed runs at the first tick, seconds after `zephyr up`) and the
+tasks that were queued or running (they start again). A restored `vault.toml` brings back logins
+and grants you took back since, and a restored `zephyr.toml` settings you made stricter since,
+approvals among them: leave both out of the loop unless they are lost. Once it is up, look at
+`/job list`, `/held` and `/activity grants` at once.
 
 **Copying the backups off the machine.** `backups/` sits on the disk it backs up. A root systemd
 timer running [restic](https://restic.net) keeps encrypted copies elsewhere: another disk, or any
@@ -132,7 +136,8 @@ machine: install the CLI of the same version, `zephyr up`, `zephyr doctor`.
 **The disk is full.** Messages, replies and backups all write to `state.db`, so they stop with it.
 zephyr says so first: once the disk holding `~/.zephyr-daemon` has under 5% or 1 GiB free, the
 daemon sends you one message (it looks hourly; it tells you again only after the disk was back
-over 10% and 2 GiB), `zephyr doctor` warns, and `zephyr alert` posts once. Look at, in this order:
+over 10% and 2 GiB), `zephyr doctor` warns, and `zephyr alert` posts once. The daily backup waits
+while the disk has under twice `state.db`'s size free. Look at, in this order:
 `docker image prune` (keep the running release and the one before it, for going back),
 `~/.zephyr-daemon/*.bak` (the newest 5 versions are kept), `~/.zephyr/sessions` (task and job
 sessions go after 30 days; `main` sessions stay), `.procs` logs (50 MB each, gone 30 days after they

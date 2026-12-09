@@ -146,7 +146,7 @@ either elsewhere.
   extra `AGENTS*.md` the agent writes is renamed `*.ignored-by-zephyr` before the next start.
 - `/forget TEXT` removes every memory line holding TEXT (at least 3 characters, any case), saves
   that at once and lists what went; `/memory undo` puts it back. The reply says where the text is
-  still kept (the memory's git history, past conversations, the message log, your rules, goals or
-  persona). `/memory squash yes` then drops the memory's git history, keeping the files as they
-  are; `/memory undo` cannot go back past it.
+  still kept (the memory's git history, past conversations, the message log, the daily backups
+  (7 days), your rules, goals or persona). `/memory squash yes` then drops the memory's git
+  history, keeping the files as they are; `/memory undo` cannot go back past it.
 - When the agent drafts a skill or a connector, you get its diff the same way (below).
