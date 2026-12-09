@@ -1337,7 +1337,19 @@ fn sections(
                 Some(command) => format!("local, runs `{command}`"),
                 None => "remote (HTTP)".into(),
             };
-            out.push_str(&format!("- **{}**: {what}\n", m.name));
+            // Tools the owner turned off: the gate refuses them, so the agent need not try.
+            let off: Vec<String> = (m.classes.iter())
+                .filter(|(_, c)| c.trim().eq_ignore_ascii_case("off"))
+                .map(|(tool, _)| format!("`{tool}`"))
+                .collect();
+            let off = match off.is_empty() {
+                true => String::new(),
+                false => format!(
+                    "; the owner turned off {}, so don't call them",
+                    off.join(", ")
+                ),
+            };
+            out.push_str(&format!("- **{}**: {what}{off}\n", m.name));
         }
     }
     out.push_str(&format!(
@@ -1606,6 +1618,7 @@ mod tests {
     fn connectors_get_their_secrets_or_are_left_out() {
         let cfg = cfg(
             "[[mcp]]\nname = 'docs'\nurl = 'https://x/mcp'\nheaders = { Authorization = 'Bearer ${DOCS_TOKEN}' }\n\
+             classes = { search = 'none', delete_page = 'off', 'API-post-page' = 'off' }\n\
              [[mcp]]\nname = 'local'\ncommand = 'python3'\nargs = ['/zephyr/s.py', '${NOPE}']\n",
         );
         std::fs::create_dir_all(cfg.state_dir()).unwrap();
@@ -1641,7 +1654,11 @@ mod tests {
             std::fs::Permissions::from_mode(0o755),
         )
         .unwrap();
-        assert!(text.contains("- **docs**: remote (HTTP)"), "{text}");
+        // A tool the owner turned off is named, so the agent does not call it.
+        assert!(
+            text.contains("- **docs**: remote (HTTP); the owner turned off `API-post-page`, `delete_page`, so don't call them\n"),
+            "{text}"
+        );
         assert!(
             !text.contains("**local**"),
             "a connector missing a secret is left out"
