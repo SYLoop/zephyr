@@ -117,6 +117,14 @@ const CURL: &str = r#"#!/bin/bash
 exit "${SHIM_CURL_FAIL:-0}"
 "#;
 
+/// `df -Pk DIR`: `$SHIM_DF` is the size and the space available in KiB (default 100 GiB, half
+/// free), never the disk the test runs on.
+const DF: &str = r#"#!/bin/bash
+read -r size avail <<< "${SHIM_DF:-104857600 52428800}"
+echo "Filesystem     1024-blocks      Used Available Capacity Mounted on"
+echo "/dev/shim      $size $((size - avail)) $avail 50% /"
+"#;
+
 /// `cargo`: logged like `docker`. `install` writes a fake `~/.cargo/bin/zephyr` that logs how it
 /// was run to exec.log, as the image's CLI does.
 const CARGO: &str = r#"#!/bin/bash
@@ -161,6 +169,7 @@ impl Env {
             ("systemctl", SYSTEMCTL),
             ("loginctl", LOGINCTL),
             ("curl", CURL),
+            ("df", DF),
             ("tailscale", TAILSCALE),
             ("cargo", CARGO),
             ("sudo", REFUSED),
@@ -1797,6 +1806,39 @@ fn alert_installs_a_user_timer_and_posts_only_when_health_changes() {
     assert!(posts(&env).is_empty(), "the same count again: nothing new");
     check(&[]);
     assert!(posts(&env).is_empty(), "healthy all along");
+    // A disk running low (under 5% free) is posted once, and again only once it was back over 10%.
+    let low = [("SHIM_DF", "104857600 4194304")];
+    check(&low);
+    let p = posts(&env);
+    assert_eq!(p.len(), 1, "{p:?}");
+    assert!(
+        p[0].windows(2)
+            .any(|w| w == ["-H", "Title: zephyr's disk is almost full"]),
+        "{p:?}"
+    );
+    let body = &p[0][p[0].iter().position(|a| a == "-d").unwrap() + 1];
+    assert_eq!(
+        body,
+        "zephyr's disk is almost full: 4.0 GiB of 100.0 GiB free"
+    );
+    // The same state is not written again: a write on a full disk could leave the file empty.
+    let state = env.home.join(".local/state/zephyr/alert-state");
+    let then = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+    let file = std::fs::File::options().write(true).open(&state).unwrap();
+    file.set_modified(then).unwrap();
+    check(&low);
+    assert_eq!(std::fs::metadata(&state).unwrap().modified().unwrap(), then);
+    assert_eq!(std::fs::read_to_string(&state).unwrap(), "up 0 low\n");
+    check(&[("SHIM_DF", "104857600 7340032")]);
+    assert!(posts(&env).is_empty(), "under 10%: still low, told once");
+    check(&[]);
+    check(&low);
+    assert_eq!(posts(&env).len(), 1, "low again after it was back");
+    check(&[]);
+    assert!(
+        posts(&env).is_empty(),
+        "nothing to say of a disk back over 10%"
+    );
     // A post that fails is made again at the next check.
     let out = env.zephyr_env(
         &["alert", "check"],

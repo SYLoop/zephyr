@@ -1,9 +1,10 @@
 //! `zephyr alert setup|check|test|off`: a systemd user timer on the host checks the gateway every
-//! 5 minutes and posts to an ntfy topic when it goes down and when it comes back.
+//! 5 minutes and posts to an ntfy topic when it goes down and when it comes back, and when the
+//! disk holding its state runs low.
 
 use super::{agent_ids, home, run, Args, Host};
 use anyhow::{bail, Context};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 const DEFAULT_SERVER: &str = "https://ntfy.sh";
@@ -31,8 +32,8 @@ fn units_dir() -> PathBuf {
     home().join(".config/systemd/user")
 }
 
-/// `up` or `down`, then the failed-reply count: what the last check found, so only a change is
-/// posted.
+/// `up` or `down`, the failed-reply count, then `low` or `ok` for the disk: what the last check
+/// found, so only a change is posted.
 fn state_path() -> PathBuf {
     home().join(".local/state/zephyr/alert-state")
 }
@@ -106,9 +107,11 @@ fn target() -> anyhow::Result<String> {
     Ok(url.trim().to_string())
 }
 
-/// Posts when the gateway's health changed since the last check, and when more replies failed to
-/// send than before (a count, not a state: failed rows stay until they are pruned). The state is
-/// saved only once the posts went out, so a failed post is tried again at the next check.
+/// Posts when the gateway's health changed since the last check, when more replies failed to
+/// send than before (a count, not a state: failed rows stay until they are pruned), and when the
+/// disk holding `~/.zephyr-daemon` runs low (`retention::disk_low`), read here so it is posted
+/// with the daemon down too. The state is saved only once the posts went out, so a failed post is
+/// tried again at the next check, and only when it changed.
 fn check(h: &Host) -> anyhow::Result<()> {
     let url = target()?;
     let (problem, failed) = problem(h);
@@ -117,6 +120,20 @@ fn check(h: &Host) -> anyhow::Result<()> {
     let mut words = saved.split_whitespace();
     let was_down = words.next() == Some("down");
     let was_failed: i64 = words.next().and_then(|n| n.parse().ok()).unwrap_or(0);
+    let was_low = words.next() == Some("low");
+    let space = disk_space(&h.data.daemon);
+    // Unread, the disk stays as it was.
+    let low = space.map_or(was_low, |(free, total)| {
+        crate::retention::disk_low(was_low, free, total)
+    });
+    if let (Some((free, total)), true, false) = (space, low, was_low) {
+        // No path: it would name the host's user to whoever reads the topic.
+        let body = format!(
+            "zephyr's disk is almost full: {}",
+            crate::retention::disk_free(free, total)
+        );
+        post(&url, "zephyr's disk is almost full", &body)?;
+    }
     match (&problem, was_down) {
         (Some(why), false) => post(
             &url,
@@ -133,7 +150,6 @@ fn check(h: &Host) -> anyhow::Result<()> {
         );
         post(&url, "zephyr could not deliver replies", &body)?;
     }
-    std::fs::create_dir_all(path.parent().context("no parent")?)?;
     let state = if problem.is_some() { "down" } else { "up" };
     // While the status cannot be read, the last count stands.
     let failed = if problem.is_some() {
@@ -141,7 +157,13 @@ fn check(h: &Host) -> anyhow::Result<()> {
     } else {
         failed
     };
-    std::fs::write(&path, format!("{state} {failed}\n"))?;
+    let disk = if low { "low" } else { "ok" };
+    let line = format!("{state} {failed} {disk}\n");
+    // Only a change, renamed over the old: a write on a full disk must not leave it empty.
+    if line != saved {
+        std::fs::create_dir_all(path.parent().context("no parent")?)?;
+        super::conf::replace_private(&path, &line)?;
+    }
     match problem {
         Some(why) => println!("unhealthy: {why}"),
         None => println!("healthy"),
@@ -176,6 +198,21 @@ fn problem(h: &Host) -> (Option<String>, i64) {
         })
         .sum();
     (None, failed)
+}
+
+/// `(free, total)` bytes of the file system holding `dir`, from `df -P` (one line per file
+/// system, in KiB), which reads it without entering `dir`.
+fn disk_space(dir: &Path) -> Option<(u64, u64)> {
+    let out = Command::new("df")
+        .arg("-Pk")
+        .arg(dir)
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let cols: Vec<&str> = text.lines().nth(1)?.split_whitespace().collect();
+    let kib = |i: usize| cols.get(i)?.parse::<u64>().ok()?.checked_mul(1024);
+    Some((kib(3)?, kib(1)?))
 }
 
 fn post(url: &str, title: &str, body: &str) -> anyhow::Result<()> {

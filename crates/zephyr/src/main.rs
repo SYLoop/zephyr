@@ -912,6 +912,10 @@ async fn doctor(cfg: &Config) -> anyhow::Result<()> {
     if let Some(w) = zephyr::retention::backup_warning(cfg, std::time::SystemTime::now()) {
         println!("warn {w}");
     }
+    // A warning too: a full disk stops state.db, so messages, replies and backups (DESIGN §4.8).
+    if let Some(w) = zephyr::retention::disk_warning(cfg) {
+        println!("warn {w}");
+    }
     // A warning too: the scheduler makes the review job again at its next start or config change.
     let review =
         zephyr::store::Store::open(&cfg.db_path()).map(|s| zephyr::review::warning(cfg, &s));
