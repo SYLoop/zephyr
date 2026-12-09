@@ -1,7 +1,8 @@
-# Each day, proposes moving the rpi pins to the newest upstream release, has ordinary CI test the
-# proposal, and merges it when that passed. Red, or not a pure pin move, the PR stays open with its
-# run for a person to fix. A manual run can name a version (`gh workflow run rpi-bump.yml -f
-# version=0.22.0`) or only look for a tested bump to merge (`-f merge=true`).
+# Each day, proposes moving the rpi pins to the newest upstream release at least 7 days old, has
+# ordinary CI test the proposal, and merges it when that passed. Red, or not a pure pin move, the
+# PR stays open with its run for a person to fix. A manual run can name a version, any age (`gh
+# workflow run rpi-bump.yml -f version=0.22.0`), or only look for a tested bump to merge (`-f
+# merge=true`).
 # Merging does not release: tag as usual (docs/maintainers.md "Releasing") to publish an image with the new rpi.
 # Needs, in the repo's Settings > Actions > General, "Allow GitHub Actions to create and approve pull
 # requests". No secret: a PR opened with GITHUB_TOKEN starts no `pull_request` run, so `propose`
@@ -36,7 +37,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "rpi version to propose (default: the latest)"
+        description: "rpi version to propose (default: the newest at least 7 days old)"
         required: false
       merge:
         description: "only look for a tested bump to merge"
@@ -85,7 +86,17 @@ jobs:
           above() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" = "$1" ]; }
           R=$GITHUB_REPOSITORY
           re='^[0-9]+\.[0-9]+\.[0-9]+$'
-          v=${VERSION:-$(curl -fsS -A zephyr-rpi-bump https://crates.io/api/v1/crates/rpi-tui | jq -r .crate.max_stable_version)}
+          v=$VERSION
+          if [ -z "$v" ]; then
+            # The highest release that is not yanked and was published at least 7 days ago, so a
+            # bad release has a week to be noticed and yanked before it runs here. A version named
+            # by hand (`-f version=`) skips the wait.
+            v=$(curl -fsS -A zephyr-rpi-bump https://crates.io/api/v1/crates/rpi-tui/versions |
+              jq -r '.versions[] | select(.yanked == false and (.num | test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))
+                and (.created_at[:19] + "Z" | fromdateiso8601) <= now - 7 * 86400) | .num' |
+              sort -V | tail -1)
+            [ -n "$v" ] || { note "no rpi release is 7 days old yet: nothing to do"; exit 0; }
+          fi
           [[ $v =~ $re ]] || { echo "not a release version: $v" >&2; exit 1; }
           old=$(sed -n 's/^ARG RPI_VERSION=//p' deploy/Dockerfile)
           [[ $old =~ $re ]] || { echo "deploy/Dockerfile pins no rpi version" >&2; exit 1; }
