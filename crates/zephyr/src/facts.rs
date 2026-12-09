@@ -561,10 +561,14 @@ const SHAPES: &[(&str, fn(&u8) -> bool, usize, usize)] = &[
     ("xoxp-", key, 20, usize::MAX),
     ("xoxr-", key, 20, usize::MAX),
     ("xoxs-", key, 20, usize::MAX),
+    // Stripe's live secret and restricted keys: 24 characters at the least, 255 in all at most.
+    ("sk_live_", u8::is_ascii_alphanumeric, 24, 247),
+    ("rk_live_", u8::is_ascii_alphanumeric, 24, 247),
+    ("AIza", key, 35, 35),
 ];
 
 /// Where in `text` (byte ranges) a credential of a well-known shape is: an Anthropic, OpenAI,
-/// GitHub, AWS or Slack key by its prefix (`SHAPES`), standing as a word of its own, or a PEM
+/// GitHub, AWS, Slack, Stripe live or Google API key by its prefix (`SHAPES`), standing as a word of its own, or a PEM
 /// or PGP private key block. A placeholder (`EXAMPLE`, `xxxx`, or eight of one character) is
 /// none. Linear in `text`: a prefix or a BEGIN inside a run or block already read is part of
 /// it, and is passed by.
@@ -1112,6 +1116,14 @@ mod tests {
             ),
             "sk-svcacct-Zq7Rk2Lm9Xb4Tn6Vc1Hp8Jd3Fs5Gw0Ye",
             "sk-admin-Zq7Rk2Lm9Xb4Tn6Vc1Hp8Jd3Fs5Gw0Ye",
+            // Built in parts, so no whole key-shaped literal is in the source.
+            concat!("sk_", "live_", "51Hq7Rk2Lm9Xb4Tn6Vc1Hp8Jd3"),
+            concat!(
+                "rk_",
+                "live_",
+                "51Hq7Rk2Lm9Xb4Tn6Vc1Hp8Jd3Fs5Gw0Ye2Ua7Io9Pq4Rs"
+            ),
+            concat!("AI", "za", "SyD-3k_Zq7Rk2Lm9Xb4Tn6Vc1Hp8Jd3Fs5Q"),
             pem.as_str(),
             pgp.as_str(),
         ];
@@ -1129,6 +1141,14 @@ mod tests {
             "sk-ant-FAKE-EXAMPLE-KEY-FAKE-EXAMPLE-",
             "mask-ant-api03-Zq7Rk2Lm9Xb4Tn6Vc1Hp8Jd3Fs5Gw0Ye2Ua7Io9Pq4Rs",
             "AKIAZ7Q3R5T2W4Y6U8I0X and xAKIAZ7Q3R5T2W4Y6U8I0",
+            concat!("sk_", "live_", "Hq7Rk2Lm9Xb4Tn6Vc1Hp8"),
+            concat!("sk_", "live_", "EXAMPLEEXAMPLEEXAMPLEEXAMPLE"),
+            concat!("rk_", "live_", "xxxxxxxxxxxxxxxxxxxxxxxxxxxx"),
+            concat!("ask_", "live_", "51Hq7Rk2Lm9Xb4Tn6Vc1Hp8Jd3"),
+            concat!("AI", "za", "SyD-3k_Zq7Rk2Lm9Xb4Tn6Vc1Hp8Jd3Fs5Qa"),
+            concat!("AI", "za", "SyD-3k_Zq7Rk2Lm9Xb4Tn6Vc1Hp8Jd3Fs"),
+            concat!("AI", "za", "SyXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX"),
+            concat!("xAI", "za", "SyD-3k_Zq7Rk2Lm9Xb4Tn6Vc1Hp8Jd3Fs5Q"),
             "-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----",
             "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEb3BlbnNzaC1rZXktdjEAAAAA\n",
         ] {
@@ -1150,6 +1170,8 @@ mod tests {
             "sk-ant-xxxx-",
             "github_pat_",
             "xoxb-",
+            "sk_live_",
+            "AIza-",
             "-----BEGIN PRIVATE KEY-----",
             "-----BEGIN PRIVATE KEY-----\n-----END ",
         ] {
