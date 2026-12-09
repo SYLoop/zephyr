@@ -202,7 +202,5 @@ The repo needs "Allow GitHub Actions to create and approve pull requests" (Setti
 General). No secret is needed: a PR opened with `GITHUB_TOKEN` starts no `pull_request` run, so
 propose dispatches `ci.yml` itself, and dispatched runs always run. A future required-check ruleset
 on `main` would need a GitHub App token, since checks from `workflow_dispatch` runs do not satisfy a
-ruleset. `deploy/bump-rpi.sh [version]` does the same edits locally. With no version it takes the
-newest release at any age, not the daily run's week-old one, and unless `RPI_BUMP_EDIT_ONLY=1` it
-unpacks that binary and runs it as you to check its version. `release.sh` fetches the pinned
+ruleset. `deploy/bump-rpi.sh [version]` does the same edits locally; `release.sh` fetches the pinned
 binary when it is missing.
