@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { AccessibilityInfo, Animated, FlatList, KeyboardAvoidingView, Platform, Pressable, ScrollView, Share, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
+import * as DocumentPicker from 'expo-document-picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { clean, notice } from '../markdown';
@@ -250,6 +251,18 @@ export function Chat({ v }: { v: V }) {
     atEnd.current = true; // your own message is followed to the end
     if (!(await session.send(text)) && !kept) setDraft(text);
   };
+  // "File", as app.js's: each file goes up on its own, saved for the agent, and its line joins the draft.
+  const [uploading, setUploading] = useState(false);
+  const attach = async () => {
+    const picked = await DocumentPicker.getDocumentAsync({ multiple: true, copyToCacheDirectory: true }).catch(() => null);
+    if (!picked || picked.canceled) return;
+    setUploading(true);
+    for (const a of picked.assets) {
+      const line = await session.upload(a.name, a.uri, a.size);
+      if (line) setDraft(kept ? kept + '\n' + line : line);
+    }
+    setUploading(false);
+  };
   const lastUser = [...v.items].reverse().find((i) => i.kind === 'user')?.key;
   const edit = async (text: string) => {
     if (!(await session.send('/undo'))) return;
@@ -423,6 +436,7 @@ export function Chat({ v }: { v: V }) {
           placeholderTextColor={empty ? c.glassInk : c.muted}
         />
         <View style={{ alignSelf: inputH > 56 ? 'flex-end' : 'center', flexDirection: 'row', gap: 8 }}>
+        <IconButton name="plus" label="Attach a file" disabled={!v.linked || uploading} onPress={() => void attach()} iconSize={22} />
         {busy && (
           <Pressable accessibilityRole="button" accessibilityLabel={stopping ? 'Stopping' : 'Stop the agent'} accessibilityState={{ disabled: stopping || !v.linked }} disabled={stopping || !v.linked} onPress={() => { setStopping(true); session.stop(); }}
             style={(st) => [{ width: 44, height: 44, borderRadius: 22, backgroundColor: c.strong, justifyContent: 'center', alignItems: 'center', opacity: stopping || !v.linked ? 0.5 : st.pressed ? 0.8 : 1 }, ring(st)]}>

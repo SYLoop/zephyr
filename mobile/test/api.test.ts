@@ -50,3 +50,25 @@ describe('a server that answers, but not as zephyr', () => {
     await expect(new Client('z.ts.net').http('DELETE', '/api/push', {})).resolves.toEqual({ ok: true, status: 204, body: {} });
   });
 });
+
+describe('a file sent from the phone, as the web app sends it', () => {
+  const real = global.fetch;
+  afterEach(() => { global.fetch = real; });
+  const answer = (status: number, body: string) => jest.fn().mockResolvedValue({ ok: status < 300, status, text: async () => body });
+  it('sends the raw bytes with Origin and the encoded name, and returns the line', async () => {
+    global.fetch = answer(200, '{"line":"[attached file: /home/zephyr/inbox/a b.pdf]"}');
+    const body = new Blob(['%PDF']);
+    await expect(new Client('z.tail1.ts.net').upload('a b/ü.pdf', body)).resolves.toBe('[attached file: /home/zephyr/inbox/a b.pdf]');
+    expect(global.fetch).toHaveBeenCalledWith('https://z.tail1.ts.net/api/upload', {
+      method: 'POST',
+      headers: { Origin: 'https://z.tail1.ts.net', 'Content-Type': 'application/octet-stream', 'X-Zephyr-Name': 'a%20b%2F%C3%BC.pdf' },
+      body,
+    });
+  });
+  it("says zephyr's refusal, or a proxy with no zephyr behind it", async () => {
+    global.fetch = answer(413, '{"error":"the file is over 25 MB"}');
+    await expect(new Client('z.ts.net').upload('big.mov', new Blob([]))).rejects.toEqual({ message: 'the file is over 25 MB' });
+    global.fetch = answer(502, 'Bad Gateway');
+    await expect(new Client('z.ts.net').upload('x', new Blob([]))).rejects.toEqual({ message: 'z.ts.net answered 502. Is zephyr running there?' });
+  });
+});

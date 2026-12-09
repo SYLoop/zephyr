@@ -71,7 +71,7 @@ owners' files are downloaded. iPhone photos arrive as JPEG (BlueBubbles converts
 
 The [web app](web-app.md)'s **File** button does the same, one file at a time, 25 MB each: the
 file's line goes into your draft, and you send it. Audio sent there is saved as a file and not
-transcribed. The phone apps cannot send files yet.
+transcribed. The phone apps' **+** (Attach a file) button does the same.
 
 ## Voice
 

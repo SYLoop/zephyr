@@ -457,6 +457,21 @@ fs.mkdirSync(SHOTS, { recursive: true });
     await page.getByRole('textbox', { name: 'message' }).fill('');
     step('draft kept across screens');
 
+    // Attach: each picked file goes up raw and its line joins the draft, after what was typed.
+    await page.getByRole('textbox', { name: 'message' }).fill('see these');
+    const chooser = page.waitForEvent('filechooser');
+    await btn('Attach a file').click();
+    await (await chooser).setFiles([
+      { name: 'notes ü.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') },
+      { name: 'b.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4') },
+    ]);
+    await page.waitForFunction(() => document.querySelector('[aria-label="message"]')?.value.includes('b.pdf]'));
+    assert.equal(await page.getByRole('textbox', { name: 'message' }).inputValue(), 'see these\n[attached file: /home/zephyr/inbox/notes ü.txt]\n[attached file: /home/zephyr/inbox/b.pdf]');
+    assert.deepEqual((await get('/__test/state')).uploads, [{ name: 'notes ü.txt', bytes: 5 }, { name: 'b.pdf', bytes: 8 }]);
+    assert.equal(await btn('Attach a file').isDisabled(), false, 'attach is free again');
+    await page.getByRole('textbox', { name: 'message' }).fill('');
+    step('attach: two files uploaded raw, one at a time, each line added to the draft');
+
     // ---- activity + settings render ----
     await go('Activity');
     // The audit's tool and command, in mono, so `ls` never reads `Is`.
