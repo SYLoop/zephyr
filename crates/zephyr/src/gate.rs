@@ -41,6 +41,9 @@ pub const OUTBOUND: &str = "outbound";
 pub const UNREADABLE: &str = "your private facts could not be read";
 /// Why values are not shown when a fact is split across them.
 const SPLIT: &str = "it holds a private fact split across its values";
+/// What the facts check names for a credential of a well-known shape: no fact's name, which
+/// has no space.
+const CREDENTIAL: &str = "a credential (an API key, token or private key)";
 /// The most of a call's arguments an audit row keeps, in bytes.
 const AUDIT_ARGS: usize = 500;
 /// The longest command or arguments a card shows.
@@ -231,11 +234,14 @@ pub const GATE_DOWN: &str = "[zephyr] the approvals gate could not start, so unt
 /// nothing out is allowed at once. Otherwise, in order:
 ///
 /// 1. a connector call the owner approved goes through, once (its pass, §4.6);
-/// 2. the private facts: found with `hold`, or unreadable unless `off`, hold it whatever the
-///    class's mode; found with `warn`, the owner is told once it runs;
+/// 2. the private facts, and any credential of a well-known shape (`facts::credentials`): found
+///    with `hold`, or unreadable unless `off`, hold it whatever the class's mode; found with
+///    `warn`, the owner is told once it runs;
 /// 3. the class's mode: `ask`, `ask-new` (known targets go), `delay N`, `auto` (money with a cap:
 ///    a known amount, in `approvals.currency`, at most the cap);
-/// 4. the flood cap, before anything would wait: 3 actions waiting from one run, 20 held a day;
+/// 4. a repeat: the same message, post or payment again in one run, which only the mode (a
+///    delay too) would let through, waits for the owner's `/ok`;
+/// 5. the flood cap, before anything would wait: 3 actions waiting from one run, 20 held a day;
 ///    past it the call is denied, and the owner gets one summary line per run.
 ///
 /// A held action's card goes to `origin` (channel, sender). Every decision on a call that sends
@@ -316,6 +322,7 @@ fn decide_paid(
         origin: &origin,
         now,
         paid: std::cell::Cell::new(None),
+        repeat: std::cell::Cell::new(None),
     };
     let verdict = gate.judge().unwrap_or_else(|e| {
         eprintln!("zephyr: the gate could not decide a {} call: {e}", req.tool);
@@ -954,6 +961,18 @@ impl Scrub {
         }
     }
 
+    /// The facts' names in `text` (`names_in`), and [`CREDENTIAL`] when it holds a credential
+    /// of a well-known shape (`facts::credentials`), which has no allowed targets. A vault
+    /// token counts too: the agent holds its name or a surrogate, never its value, so a value
+    /// in a call came from elsewhere (DESIGN §4.18).
+    fn found(&self, facts: &[Fact], text: &str, recipients: &[String]) -> Vec<String> {
+        let mut names = names_in(facts, text, recipients);
+        if !facts::credentials(text).is_empty() {
+            names.push(CREDENTIAL.into());
+        }
+        names
+    }
+
     /// Whether `joined`, values already scrubbed one by one, still holds a fact: one split
     /// across them.
     fn split(&self, joined: &str) -> bool {
@@ -979,7 +998,7 @@ pub fn due_check(cfg: &Config, store: &Store, a: &Action) -> Option<String> {
         (FactsMode::Off, _) => {}
         (_, Err(_)) => return Some(UNREADABLE.into()),
         (FactsMode::Hold, Ok(f)) => {
-            let names = names_in(
+            let names = scrub.found(
                 f,
                 &call.text,
                 &recipients(call.kind, &call.targets, beside(&call)),
@@ -1022,6 +1041,7 @@ pub fn due_check(cfg: &Config, store: &Store, a: &Action) -> Option<String> {
         origin: &origin,
         now: crate::now(),
         paid: std::cell::Cell::new(None),
+        repeat: std::cell::Cell::new(None),
     };
     let stricter = match gate.mode(&e, g) {
         Ok(Plan::Allow(_)) => false,
@@ -1212,10 +1232,20 @@ fn beside(call: &Call) -> bool {
     call.kind == ActionKind::Run && !call.gated.as_ref().is_some_and(|g| g.only_sends)
 }
 
-/// `contains your private fact phone`, or `facts a, b`.
+/// `contains your private fact phone`, or `facts a, b`, or `a credential`.
 fn fact_note(names: &[String]) -> String {
-    let s = if names.len() > 1 { "s" } else { "" };
-    format!("contains your private fact{s} {}", names.join(", "))
+    let facts: Vec<&str> = (names.iter().map(String::as_str))
+        .filter(|n| *n != CREDENTIAL)
+        .collect();
+    let s = if facts.len() > 1 { "s" } else { "" };
+    let mut what = Vec::new();
+    if !facts.is_empty() {
+        what.push(format!("your private fact{s} {}", facts.join(", ")));
+    }
+    if facts.len() < names.len() {
+        what.push(CREDENTIAL.to_string());
+    }
+    format!("contains {}", what.join(" and "))
 }
 
 /// Whether `amount` is known, in `currency` and at most `cap` cents. R21: an amount in another
@@ -1275,6 +1305,8 @@ struct Gate<'a> {
     now: i64,
     /// The `payments` row of a payment this decision let go.
     paid: std::cell::Cell<Option<i64>>,
+    /// When the same call went earlier in this run, for one held as its repeat.
+    repeat: std::cell::Cell<Option<i64>>,
 }
 
 impl Gate<'_> {
@@ -1312,7 +1344,7 @@ impl Gate<'_> {
         let found = match (e.facts, &self.scrub.facts) {
             (FactsMode::Off, _) => Found::Nothing,
             (_, Err(_)) => Found::Unreadable,
-            (_, Ok(f)) => match names_in(
+            (_, Ok(f)) => match self.scrub.found(
                 f,
                 &call.text,
                 &recipients(call.kind, &call.targets, beside(call)),
@@ -1363,6 +1395,14 @@ impl Gate<'_> {
                         Err(_) => return self.hold(&found, None, "held"),
                     }
                 }
+                // The same again in this run, which only the mode let through, waits.
+                if let Some(at) = self.repeated(outcome)? {
+                    if let Some(row) = self.paid.take() {
+                        store.unpay(row)?;
+                    }
+                    self.repeat.set(Some(at));
+                    return self.hold(&found, None, "repeat");
+                }
                 if let Found::Names(names) = &found {
                     let to = match call.targets.as_slice() {
                         [] => self.shown(&call.summary),
@@ -1375,8 +1415,11 @@ impl Gate<'_> {
                         }
                     };
                     for name in names {
-                        let text =
-                            format!("[zephyr] the agent sent your private fact {name} to {to}");
+                        let what = match name.as_str() {
+                            CREDENTIAL => CREDENTIAL.to_string(),
+                            _ => format!("your private fact {name}"),
+                        };
+                        let text = format!("[zephyr] the agent sent {what} to {to}");
                         tell(store, self.origin, &text);
                     }
                     self.audit("fact-warn");
@@ -1386,8 +1429,28 @@ impl Gate<'_> {
                 Ok(Verdict::Allow)
             }
             Plan::Hold(outcome) => self.hold(&found, None, outcome),
-            Plan::Delay(minutes) => self.hold(&found, Some(minutes), "held"),
+            // The same again in this run waits for an `/ok`, not for a delay to run out.
+            Plan::Delay(minutes) => match self.repeated(Some("delay"))? {
+                Some(at) => {
+                    self.repeat.set(Some(at));
+                    self.hold(&found, None, "repeat")
+                }
+                None => self.hold(&found, Some(minutes), "held"),
+            },
         }
+    }
+
+    /// When the same message, post or payment already went (or was set to go) in this run, for
+    /// one the mode alone lets go (`auto`, a known target, a delay), else it is recorded as
+    /// gone (DESIGN §4.16): by its digest, never its text.
+    fn repeated(&self, outcome: Option<&str>) -> rusqlite::Result<Option<i64>> {
+        let call = self.call;
+        if !matches!(outcome, Some("auto" | "known" | "delay")) || !compared(call.kind, &call.class)
+        {
+            return Ok(None);
+        }
+        let digest = repeat_digest(&call.class, &call.targets, &call.payload);
+        (self.store).let_through(repeat_run(&self.req.run), &digest, self.now)
     }
 
     /// What the class's mode does with a gated call (spec §4.3).
@@ -1508,11 +1571,14 @@ impl Gate<'_> {
         });
         // On one line (C1): `/held` and the agent's held text print it as it is. The fact note
         // is the daemon's, with names that are only `[a-z0-9_-]`.
-        let summary = match found {
+        let mut summary = match found {
             Found::Unreadable => UNREADABLE.to_string(),
             Found::Names(names) => format!("{}; {}", self.shown(&call.summary), fact_note(names)),
             Found::Nothing => self.shown(&call.summary),
         };
+        if let Some(at) = self.repeat.get() {
+            summary = format!("{summary}; {}", repeat_note(self.cfg, at));
+        }
         let reason = (req.reason.as_deref())
             // One line and cut, not yet escaped: the card quotes it (once) when it shows it.
             .map(|r| one_line(&self.scrub.text(r)))
@@ -2276,6 +2342,68 @@ pub fn pass_digest(args: &Value) -> Option<String> {
     Some(data_encoding::HEXLOWER.encode(ctx.finish().as_ref()))
 }
 
+/// What a run's message, post or payment is compared by for a repeat (DESIGN §4.16): SHA-256
+/// of its class, its targets sorted and its payload (what `/ok` would run), each with its
+/// length. The store keeps only this.
+fn repeat_digest(class: &str, targets: &[String], payload: &str) -> String {
+    let mut targets: Vec<&str> = targets.iter().map(String::as_str).collect();
+    targets.sort_unstable();
+    let mut ctx = ring::digest::Context::new(&ring::digest::SHA256);
+    ctx.update(&(targets.len() as u64).to_be_bytes());
+    for part in [class].into_iter().chain(targets).chain([payload]) {
+        ctx.update(&(part.len() as u64).to_be_bytes());
+        ctx.update(part.as_bytes());
+    }
+    data_encoding::HEXLOWER.encode(ctx.finish().as_ref())
+}
+
+/// `the same was let through at 14:02 in this run`, in the owner's time zone.
+fn repeat_note(cfg: &Config, at: i64) -> String {
+    let tz = crate::scheduler::zone(cfg).unwrap_or(jiff::tz::TimeZone::UTC);
+    let at = crate::settings::clock(at, &tz);
+    format!("{REPEAT_NOTE}{at} in this run")
+}
+
+const REPEAT_NOTE: &str = "the same was let through at ";
+
+/// Whether an action is compared for a repeat: a message, post or payment, but not a phone
+/// call (each one waits anyway) nor a browser click that is no payment (what it sends was typed
+/// before it; a Pay click carries its page's total).
+fn compared(kind: ActionKind, class: &str) -> bool {
+    match kind {
+        ActionKind::Call => false,
+        ActionKind::Wait => class == approvals::class_name(Class::Money),
+        _ => class != OUTBOUND,
+    }
+}
+
+/// The run a repeat is compared in: a task's or job run's attempt on another account after a
+/// rate limit (`task-7-1`, `job-2-5-1`) is one run with its first, which it does again from the
+/// start. Only ever wider than the run key, so a forged session loosens nothing.
+fn repeat_run(run: &str) -> &str {
+    let dashes = match run {
+        _ if run.starts_with("task-") => 2,
+        _ if run.starts_with("job-") => 3,
+        _ => return run,
+    };
+    match run.match_indices('-').nth(dashes - 1) {
+        Some((at, _)) => &run[..at],
+        None => run,
+    }
+}
+
+/// Records held action `a`, which the owner approved or whose delay came due and which
+/// started, as gone in its run: the same again there is a repeat (DESIGN §4.16).
+pub fn went(store: &Store, a: &Action, now: i64) {
+    if !compared(a.kind, &a.class) {
+        return;
+    }
+    let digest = repeat_digest(&a.class, &a.targets, &a.payload);
+    if let Err(e) = store.let_through(repeat_run(&a.origin.run), &digest, now) {
+        eprintln!("zephyr: recording #{} as gone failed: {e}", a.id);
+    }
+}
+
 /// `v` as JSON with every object's keys in order.
 fn canonical(v: &Value) -> String {
     match v {
@@ -2373,12 +2501,18 @@ fn render(a: &Action, cfg: &Config, store: &Store, countdown: bool) -> String {
             Ok(f) => {
                 let text = checked_text(a);
                 let beside = a.kind == ActionKind::Run && !policy::only_sends(&text);
-                let names = names_in(f, &text, &recipients(a.kind, &a.targets, beside));
+                let names = scrub.found(f, &text, &recipients(a.kind, &a.targets, beside));
                 if !names.is_empty() {
                     lines.push(fact_note(&names));
                 }
             }
         }
+    }
+    // A repeat in its run: when the same went, as its summary said at the hold (DESIGN §4.16).
+    if let Some((_, note)) =
+        (a.summary.rsplit_once("; ")).filter(|(_, n)| n.starts_with(REPEAT_NOTE))
+    {
+        lines.push(note.to_string());
     }
     if let Some(command) = &command {
         lines.push(format!("command: \"{}\"", quoted_cut(command, BODY_CHARS)));
@@ -3439,6 +3573,119 @@ mod tests {
         assert_eq!(outcomes(&h.store), ["held", "held"]);
     }
 
+    /// The same message, post or payment again in one run, which only the mode let through,
+    /// waits for the owner, its card saying when the first went; another run, or another body,
+    /// is no repeat. A payment held so leaves the window as it was. A browser send's click is
+    /// not compared: what it sends was typed before it. Only a digest is kept.
+    #[test]
+    fn a_second_send_the_same_in_a_run_waits_for_the_owner() {
+        let h = home(
+            "gate-repeat",
+            "[approvals]\nmessages = 'auto'\nposts = 'ask-new'\nmoney = 'auto'\n",
+        );
+        let now = crate::now();
+        let d = |req: Request| decide(&h.cfg, &h.store, &req, owner(), now);
+        let mail = mail_to("alice@example.com", "The report is attached.");
+        assert_eq!(d(exec(&mail, "task-7")), Verdict::Allow);
+        let v = d(exec(&mail, "task-7"));
+        let Verdict::Hold { id, text } = &v else {
+            panic!("{v:?}")
+        };
+        let at = crate::settings::clock(now, &jiff::tz::TimeZone::UTC);
+        let note = format!("the same was let through at {at} in this run");
+        assert_eq!(
+            *text,
+            held_text(*id, &format!("email to alice@example.com; {note}"))
+        );
+        let card = notices(&h.store).pop().unwrap();
+        assert!(card.starts_with(&format!("[zephyr] approve #{id}: message (email)\n")));
+        assert!(card.contains(&format!("\n{note}\n")), "{card}");
+        // Again: still a repeat. Another run, or another body, is not.
+        held(&d(exec(&mail, "task-7")));
+        assert_eq!(d(exec(&mail, "task-8")), Verdict::Allow);
+        let other = mail_to("alice@example.com", "The report is attached, again.");
+        assert_eq!(d(exec(&other, "task-7")), Verdict::Allow);
+        // An attempt on another account after a rate limit does the run again: it is that run.
+        held(&d(exec(&mail, "task-7-1")));
+        assert_eq!(d(exec(&mail, "job-2-5")), Verdict::Allow);
+        held(&d(exec(&mail, "job-2-5-1")));
+        assert_eq!(d(exec(&mail, "job-2-6")), Verdict::Allow);
+        // A post to a known repo, under ask-new.
+        h.store
+            .remember_targets("posts", &["octo/hello".into()])
+            .unwrap();
+        let gh = "gh issue comment 4 -R octo/hello --body 'thanks'";
+        assert_eq!(d(exec(gh, "main:9")), Verdict::Allow);
+        held(&d(exec(gh, "main:9")));
+        // A payment: the second is held and its payment taken back out of the window.
+        let pay = || {
+            mcp(
+                "shop",
+                "pay",
+                json!({"amount": 5, "currency": "USD"}),
+                "task-7",
+            )
+        };
+        assert_eq!(d(pay()), Verdict::Allow);
+        held(&d(pay()));
+        assert_eq!(h.store.payments_since(0, "USD").unwrap().0, 1);
+        // A browser send's click carries none of what it sends.
+        let send = || click("Send", "https://mail.example.com", "task-7");
+        assert_eq!((d(send()), d(send())), (Verdict::Allow, Verdict::Allow));
+        assert_eq!(
+            outcomes(&h.store),
+            [
+                "auto", "repeat", "repeat", "auto", "auto", "repeat", "auto", "repeat", "auto",
+                "known", "repeat", "auto", "repeat", "auto", "auto"
+            ]
+        );
+        // What the store keeps is the digest alone.
+        let kept: Vec<String> = {
+            let db = h.store.db_for_test();
+            let mut stmt = db
+                .prepare("SELECT run || ' ' || digest FROM let_through")
+                .unwrap();
+            let rows = stmt.query_map([], |r| r.get(0)).unwrap();
+            rows.map(Result::unwrap).collect()
+        };
+        assert_eq!(kept.len(), 7, "{kept:?}");
+        assert!(kept
+            .iter()
+            .all(|k| !k.contains("report") && !k.contains("alice")));
+    }
+
+    /// A delay is compared too: the same post again in its run, while the first waits out its
+    /// delay, waits for an `/ok` rather than a delay of its own. A card's repeat line is the
+    /// one its hold wrote, whatever the store still keeps; a delay's own card has none.
+    #[test]
+    fn a_delayed_send_again_in_its_run_waits_for_an_ok() {
+        let h = home("gate-repeat-delay", "[approvals]\nposts = 'delay 5'\n");
+        let now = crate::now();
+        let gh = "gh issue comment 4 -R octo/hello --body 'thanks'";
+        let d = |run: &str| decide(&h.cfg, &h.store, &exec(gh, run), owner(), now);
+        let first = held(&d("task-7"));
+        let v = d("task-7");
+        let Verdict::Hold { id, text } = &v else {
+            panic!("{v:?}")
+        };
+        let at = crate::settings::clock(now, &jiff::tz::TimeZone::UTC);
+        let note = format!("the same was let through at {at} in this run");
+        assert!(
+            text.starts_with(&format!("held for the owner as #{id} ")),
+            "{text}"
+        );
+        let (first, second) = (action(&h.store, first), action(&h.store, *id));
+        assert_eq!((&*first.status, &*second.status), ("scheduled", "pending"));
+        assert!(held(&d("task-8")) > *id);
+        assert_eq!(outcomes(&h.store), ["held", "repeat", "held"]);
+        h.store
+            .db_for_test()
+            .execute("DELETE FROM let_through", [])
+            .unwrap();
+        assert!(!card(&first, &h.cfg, &h.store).contains(&note));
+        assert!(card(&second, &h.cfg, &h.store).contains(&format!("\n{note}\n")));
+    }
+
     #[test]
     fn the_fourth_hold_in_a_run_is_denied_once() {
         let h = home("gate-flood", "");
@@ -3812,6 +4059,73 @@ mod tests {
         );
     }
 
+    /// A credential of a well-known shape holds a send as a fact would, to a known recipient
+    /// under `ask-new` too, and never shows on the card, in what the agent is told or in the
+    /// audit, a vault token's value too; `warn` tells; `off` checks nothing.
+    #[test]
+    fn a_credential_in_a_send_holds_it_as_a_fact_would() {
+        const KEY: &str = "ghp_1a2B3c4D5e6F7g8H9i0J1k2L3m4N5o6P7q8R";
+        let facts = |mode: &str| format!("[approvals]\nmessages = 'ask-new'\nfacts = '{mode}'\n");
+        let h = home("gate-credential", &facts("hold"));
+        h.store
+            .remember_targets("messages", &["alice@example.com".into()])
+            .unwrap();
+        let send = |cfg: &Config, body: &str, run: &str| {
+            let req = exec(&mail_to("alice@example.com", body), run);
+            decide(cfg, &h.store, &req, owner(), crate::now())
+        };
+        let body = format!("the token is {KEY}");
+        assert_eq!(send(&h.cfg, "Hi.", "main:1"), Verdict::Allow);
+        let v = send(&h.cfg, &body, "main:2");
+        let Verdict::Hold { id, text } = &v else {
+            panic!("{v:?}")
+        };
+        let summary = action(&h.store, *id).summary;
+        assert_eq!(
+            summary,
+            "email to alice@example.com; contains a credential (an API key, token or private key)"
+        );
+        let card = notices(&h.store).pop().unwrap();
+        assert!(
+            card.contains("first lines: \"the token is [credential]\""),
+            "{card}"
+        );
+        assert!(
+            card.contains("\ncontains a credential (an API key"),
+            "{card}"
+        );
+        let audit: Vec<String> = h
+            .store
+            .audit_rows()
+            .unwrap()
+            .into_iter()
+            .map(|r| r.2)
+            .collect();
+        for shown in [text, &summary, &card].into_iter().chain(&audit) {
+            assert!(!shown.contains("1a2B3c4D"), "{shown}");
+        }
+        assert_eq!(outcomes(&h.store), ["known", "fact-hold"]);
+        // A token saved in the vault counts too: the agent holds its name or a surrogate, never
+        // its value, so the value in a send came from elsewhere.
+        let token =
+            format!("[[token]]\nname = \"GH_TOKEN\"\nvalue = \"{KEY}\"\nprograms = [\"gh\"]\n");
+        let vault = crate::vault::path(&h.cfg);
+        std::fs::write(&vault, token).unwrap();
+        held(&send(&h.cfg, &body, "main:3"));
+        std::fs::remove_file(&vault).unwrap();
+        // `warn` lets it go and says so, without the value; `off` looks at nothing.
+        let warn = config(&h.dir, &facts("warn"));
+        assert_eq!(send(&warn, &body, "main:4"), Verdict::Allow);
+        assert_eq!(
+            notices(&h.store).pop().unwrap(),
+            "[zephyr] the agent sent a credential (an API key, token or private key) to \
+             alice@example.com"
+        );
+        let off = config(&h.dir, &facts("off"));
+        assert_eq!(send(&off, &body, "main:5"), Verdict::Allow);
+        assert_eq!(outcomes(&h.store)[2..], ["fact-hold", "fact-warn", "known"]);
+    }
+
     #[test]
     fn a_fact_holds_whatever_the_class_mode() {
         let h = home(
@@ -3904,9 +4218,10 @@ mod tests {
             told.last().unwrap(),
             "[zephyr] the agent sent your private fact phone to alice@example.com"
         );
-        // `off` checks nothing.
+        // `off` checks nothing. (In a run of its own: the same send again in this one waits.)
         let off = config(&h.dir, "[approvals]\npreset = 'full'\nfacts = 'off'\n");
-        assert_eq!(decide(&off, &h.store, &send, owner(), now), Verdict::Allow);
+        let later = exec(&mail_to("alice@example.com", body), "main:7");
+        assert_eq!(decide(&off, &h.store, &later, owner(), now), Verdict::Allow);
         assert_eq!(
             outcomes(&h.store)[5..],
             ["fact-warn".to_string(), "auto".to_string()]
@@ -5793,17 +6108,20 @@ mod tests {
             decide(&h.cfg, &again, &card_of("2"), owner(), now + 6),
             Verdict::Hold { .. }
         ));
-        // And it slides: ten minutes on, a card goes again.
-        assert!(decide_card(&h.cfg, &h.store, &card_of("99"), owner(), now + 601).is_ok());
+        // And it slides: ten minutes on, a card goes again (not the same one: that would be
+        // held as a repeat in this run).
+        assert!(decide_card(&h.cfg, &h.store, &card_of("98"), owner(), now + 601).is_ok());
     }
 
     #[test]
     fn five_small_payments_pass_and_the_sixth_is_held() {
         let h = home("gate-card-count", AUTO_100);
         let now = crate::now();
+        // Each for its own total: the same card twice in a run is held as a repeat.
         for n in 0..5 {
+            let amount = (10 + n).to_string();
             assert!(
-                decide_card(&h.cfg, &h.store, &card_of("10"), owner(), now + n).is_ok(),
+                decide_card(&h.cfg, &h.store, &card_of(&amount), owner(), now + n).is_ok(),
                 "card {n}"
             );
         }

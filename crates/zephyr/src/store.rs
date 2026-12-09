@@ -1282,6 +1282,13 @@ impl Store {
                  PRAGMA user_version = 22;",
             )?;
         }
+        // The messages, posts and payments a run let go, by digest alone, so a second one the
+        // same in that run waits for the owner (DESIGN §4.16). Made at every open, not by a
+        // numbered step: a new table no older build reads needs no version of its own.
+        db.execute_batch(
+            "CREATE TABLE IF NOT EXISTS let_through(run TEXT NOT NULL, digest TEXT NOT NULL,
+                at INTEGER NOT NULL, PRIMARY KEY (run, digest));",
+        )?;
         // A database made by a build that has the token broker (DESIGN §4.21): its remote
         // connectors were never published with a real secret by default, so there is nothing
         // of before to keep (`made_with_broker`). The broker adds no schema step, so this
@@ -2831,6 +2838,30 @@ impl Store {
         Ok(n == 1)
     }
 
+    /// Records that `run` let a gated call go at `at`, by its `digest` (DESIGN §4.16), in one
+    /// statement, unless one the same already went in that run: then `Some` of when it did.
+    pub fn let_through(&self, run: &str, digest: &str, at: i64) -> rusqlite::Result<Option<i64>> {
+        let n = self.db.execute(
+            "INSERT OR IGNORE INTO let_through(run, digest, at) VALUES (?1, ?2, ?3)",
+            params![run, digest, at],
+        )?;
+        match n {
+            1 => Ok(None),
+            _ => self.let_through_at(run, digest),
+        }
+    }
+
+    /// When `run` let a gated call with `digest` go, if it did.
+    pub fn let_through_at(&self, run: &str, digest: &str) -> rusqlite::Result<Option<i64>> {
+        self.db
+            .query_row(
+                "SELECT at FROM let_through WHERE run = ?1 AND digest = ?2",
+                params![run, digest],
+                |r| r.get(0),
+            )
+            .optional()
+    }
+
     /// Turns a job off: `claim_due` passes it by.
     pub fn disable_job(&self, id: i64) -> rusqlite::Result<()> {
         self.db
@@ -2917,7 +2948,8 @@ impl Store {
     }
 
     /// Drops what is older than `before` (unix secs) and settled: sent or failed replies,
-    /// audit lines, setting changes and one-time passes. An inbox row is never deleted, only emptied of its text: its platform id
+    /// audit lines, setting changes and one-time passes, and (a day old) what runs let through.
+    /// An inbox row is never deleted, only emptied of its text: its platform id
     /// keeps dedupe working against any replay (an iMessage backfill reaches back as far as the
     /// owner sets), and its id keeps reply ids (`client_id`) from ever being reused. A settled
     /// held action is kept the same way, its payload and the agent's reason emptied (D8: a
@@ -2927,6 +2959,11 @@ impl Store {
         let passes = self
             .db
             .execute("DELETE FROM passes WHERE expires_at < ?1", params![before])?;
+        // A run's sends are compared only while it runs: a day is plenty (DESIGN §4.16).
+        let passes = passes
+            + self
+                .db
+                .execute("DELETE FROM let_through WHERE at < unixepoch() - 86400", [])?;
         let actions = self.db.execute(
             "UPDATE proposals SET payload = '', reason = NULL
              WHERE kind != 'command' AND status NOT IN ('pending', 'scheduled', 'running')
@@ -5380,6 +5417,8 @@ mod tests {
     fn older_databases_migrate_in_order_and_keep_their_rows() {
         // Each case undoes the steps after `version`, as a db made by that build would look:
         // v14's first, while the tables its indexes are on still exist.
+        // Made at any version: every case drops it.
+        const LET_THROUGH: &str = "DROP TABLE let_through;";
         const V22: &str = "ALTER TABLE setting_reverts DROP COLUMN set_to;";
         const V21: &str = "DROP TABLE calls; DROP TABLE call_lines;";
         const V20: &str = "DROP TABLE cards; DROP TABLE payments;";
@@ -5414,6 +5453,7 @@ mod tests {
             (19, ""),
             (20, ""),
             (21, ""),
+            (22, ""),
         ] {
             let dir = crate::test_dir(&format!("store-v{version}"));
             let path = dir.join("state.db");
@@ -5427,8 +5467,9 @@ mod tests {
             let v19 = if version < 19 { V19 } else { "" };
             let v20 = if version < 20 { V20 } else { "" };
             let v21 = if version < 21 { V21 } else { "" };
+            let v22 = if version < 22 { V22 } else { "" };
             db.execute_batch(&format!(
-                "{V22} {v21} {v20} {v19} {v18} {v17} {v16} {v15} {v14} {undo} PRAGMA user_version = {version};"
+                "{LET_THROUGH} {v22} {v21} {v20} {v19} {v18} {v17} {v16} {v15} {v14} {undo} PRAGMA user_version = {version};"
             ))
             .unwrap();
             drop(db);
@@ -5533,6 +5574,9 @@ mod tests {
             let said: Vec<_> = lines.iter().map(|(_, w, t)| (w.as_str(), t.as_str())).collect();
             assert_eq!(said, [("them", "Hello."), ("held", "[a fact]")]);
             assert_eq!(store.call_status(9).unwrap().unwrap().0, "dialing");
+            // What a run let through, by digest.
+            assert_eq!(store.let_through("task-1", "d", 5).unwrap(), None);
+            assert_eq!(store.let_through("task-1", "d", 6).unwrap(), Some(5));
             let now: i64 = store
                 .db
                 .pragma_query_value(None, "user_version", |r| r.get(0))
@@ -5985,6 +6029,22 @@ mod tests {
         };
         assert_eq!(passes, ["live"]);
         assert_eq!(store.prune(1000).unwrap(), 0, "once");
+    }
+
+    /// A run's sends are recorded once, by digest, in one statement: a second the same in that
+    /// run finds when the first went; another run is its own. A day later they are pruned.
+    #[test]
+    fn a_run_lets_the_same_send_through_once_and_forgets_it_after_a_day() {
+        let store = Store::open(&crate::test_dir("store-let-through").join("state.db")).unwrap();
+        assert_eq!(store.let_through("task-7", "d1", 100).unwrap(), None);
+        assert_eq!(store.let_through("task-7", "d1", 200).unwrap(), Some(100));
+        assert_eq!(store.let_through("task-8", "d1", 300).unwrap(), None);
+        assert_eq!(store.let_through_at("task-7", "d2").unwrap(), None);
+        let now = crate::now();
+        assert_eq!(store.let_through("task-9", "d1", now).unwrap(), None);
+        assert_eq!(store.prune(0).unwrap(), 2);
+        assert_eq!(store.let_through_at("task-7", "d1").unwrap(), None);
+        assert_eq!(store.let_through_at("task-9", "d1").unwrap(), Some(now));
     }
 
     #[test]

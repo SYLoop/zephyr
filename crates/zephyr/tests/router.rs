@@ -5405,11 +5405,17 @@ async fn a_task_a_restart_cut_resumes_in_its_session() {
     wait(10, || task_prompts(&home) == 1).await;
     gw.task.abort(); // like kill -9: the task's child goes with it, its row stays `running`
     let _ = gw.task.await;
+    std::fs::remove_file(home.join("env-task-1.json")).unwrap();
 
     let gw = start(config(&home));
     wait(10, || task_status(&home, "completed") == 1).await;
     assert_eq!(log(&home, "resume_pending").len(), 1);
     assert_eq!(task_prompts(&home), 1, "resumed, not started again");
+    // The resumed child asks the gate as the run it was (its session is the run key), so a
+    // send it makes again after the restart is a repeat (DESIGN §4.16).
+    let env = std::fs::read_to_string(home.join("env-task-1.json")).unwrap();
+    let env: serde_json::Value = serde_json::from_str(&env).unwrap();
+    assert_eq!(env["ZEPHYR_SESSION"], "task-1");
     let note = log(&home, "queue_message");
     assert!(
         note.iter()
@@ -8212,6 +8218,7 @@ fn old_install(home: &Path) {
          VALUES ('chat', 'old', 'owner', 'earlier', 'done', 'prompt');",
     )
     .unwrap();
+    db.execute_batch("DROP TABLE let_through;").unwrap();
     db.execute_batch(&format!(
         "ALTER TABLE setting_reverts DROP COLUMN set_to; DROP TABLE calls; DROP TABLE call_lines; DROP TABLE cards; DROP TABLE payments; ALTER TABLE inbox DROP COLUMN derived; DROP TABLE web_push; DROP TABLE web_sessions; DROP TABLE web_passkeys; DROP TABLE session_origin; DROP TABLE memory_commits; ALTER TABLE jobs DROP COLUMN builtin; ALTER TABLE inbox DROP COLUMN owner; {V16} PRAGMA user_version = 15;"
     ))
@@ -9314,6 +9321,7 @@ async fn an_upgraded_install_is_told_of_the_payment_window_once() {
          VALUES ('chat', 'old', 'owner', 'earlier', 'done', 'prompt');
          ALTER TABLE setting_reverts DROP COLUMN set_to; DROP TABLE calls; DROP TABLE call_lines; DROP TABLE cards; DROP TABLE payments;
          DELETE FROM meta WHERE key = 'window.notice';
+         DROP TABLE let_through;
          PRAGMA user_version = 19;",
     )
     .unwrap();

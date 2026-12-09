@@ -83,6 +83,13 @@ a delayed one (`sending at 14:05 unless /cancel 7`) before it goes, and `/held` 
   `/approvals on`, or saved a private fact it holds): you are told why and get its card. `/stop`
   also refuses every browser click still waiting, and a restart ends the ones that were waiting.
   Two `/ok` for the same action, from two channels, run it once.
+- The same message, post or payment a second time in one run (same kind, same recipients, same
+  content) waits for your `/ok`, even where `auto`, a known recipient, a delay or your own `/ok`
+  let the first one go: an agent that repeats a send by mistake does not mail or charge twice. A
+  task or job that starts over on another account after a rate limit is still the same run. Its
+  card says `the same was let through at HH:MM in this run`. Only a fingerprint of each send is
+  kept, for a day. Clicks on a page's Send or Post button are not compared, as they carry none of
+  what they send; a Pay click with the page's total is.
 - At most 3 actions wait from one run, and at most 20 held in a day that you did not approve
   with `/ok` (waiting, declined, expired, or delays that went by themselves); past either, the
   agent's further ones that would wait are refused, and you get one line about it. Sends you
@@ -101,6 +108,14 @@ a delayed one (`sending at 14:05 unless /cancel 7`) before it goes, and `/held` 
   allow phone mum@example.com`) goes to that recipient without a check, but only when the
   command does nothing but that send: anything else beside the mail (a `curl`, a script, even an
   `echo`) is checked as if it went somewhere unknown.
+- **Credentials**: an Anthropic key, an OpenAI project, service account or admin key (`sk-proj-`,
+  `sk-svcacct-`, `sk-admin-`; not the older plain `sk-` keys), a GitHub, AWS or Slack key, or a
+  PEM or PGP private key block, in what the agent sends counts as a private fact you saved, under
+  the same `hold`, `warn` or `off`: a send carrying one (a key the agent read from a config file,
+  put in a mail or a comment) waits for you, and its card shows `[credential]`, never the key. A
+  token saved in your vault counts too: the agent never holds its value, so one in a send came
+  from elsewhere. A placeholder (`EXAMPLE`, `xxxx`) is not a key, and a key in a file a command
+  sends, or in a plain download's URL, is not looked at.
 
 What it does not stop: an agent set on getting around it, which can run a copy of the real browser,
 send from a Python script or reach a mail API with `curl`. It stops a confused or misled agent
@@ -117,7 +132,8 @@ either elsewhere.
   `upload`, `eval`); plain browsing does not.
 - When the agent sends a message, posts or pays and your approval modes say to wait, you get its
   card (see [Approvals and presets](#approvals-and-presets)); under `warn`, a call holding a private
-  fact tells you `[zephyr] the agent sent your private fact NAME to …`.
+  fact tells you `[zephyr] the agent sent your private fact NAME to …` (or `a credential …` for a
+  key).
 - When the agent repeats a tool call that keeps failing the same way, zephyr tells it after 3 tries
   to change approach, and after 5 stops the run: `[zephyr] stopped a run that repeated a failing …
   call 5 times`. Jobs and background tasks end `failed` the same way.

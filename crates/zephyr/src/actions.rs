@@ -177,6 +177,10 @@ pub fn approve(ctx: &Ctx, id: i64, once: bool, by: By, now: i64) -> Result<Strin
         ActionKind::Card => card(ctx, &a),
         ActionKind::Call => call(ctx, &a),
     };
+    // The same again in its run waits for the owner, as after one its mode let go.
+    if started.is_ok() {
+        crate::gate::went(store, &a, now);
+    }
     let (n, s) = (a.id, summary(ctx.cfg, &a));
     Ok(match (started, by) {
         (Ok(what), By::Owner { .. }) => {
@@ -737,6 +741,50 @@ mod tests {
     }
 
     const SEND: &str = r#"{"command": "himalaya message send < m.eml"}"#;
+
+    /// DESIGN §4.16: a send the owner approved went in its run. Its pass covers the one retry;
+    /// the same again there, now to a known recipient, is a repeat, also in the run's attempt
+    /// on another account. Another run sends it as known.
+    #[test]
+    fn an_approved_send_again_in_its_run_is_a_repeat() {
+        use crate::gate::{decide, Request, Verdict};
+        let (cfg, store) = setup("actions-repeat", "[approvals]\nmessages = 'ask-new'\n");
+        let send = |run: &str| {
+            let args = serde_json::json!({"server": "mail", "tool": "send_email",
+                "arguments": {"to": "bob@x.org", "body": "The report."}});
+            let req = Request {
+                session: run.into(),
+                call_id: None,
+                tool: "mcp_call".into(),
+                args,
+                browser: None,
+                run: run.into(),
+                reason: None,
+            };
+            let owner = ("chat".to_string(), "o".to_string());
+            decide(&cfg, &store, &req, owner, crate::now())
+        };
+        let held = |v: Verdict| match v {
+            Verdict::Hold { id, .. } => id,
+            v => panic!("{v:?}"),
+        };
+        let id = held(send("task-7"));
+        let (procs, waits, steers) = (Procs::default(), Waits::default(), Steers::default());
+        let ctx = Ctx {
+            cfg: &cfg,
+            store: &store,
+            procs: &procs,
+            waits: &waits,
+            steers: &steers,
+            calls: &crate::calls::live::Calls::idle(),
+        };
+        let by = By::Owner { channel: "chat" };
+        approve(&ctx, id, false, by, crate::now()).unwrap();
+        assert_eq!(send("task-7"), Verdict::Allow, "its pass");
+        assert!(held(send("task-7")) > id);
+        held(send("task-7-1"));
+        assert_eq!(send("task-8"), Verdict::Allow);
+    }
 
     /// `/cancel N` says whether it cancelled, so `zephyr.decide` need not read its words.
     #[test]
