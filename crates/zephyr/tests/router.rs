@@ -107,14 +107,18 @@ struct Gateway {
 
 fn config(home: &Path) -> Config {
     // With saving at once on (`memory.auto = "owner"`): most memory tests are about its checks.
-    let mut cfg: Config = toml::from_str(&format!(
+    let cfg: Config = toml::from_str(&format!(
         "rpi = {:?}\nhome = {:?}\nagent_dir = {:?}\n[owners]\nchat = [\"owner\"]\ndiscord = [\"downer\"]\n[memory]\nauto = \"owner\"\n",
         concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake-rpi.py"),
         home,
         home.join("agent"),
     ))
     .unwrap();
-    // A roomy disk whatever the machine's: a low one adds the sweep's notice to the replies.
+    roomy(cfg)
+}
+
+/// `cfg` on a roomy disk whatever the machine's: a low one adds the sweep's notice to the replies.
+fn roomy(mut cfg: Config) -> Config {
     cfg.disk = Some((1 << 50, 1 << 50));
     cfg
 }
@@ -2958,7 +2962,7 @@ fn paired_gateway(name: &str) -> (PathBuf, Gateway) {
     let text = file_text(&home, "[telegram]\ntoken_env = \"T\"\n")
         .replace("[owners]\n", "[owners]\ndiscord = [\"downer\"]\n");
     std::fs::write(home.join("zephyr.toml"), text).unwrap();
-    let mut cfg = Config::load(&home.join("zephyr.toml")).unwrap();
+    let mut cfg = roomy(Config::load(&home.join("zephyr.toml")).unwrap());
     cfg.web_lockout = Duration::from_secs(3600);
     (home, start_on(cfg, &["chat", "telegram", "discord"]))
 }
@@ -3368,7 +3372,7 @@ async fn a_strong_telegram_owner_may_ask_for_a_code() {
     )
     .replace("[owners]\n", "[owners]\ntelegram = [\"55\"]\n");
     std::fs::write(home.join("zephyr.toml"), text).unwrap();
-    let cfg = Config::load(&home.join("zephyr.toml")).unwrap();
+    let cfg = roomy(Config::load(&home.join("zephyr.toml")).unwrap());
     let gw = start_on(cfg, &["chat", "telegram"]);
     gw.say_on("telegram", "55-1", "55", "/pair telegram").await;
     let replies = gw.wait_replies_on("telegram", 1).await;
@@ -3414,7 +3418,7 @@ async fn unpair_removes_an_owner() {
 fn on_file(home: &Path, extra: &str) -> Config {
     let path = home.join("zephyr.toml");
     std::fs::write(&path, file_text(home, extra)).unwrap();
-    Config::load(&path).unwrap()
+    roomy(Config::load(&path).unwrap())
 }
 
 fn file_text(home: &Path, extra: &str) -> String {
@@ -4726,7 +4730,7 @@ fn on_file_with_discord(home: &Path, extra: &str) -> Config {
         "chat = [\"owner\"]\ndiscord = [\"downer\"]",
     );
     std::fs::write(&path, text).unwrap();
-    Config::load(&path).unwrap()
+    roomy(Config::load(&path).unwrap())
 }
 
 #[tokio::test]
@@ -8622,7 +8626,7 @@ async fn a_fresh_install_starts_in_manual() {
 }
 
 fn on_file_keep(home: &Path) -> Config {
-    Config::load(&home.join("zephyr.toml")).unwrap()
+    roomy(Config::load(&home.join("zephyr.toml")).unwrap())
 }
 
 /// An upgraded install whose agent never took up an owner message (scheduled jobs only): the

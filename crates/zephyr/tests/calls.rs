@@ -117,6 +117,8 @@ fn config(home: &Path, port: u16, extra: &str) -> Config {
     // The test process is not a container under the network floor.
     cfg.voice_off_floor = true;
     cfg.calls_off_floor = true;
+    // A roomy disk whatever the machine's: a low one adds the sweep's notice to the replies.
+    cfg.disk = Some((1 << 50, 1 << 50));
     // A Tuesday, 13:00 in Toronto: inside the calling hours.
     cfg.calls_now = Some(toronto("2026-11-10", "13:00"));
     cfg
