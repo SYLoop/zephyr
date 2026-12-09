@@ -1126,15 +1126,22 @@ fn origin_of(raw: &str) -> String {
     }
 }
 
-/// Whether the owner set the class of the connector tool an `mcp_call` names to `off`.
+/// Whether the owner set the class of the connector tool an `mcp_call` names to `off`, under any
+/// of the keys `policy::gated` reads a class by (the name, lower case, normalized), so an entry
+/// it would find is never read as a class instead.
 fn connector_off(cfg: &Config, args: &Value) -> bool {
     let field = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("");
-    let m = cfg
-        .mcp
-        .iter()
-        .find(|m| m.name.eq_ignore_ascii_case(field("server")));
-    m.and_then(|m| m.classes.get(field("tool")))
-        .is_some_and(|c| c.trim().eq_ignore_ascii_case("off"))
+    let Some(m) = (cfg.mcp.iter()).find(|m| m.name.eq_ignore_ascii_case(field("server"))) else {
+        return false;
+    };
+    let tool = field("tool");
+    [
+        tool.to_string(),
+        tool.to_lowercase(),
+        policy::normalize_tool(tool),
+    ]
+    .iter()
+    .any(|k| (m.classes.get(k)).is_some_and(|c| c.trim().eq_ignore_ascii_case("off")))
 }
 
 /// The owner's `classes` entry for a connector's tool (spec §4.1): `Some(None)` for `none`. A
@@ -4950,6 +4957,24 @@ mod tests {
             Verdict::Allow
         );
         assert_eq!(outcomes(&h.store), ["off"]);
+    }
+
+    /// An `off` entry keyed by the name a card shows (`send_email`, `api-post-page`) turns off
+    /// the tool as the connector spells it, even where every class would pass at once.
+    #[test]
+    fn a_tool_turned_off_by_its_card_name_is_refused() {
+        let h = home(
+            "gate-off-name",
+            "[approvals]\nmessages = 'auto'\nposts = 'auto'\nmoney = 'auto'\n\
+             [[mcp]]\nname = 'mail'\ncommand = 'm'\n\
+             classes = { send_email = 'off', api-post-page = 'off' }\n",
+        );
+        let now = crate::now();
+        let off = Verdict::Deny(TOOL_OFF.into());
+        for tool in ["sendEmail", "SendEmail", "API-post-page"] {
+            let req = mcp("mail", tool, json!({"to": "a@b.c"}), "main");
+            assert_eq!(decide(&h.cfg, &h.store, &req, owner(), now), off, "{tool}");
+        }
     }
 
     /// Every process run for the agent can ask the gate, as its session, and its browser wrapper
