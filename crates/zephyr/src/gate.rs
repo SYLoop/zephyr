@@ -239,7 +239,9 @@ pub const GATE_DOWN: &str = "[zephyr] the approvals gate could not start, so unt
 ///    `warn`, the owner is told once it runs;
 /// 3. the class's mode: `ask`, `ask-new` (known targets go), `delay N`, `auto` (money with a cap:
 ///    a known amount, in `approvals.currency`, at most the cap);
-/// 4. the flood cap, before anything would wait: 3 actions waiting from one run, 20 held a day;
+/// 4. a repeat: the same message, post or payment again in one run, which only the mode would
+///    let through, waits for the owner;
+/// 5. the flood cap, before anything would wait: 3 actions waiting from one run, 20 held a day;
 ///    past it the call is denied, and the owner gets one summary line per run.
 ///
 /// A held action's card goes to `origin` (channel, sender). Every decision on a call that sends
@@ -320,6 +322,7 @@ fn decide_paid(
         origin: &origin,
         now,
         paid: std::cell::Cell::new(None),
+        repeat: std::cell::Cell::new(None),
     };
     let verdict = gate.judge().unwrap_or_else(|e| {
         eprintln!("zephyr: the gate could not decide a {} call: {e}", req.tool);
@@ -1040,6 +1043,7 @@ pub fn due_check(cfg: &Config, store: &Store, a: &Action) -> Option<String> {
         origin: &origin,
         now: crate::now(),
         paid: std::cell::Cell::new(None),
+        repeat: std::cell::Cell::new(None),
     };
     let stricter = match gate.mode(&e, g) {
         Ok(Plan::Allow(_)) => false,
@@ -1303,6 +1307,8 @@ struct Gate<'a> {
     now: i64,
     /// The `payments` row of a payment this decision let go.
     paid: std::cell::Cell<Option<i64>>,
+    /// When the same call went earlier in this run, for one held as its repeat.
+    repeat: std::cell::Cell<Option<i64>>,
 }
 
 impl Gate<'_> {
@@ -1391,6 +1397,14 @@ impl Gate<'_> {
                         Err(_) => return self.hold(&found, None, "held"),
                     }
                 }
+                // The same again in this run, which only the mode let through, waits.
+                if let Some(at) = self.repeated(outcome)? {
+                    if let Some(row) = self.paid.take() {
+                        store.unpay(row)?;
+                    }
+                    self.repeat.set(Some(at));
+                    return self.hold(&found, None, "repeat");
+                }
                 if let Found::Names(names) = &found {
                     let to = match call.targets.as_slice() {
                         [] => self.shown(&call.summary),
@@ -1419,6 +1433,24 @@ impl Gate<'_> {
             Plan::Hold(outcome) => self.hold(&found, None, outcome),
             Plan::Delay(minutes) => self.hold(&found, Some(minutes), "held"),
         }
+    }
+
+    /// When the same message, post or payment already went in this run, for one the mode alone
+    /// lets through (`auto`, a known target), else it is recorded as gone (DESIGN §4.16): by
+    /// its digest, never its text. A browser click carries none of what it sends (that was
+    /// typed before it), so only a payment's, with its page's total, is compared.
+    fn repeated(&self, outcome: Option<&str>) -> rusqlite::Result<Option<i64>> {
+        let call = self.call;
+        let Some(g) = &call.gated else {
+            return Ok(None);
+        };
+        if !matches!(outcome, Some("auto" | "known"))
+            || (call.kind == ActionKind::Wait && g.class != Class::Money)
+        {
+            return Ok(None);
+        }
+        let digest = repeat_digest(&call.class, &call.targets, &call.payload);
+        self.store.let_through(&self.req.run, &digest, self.now)
     }
 
     /// What the class's mode does with a gated call (spec §4.3).
@@ -1539,11 +1571,14 @@ impl Gate<'_> {
         });
         // On one line (C1): `/held` and the agent's held text print it as it is. The fact note
         // is the daemon's, with names that are only `[a-z0-9_-]`.
-        let summary = match found {
+        let mut summary = match found {
             Found::Unreadable => UNREADABLE.to_string(),
             Found::Names(names) => format!("{}; {}", self.shown(&call.summary), fact_note(names)),
             Found::Nothing => self.shown(&call.summary),
         };
+        if let Some(at) = self.repeat.get() {
+            summary = format!("{summary}; {}", repeat_note(self.cfg, at));
+        }
         let reason = (req.reason.as_deref())
             // One line and cut, not yet escaped: the card quotes it (once) when it shows it.
             .map(|r| one_line(&self.scrub.text(r)))
@@ -2307,6 +2342,28 @@ pub fn pass_digest(args: &Value) -> Option<String> {
     Some(data_encoding::HEXLOWER.encode(ctx.finish().as_ref()))
 }
 
+/// What a run's message, post or payment is compared by for a repeat (DESIGN §4.16): SHA-256
+/// of its class, its targets sorted and its payload (what `/ok` would run), each with its
+/// length. The store keeps only this.
+fn repeat_digest(class: &str, targets: &[String], payload: &str) -> String {
+    let mut targets: Vec<&str> = targets.iter().map(String::as_str).collect();
+    targets.sort_unstable();
+    let mut ctx = ring::digest::Context::new(&ring::digest::SHA256);
+    ctx.update(&(targets.len() as u64).to_be_bytes());
+    for part in [class].into_iter().chain(targets).chain([payload]) {
+        ctx.update(&(part.len() as u64).to_be_bytes());
+        ctx.update(part.as_bytes());
+    }
+    data_encoding::HEXLOWER.encode(ctx.finish().as_ref())
+}
+
+/// `the same was let through at 14:02 in this run`, in the owner's time zone.
+fn repeat_note(cfg: &Config, at: i64) -> String {
+    let tz = crate::scheduler::zone(cfg).unwrap_or(jiff::tz::TimeZone::UTC);
+    let at = crate::settings::clock(at, &tz);
+    format!("the same was let through at {at} in this run")
+}
+
 /// `v` as JSON with every object's keys in order.
 fn canonical(v: &Value) -> String {
     match v {
@@ -2410,6 +2467,11 @@ fn render(a: &Action, cfg: &Config, store: &Store, countdown: bool) -> String {
                 }
             }
         }
+    }
+    // A repeat in its run: when the same went (DESIGN §4.16).
+    let digest = repeat_digest(&a.class, &a.targets, &a.payload);
+    if let Ok(Some(at)) = store.let_through_at(&a.origin.run, &digest) {
+        lines.push(repeat_note(cfg, at));
     }
     if let Some(command) = &command {
         lines.push(format!("command: \"{}\"", quoted_cut(command, BODY_CHARS)));
@@ -3470,6 +3532,82 @@ mod tests {
         assert_eq!(outcomes(&h.store), ["held", "held"]);
     }
 
+    /// The same message, post or payment again in one run, which only the mode let through,
+    /// waits for the owner, its card saying when the first went; another run, or another body,
+    /// is no repeat. A payment held so leaves the window as it was. A browser send's click is
+    /// not compared: what it sends was typed before it. Only a digest is kept.
+    #[test]
+    fn a_second_send_the_same_in_a_run_waits_for_the_owner() {
+        let h = home(
+            "gate-repeat",
+            "[approvals]\nmessages = 'auto'\nposts = 'ask-new'\nmoney = 'auto'\n",
+        );
+        let now = crate::now();
+        let d = |req: Request| decide(&h.cfg, &h.store, &req, owner(), now);
+        let mail = mail_to("alice@example.com", "The report is attached.");
+        assert_eq!(d(exec(&mail, "task-7")), Verdict::Allow);
+        let v = d(exec(&mail, "task-7"));
+        let Verdict::Hold { id, text } = &v else {
+            panic!("{v:?}")
+        };
+        let at = crate::settings::clock(now, &jiff::tz::TimeZone::UTC);
+        let note = format!("the same was let through at {at} in this run");
+        assert_eq!(
+            *text,
+            held_text(*id, &format!("email to alice@example.com; {note}"))
+        );
+        let card = notices(&h.store).pop().unwrap();
+        assert!(card.starts_with(&format!("[zephyr] approve #{id}: message (email)\n")));
+        assert!(card.contains(&format!("\n{note}\n")), "{card}");
+        // Again: still a repeat. Another run, or another body, is not.
+        held(&d(exec(&mail, "task-7")));
+        assert_eq!(d(exec(&mail, "task-8")), Verdict::Allow);
+        let other = mail_to("alice@example.com", "The report is attached, again.");
+        assert_eq!(d(exec(&other, "task-7")), Verdict::Allow);
+        // A post to a known repo, under ask-new.
+        h.store
+            .remember_targets("posts", &["octo/hello".into()])
+            .unwrap();
+        let gh = "gh issue comment 4 -R octo/hello --body 'thanks'";
+        assert_eq!(d(exec(gh, "main:9")), Verdict::Allow);
+        held(&d(exec(gh, "main:9")));
+        // A payment: the second is held and its payment taken back out of the window.
+        let pay = || {
+            mcp(
+                "shop",
+                "pay",
+                json!({"amount": 5, "currency": "USD"}),
+                "task-7",
+            )
+        };
+        assert_eq!(d(pay()), Verdict::Allow);
+        held(&d(pay()));
+        assert_eq!(h.store.payments_since(0, "USD").unwrap().0, 1);
+        // A browser send's click carries none of what it sends.
+        let send = || click("Send", "https://mail.example.com", "task-7");
+        assert_eq!((d(send()), d(send())), (Verdict::Allow, Verdict::Allow));
+        assert_eq!(
+            outcomes(&h.store),
+            [
+                "auto", "repeat", "repeat", "auto", "auto", "known", "repeat", "auto", "repeat",
+                "auto", "auto"
+            ]
+        );
+        // What the store keeps is the digest alone.
+        let kept: Vec<String> = {
+            let db = h.store.db_for_test();
+            let mut stmt = db
+                .prepare("SELECT run || ' ' || digest FROM let_through")
+                .unwrap();
+            let rows = stmt.query_map([], |r| r.get(0)).unwrap();
+            rows.map(Result::unwrap).collect()
+        };
+        assert_eq!(kept.len(), 5, "{kept:?}");
+        assert!(kept
+            .iter()
+            .all(|k| !k.contains("report") && !k.contains("alice")));
+    }
+
     #[test]
     fn the_fourth_hold_in_a_run_is_denied_once() {
         let h = home("gate-flood", "");
@@ -4001,9 +4139,10 @@ mod tests {
             told.last().unwrap(),
             "[zephyr] the agent sent your private fact phone to alice@example.com"
         );
-        // `off` checks nothing.
+        // `off` checks nothing. (In a run of its own: the same send again in this one waits.)
         let off = config(&h.dir, "[approvals]\npreset = 'full'\nfacts = 'off'\n");
-        assert_eq!(decide(&off, &h.store, &send, owner(), now), Verdict::Allow);
+        let later = exec(&mail_to("alice@example.com", body), "main:7");
+        assert_eq!(decide(&off, &h.store, &later, owner(), now), Verdict::Allow);
         assert_eq!(
             outcomes(&h.store)[5..],
             ["fact-warn".to_string(), "auto".to_string()]
@@ -5890,17 +6029,20 @@ mod tests {
             decide(&h.cfg, &again, &card_of("2"), owner(), now + 6),
             Verdict::Hold { .. }
         ));
-        // And it slides: ten minutes on, a card goes again.
-        assert!(decide_card(&h.cfg, &h.store, &card_of("99"), owner(), now + 601).is_ok());
+        // And it slides: ten minutes on, a card goes again (not the same one: that would be
+        // held as a repeat in this run).
+        assert!(decide_card(&h.cfg, &h.store, &card_of("98"), owner(), now + 601).is_ok());
     }
 
     #[test]
     fn five_small_payments_pass_and_the_sixth_is_held() {
         let h = home("gate-card-count", AUTO_100);
         let now = crate::now();
+        // Each for its own total: the same card twice in a run is held as a repeat.
         for n in 0..5 {
+            let amount = (10 + n).to_string();
             assert!(
-                decide_card(&h.cfg, &h.store, &card_of("10"), owner(), now + n).is_ok(),
+                decide_card(&h.cfg, &h.store, &card_of(&amount), owner(), now + n).is_ok(),
                 "card {n}"
             );
         }
