@@ -467,6 +467,174 @@ async fn a_web_send_is_a_web_row_and_its_reply_streams_back() {
     gw.shutdown().await;
 }
 
+impl Gateway {
+    /// Sends a file as the app's "File" button does: its bytes the body, its name encoded.
+    async fn upload(&self, cookie: &str, name: &str, body: Vec<u8>) -> (u16, Value) {
+        let res = (self.req(reqwest::Method::POST, "/api/upload"))
+            .header("Cookie", cookie)
+            .header("Content-Type", "application/octet-stream")
+            .header("X-Zephyr-Name", name)
+            .body(body)
+            .send()
+            .await
+            .unwrap();
+        let status = res.status().as_u16();
+        (status, res.json().await.unwrap_or(Value::Null))
+    }
+}
+
+/// Writes a request head to the web port and, after it, `body` (all of it or a start).
+async fn raw_upload(
+    gw: &Gateway,
+    cookie: &str,
+    length: usize,
+    body: &[u8],
+) -> tokio::net::TcpStream {
+    use tokio::io::AsyncWriteExt;
+    let mut tcp = tokio::net::TcpStream::connect(("127.0.0.1", gw.port))
+        .await
+        .unwrap();
+    let head = format!(
+        "POST /api/upload HTTP/1.1\r\nHost: {HOST}\r\nOrigin: {ORIGIN}\r\n\
+         Tailscale-User-Login: {LOGIN}\r\nCookie: {cookie}\r\nX-Zephyr-Name: a.pdf\r\n\
+         Content-Type: application/octet-stream\r\nContent-Length: {length}\r\n\r\n"
+    );
+    tcp.write_all(head.as_bytes()).await.unwrap();
+    tcp.write_all(body).await.unwrap();
+    tcp
+}
+
+/// The status line of the answer on `tcp`.
+async fn status_line(tcp: &mut tokio::net::TcpStream) -> String {
+    use tokio::io::AsyncReadExt;
+    let mut got = Vec::new();
+    let mut buf = [0u8; 1024];
+    while !got.windows(2).any(|w| w == b"\r\n") {
+        let n = tokio::time::timeout(WAIT, tcp.read(&mut buf))
+            .await
+            .expect("an answer in time")
+            .unwrap();
+        assert!(n > 0, "closed with no answer");
+        got.extend_from_slice(&buf[..n]);
+    }
+    let text = String::from_utf8_lossy(&got);
+    text.lines().next().unwrap().to_string()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_upload_is_saved_as_the_agent_and_answers_its_line() {
+    let gw = start("upload");
+    gw.up().await;
+    let cookie = gw.cookie("phone");
+    let inbox = gw.home.join("inbox");
+    // An image: saved under a random name of its own, its line says to open it.
+    let (status, answer) = gw
+        .upload(&cookie, "my%20receipt.JPG", b"jpeg-bytes".to_vec())
+        .await;
+    assert_eq!(status, 200, "{answer}");
+    let line = answer["line"].as_str().unwrap().to_string();
+    let path = line
+        .strip_prefix("[attached image: ")
+        .and_then(|rest| rest.split_once(' '))
+        .map(|(path, _)| PathBuf::from(path))
+        .unwrap_or_else(|| panic!("{line}"));
+    assert_eq!(path.parent(), Some(inbox.as_path()));
+    let file = path.file_name().unwrap().to_string_lossy().to_string();
+    assert!(
+        file.starts_with("web-") && file.ends_with("-1.jpg") && file.len() == 26,
+        "{file}"
+    );
+    assert!(
+        line.ends_with(" (my receipt.JPG, image/jpeg, 1 KB); open it with read]"),
+        "{line}"
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), b"jpeg-bytes");
+    // Audio is a plain file: never heard, no transcript in its line.
+    let (status, answer) = gw.upload(&cookie, "note.ogg", b"ogg".to_vec()).await;
+    assert_eq!(status, 200, "{answer}");
+    let audio = answer["line"].as_str().unwrap();
+    assert!(
+        audio.starts_with(&format!("[attached file: {}/web-", inbox.display()))
+            && audio.ends_with(".ogg (note.ogg, application/octet-stream, 1 KB)]"),
+        "{audio}"
+    );
+    // A name that tries to leave the folder or break the line is only a name.
+    let (_, answer) = gw.upload(&cookie, "..%2Fevil%0A.toml", b"x".to_vec()).await;
+    let odd = answer["line"].as_str().unwrap();
+    assert!(
+        odd.starts_with(&format!("[attached file: {}/web-", inbox.display()))
+            && odd.ends_with(".toml (evil.toml, application/octet-stream, 1 KB)]"),
+        "{odd}"
+    );
+    assert_eq!(
+        std::fs::read_dir(&inbox).unwrap().count(),
+        3,
+        "no .part left"
+    );
+    // No session: refused. Another origin, or a JSON body, never reaches the route.
+    assert_eq!(gw.upload("", "a.pdf", b"x".to_vec()).await.0, 401);
+    let other = (reqwest::Client::new())
+        .post(format!("http://127.0.0.1:{}/api/upload", gw.port))
+        .header("Host", HOST)
+        .header("Origin", "https://evil.test")
+        .header("Tailscale-User-Login", LOGIN)
+        .header("Cookie", &cookie)
+        .header("Content-Type", "application/octet-stream")
+        .body("x")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(other.status(), 403);
+    let as_json = (gw.req(reqwest::Method::POST, "/api/upload"))
+        .header("Cookie", &cookie)
+        .json(&json!({"line": "x"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(as_json.status(), 415);
+    // The raw body is this route's alone.
+    let elsewhere = (gw.req(reqwest::Method::POST, "/api/logout"))
+        .header("Cookie", &cookie)
+        .header("Content-Type", "application/octet-stream")
+        .body("{}")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(elsewhere.status(), 415);
+    // Over 25 MB: refused from its length, before a byte of it is read.
+    let mut big = raw_upload(&gw, &cookie, 25 * 1024 * 1024 + 1, b"").await;
+    assert!(status_line(&mut big).await.starts_with("HTTP/1.1 413"));
+    // One at a time: while one is still arriving, the next is turned away.
+    let mut first = raw_upload(&gw, &cookie, 10, b"12345").await;
+    let until = std::time::Instant::now() + WAIT;
+    while gw.upload(&cookie, "b.pdf", b"y".to_vec()).await.0 != 503 {
+        assert!(
+            std::time::Instant::now() < until,
+            "a second upload was read"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    {
+        use tokio::io::AsyncWriteExt;
+        first.write_all(b"67890").await.unwrap();
+    }
+    assert!(status_line(&mut first).await.starts_with("HTTP/1.1 200"));
+    // The line goes out as the owner's message, as anything typed: a row like any other.
+    let mut ws = gw.ws(&cookie).await;
+    ws.rpc("zephyr.subscribe", json!({})).await;
+    ws.say(&format!("what is this?\n{line}")).await;
+    let done = ws
+        .event(|e| e["type"] == "message_end" && e["message"]["role"] == "assistant")
+        .await;
+    assert!(done.to_string().contains("[attached image: "), "{done}");
+    let derived: Option<String> = rusqlite::Connection::open(gw.home.join("state.db"))
+        .unwrap()
+        .query_row("SELECT derived FROM inbox", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(derived, None);
+    gw.shutdown().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn slash_status_answers_on_web_only() {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt};

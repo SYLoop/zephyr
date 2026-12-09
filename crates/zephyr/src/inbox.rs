@@ -7,6 +7,7 @@
 
 use crate::channel::Inbound;
 use crate::config::Config;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -45,6 +46,8 @@ pub enum Src {
     Path(PathBuf),
     /// Not to be fetched; an owner's file is listed with this reason (`too large, not downloaded`).
     Skip(&'static str),
+    /// Bytes already in hand: a file the owner sent from the web app (`upload`).
+    Bytes(Vec<u8>),
 }
 
 /// Whether `inbound`'s sender is an owner on the live config: whose files may be fetched.
@@ -149,20 +152,7 @@ pub async fn append(live: &Live, inbound: &mut Inbound, files: Vec<File>) {
                         }
                         line
                     }
-                    Ok(Saved {
-                        path, mime, len, ..
-                    }) => {
-                        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-                        match kind(ext) {
-                            "image" => attached_image_line(&path, &f.name, &mime, len),
-                            _ => format!(
-                                "[attached file: {} ({}, {mime}, {})]",
-                                path.display(),
-                                f.name,
-                                size(len)
-                            ),
-                        }
-                    }
+                    Ok(saved) => saved_line(&saved, &f.name),
                     Err(e) => {
                         eprintln!("zephyr: {} attachment {}: {e:#}", inbound.channel, i + 1);
                         not("download failed")
@@ -175,6 +165,46 @@ pub async fn append(live: &Live, inbound: &mut Inbound, files: Vec<File>) {
         }
         inbound.text += &line;
     }
+}
+
+/// The line for a saved file that is not heard: an image's, which says to open it, or a file's.
+fn saved_line(saved: &Saved, name: &str) -> String {
+    let (path, mime, len) = (&saved.path, &saved.mime, saved.len);
+    match kind(path.extension().and_then(|e| e.to_str()).unwrap_or("")) {
+        "image" => attached_image_line(path, name, mime, len),
+        _ => format!(
+            "[attached file: {} ({name}, {mime}, {})]",
+            path.display(),
+            size(len)
+        ),
+    }
+}
+
+/// A file the owner sent from the web app (DESIGN §4.3.3), at most `MAX_BYTES`: saved as the
+/// agent under a random stem, like any channel's, and its line, which the page puts in the
+/// owner's message. Audio is a plain file and never heard: a transcript in a line the page
+/// sends back would reach main as the owner's own words, without `derived`'s taint.
+pub(crate) async fn upload(cfg: &Config, name: &str, bytes: Vec<u8>) -> anyhow::Result<String> {
+    let ext = Path::new(name).extension().and_then(|e| e.to_str());
+    let ext = ext.unwrap_or_default().to_ascii_lowercase();
+    // The type is the name's: the page's own word for it would change nothing but the line.
+    let mime = match ext.as_str() {
+        "jpg" | "jpeg" => "image/jpeg".to_string(),
+        e if IMAGES.contains(&e) => format!("image/{e}"),
+        _ => "application/octet-stream".to_string(),
+    };
+    let stem = format!(
+        "web-{}-1",
+        data_encoding::HEXLOWER.encode(&crate::web::random::<8>())
+    );
+    let f = File {
+        name: name.into(),
+        mime: Some(mime),
+        size: bytes.len() as u64,
+        src: Src::Bytes(bytes),
+    };
+    let saved = save(&cfg.home.join("inbox"), &stem, &f, false).await?;
+    Ok(saved_line(&saved, name))
 }
 
 /// The line for an audio file, with what whisper heard in it under it when voice is on, and
@@ -282,10 +312,17 @@ async fn save(dir: &Path, stem: &str, f: &File, again: bool) -> anyhow::Result<S
     let _fs = crate::agent::fs();
     std::fs::create_dir_all(dir)?;
     let path = dir.join(format!("{stem}.{ext}"));
-    // Written aside and renamed, so a half-written file is never taken for a saved one.
+    // Written aside and linked into place, so a half-written file is never taken for a saved
+    // one: a new file, through no link the agent left, and over nothing already there.
     let part = dir.join(format!(".{stem}.part"));
-    std::fs::write(&part, &bytes)?;
-    std::fs::rename(&part, &path)?;
+    let _ = std::fs::remove_file(&part);
+    let written = (std::fs::OpenOptions::new().write(true).create_new(true))
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&part)
+        .and_then(|mut out| std::io::Write::write_all(&mut out, &bytes))
+        .and_then(|()| std::fs::hard_link(&part, &path));
+    let _ = std::fs::remove_file(&part);
+    written?;
     Ok(Saved {
         path,
         mime,
@@ -300,6 +337,7 @@ async fn bytes_of(f: &File) -> anyhow::Result<(Vec<u8>, Option<String>)> {
         Src::Get(req) => fetch(req).await,
         Src::Path(path) => Ok((read(path)?, None)),
         Src::Skip(why) => anyhow::bail!("{why}"),
+        Src::Bytes(bytes) => Ok((bytes.clone(), None)),
     }
 }
 
@@ -452,6 +490,31 @@ pub(crate) mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), b"jpeg-bytes");
         assert_eq!(seen.recv().await.unwrap(), "/a");
         assert!(seen.try_recv().is_err(), "fetched once");
+    }
+
+    #[tokio::test]
+    async fn a_link_left_at_the_part_file_is_not_written_through() {
+        let home = crate::test_dir("inbox-part-link");
+        let (base, _seen) = file_stub(200, "application/pdf", b"pdf-bytes").await;
+        let outside = home.join("outside");
+        std::fs::write(&outside, b"kept").unwrap();
+        std::fs::create_dir_all(home.join("inbox")).unwrap();
+        std::os::unix::fs::symlink(&outside, home.join("inbox/.discord-7-1.part")).unwrap();
+        let mut row = from("discord", "2", "");
+        let file = File {
+            name: "a.pdf".into(),
+            mime: Some("application/pdf".into()),
+            size: 9,
+            src: Src::Get(reqwest::Client::new().get(format!("{base}/a"))),
+        };
+        append(&live(&home, "discord = ['2']"), &mut row, vec![file]).await;
+        assert!(row.text.starts_with("[attached file: "), "{}", row.text);
+        assert_eq!(std::fs::read(&outside).unwrap(), b"kept");
+        assert_eq!(
+            std::fs::read(home.join("inbox/discord-7-1.pdf")).unwrap(),
+            b"pdf-bytes"
+        );
+        assert!(!home.join("inbox/.discord-7-1.part").exists());
     }
 
     fn voice_live(name: &str, owners: &str) -> (Arc<Config>, Live) {

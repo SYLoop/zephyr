@@ -488,6 +488,37 @@
     }
   }
 
+  // "File": each file goes up on its own (`/api/upload`), saved for the agent, and its line
+  // joins the draft, which the owner then sends like anything typed.
+  async function attachFiles() {
+    const input = $("attach-file");
+    const files = Array.from(input.files || []);
+    input.value = "";
+    $("attach").disabled = true;
+    for (const file of files) {
+      try {
+        if (file.size > 25 * 1024 * 1024) throw { message: "over 25 MB" };
+        const res = await fetch("/api/upload", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/octet-stream", "X-Zephyr-Name": encodeURIComponent(file.name) },
+          body: file,
+        });
+        let data = {};
+        try {
+          data = await res.json();
+        } catch (_) {
+          // no body
+        }
+        if (!res.ok || !data.line) throw { message: data.error || "the file was not sent" };
+        $("draft").value = $("draft").value ? $("draft").value + "\n" + data.line : data.line;
+      } catch (error) {
+        addNotice(clean(file.name + ": " + said(error)));
+      }
+    }
+    $("attach").disabled = false;
+  }
+
   // A command sent for the owner (`/web rm NAME`): its reply comes back as a notice.
   function sendCommand(text) {
     return rpc("send", { sessionId: "main", command: { type: "prompt", content: text } });
@@ -1137,6 +1168,8 @@
     $("signin-go").addEventListener("click", signIn);
     $("enrol-go").addEventListener("click", enrol);
     $("send").addEventListener("click", sendDraft);
+    $("attach").addEventListener("click", () => $("attach-file").click());
+    $("attach-file").addEventListener("change", attachFiles);
     $("draft").addEventListener("keydown", (event) => {
       // A phone's keyboard has no Shift+Enter: there Enter is a new line and Send sends.
       const touch = matchMedia("(pointer: coarse)").matches;

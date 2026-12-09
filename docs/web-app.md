@@ -10,7 +10,10 @@ A phone-first app the daemon serves itself, reached over your tailnet through `t
 - **Chat** with the live status line (`working · 0:24 · bash · 3 tools`), the reply as it is
   written (`code`, **bold** and links shown as such), a turn's tools folded into one line, "take
   back" for a message still waiting, and Stop. On a phone Enter starts a new line and Send sends;
-  while zephyr cannot be reached a banner says so and Send waits.
+  while zephyr cannot be reached a banner says so and Send waits. **File** sends a photo or a
+  document (25 MB each) for the agent: it is saved as on the other channels and its
+  `[attached …]` line goes into your message, which you then send. Audio is saved as a plain
+  file, not transcribed; send voice notes on Telegram, Signal, Discord or iMessage.
 - **Approvals**: the same cards your other channels get, in full. Approvals are made on the
   card: a `/ok` typed into the app's chat is refused. Approve and Approve once take
   your passkey, and what you sign is that exact card: if it changes before you sign, the signature
@@ -121,7 +124,7 @@ the app's own connection; nothing listens for a VNC viewer, inside the container
 
 **Before a release that touches `crates/zephyr/assets/web/`**, check by hand, on iOS Safari as a
 Home Screen app and on Android Chrome (a real browser is not part of the tests): enrol with
-`/web enrol`, sign in, chat, approve a held message with the passkey, deny one from a
+`/web enrol`, sign in, chat, send a photo with **File**, approve a held message with the passkey, deny one from a
 notification, swipe one away on Android (it is denied), take over the desktop, type into the
 agent's browser with **Keyboard** (English and Korean), hand back, and `/web rm` from another
 channel signs the phone out. The browser's console must show no Content-Security-Policy errors,
