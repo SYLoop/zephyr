@@ -2702,6 +2702,32 @@ async fn an_overloaded_account_fails_over_to_the_next() {
 }
 
 #[tokio::test]
+async fn an_account_out_of_credit_fails_over_and_says_so() {
+    let home = home("failover-credit");
+    rate_limit(
+        &home,
+        "a",
+        "http error 400: Your credit balance is too low to access the Anthropic API.",
+    );
+    let gw = start(pooled(&home));
+    gw.say("m1", "owner", "hi").await;
+    let replies = gw.wait_replies(2).await;
+    assert!(
+        replies[0].starts_with(
+            "[zephyr] account a is out of credit (top it up with its provider), so it rests until "
+        ) && replies[0].ends_with("; switched to b"),
+        "{replies:?}"
+    );
+    assert_eq!(replies[1], "echo: [chat #1] hi");
+    // The rate-limit ladder: 15 minutes first.
+    let c = &cooldowns(&home)["a"];
+    let wait = c.until - zephyr::now();
+    assert!((14 * 60..=15 * 60).contains(&wait), "{wait}");
+    assert_eq!(c.level, 1);
+    gw.shutdown().await;
+}
+
+#[tokio::test]
 async fn an_ordinary_error_does_not_fail_over() {
     let home = home("failover-other-error");
     rate_limit(&home, "a", "invalid request: bad tool schema");

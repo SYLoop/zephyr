@@ -2927,6 +2927,9 @@ impl<'a> Router<'a> {
         self.reconcile(Some(fallback), true).await?;
         let why = match failure {
             crate::pool::Failure::RateLimit(_) => "is rate-limited",
+            crate::pool::Failure::Credit => {
+                "is out of credit (top it up with its provider), so it rests"
+            }
             _ => "got a provider error, so it rests",
         };
         let (name, until) = (&account.name, crate::pool::iso(until));
