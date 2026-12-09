@@ -204,9 +204,10 @@ const MAX_CHALLENGES: usize = 16;
 
 impl Hub {
     pub fn new(desktop: Arc<crate::desktop::Control>) -> Arc<Hub> {
+        let vnc = vnc::Vnc::new(desktop.watching());
         Arc::new(Hub {
             desktop,
-            vnc: vnc::Vnc::new(),
+            vnc,
             uploads: tokio::sync::Semaphore::new(1),
             sockets: AtomicUsize::new(0),
             revoked: watch::channel(0).0,

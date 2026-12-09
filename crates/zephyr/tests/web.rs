@@ -3590,10 +3590,28 @@ async fn a_fill_starting_closes_a_watch() {
     let reply = ws
         .event(|e| e["type"] == "message_end" && e.to_string().contains("vault: "))
         .await;
+    let reply = reply.to_string();
+    assert!(!reply.contains("the owner has the desktop"), "{reply}");
     assert!(
-        !reply.to_string().contains("the owner has the desktop"),
-        "{reply}"
+        !reply.contains("did not close"),
+        "the Watch closed before typing: {reply}"
     );
+    // While a card's number may still be in a page (`cards-filled`), no Watch opens: neither
+    // a new ticket nor one issued before.
+    let early = ws.watch_ticket(&phone).await;
+    let shown = gw.held_flag().with_file_name("cards-filled");
+    std::fs::write(&shown, "https://shop.example\thttps://shop.example/pay\n").unwrap();
+    let refused = ws.watch(&phone).await;
+    assert_eq!(
+        refused["error"]["message"],
+        "a card's number is in a page; watch once the card is closed"
+    );
+    assert_eq!(gw.vnc(&cookie, Some(&early)).await.err(), Some(401));
+    std::fs::remove_file(&shown).unwrap();
+    let ticket = ws.watch_ticket(&phone).await;
+    gw.vnc(&cookie, Some(&ticket))
+        .await
+        .expect("it opens once the card is gone");
     gw.shutdown().await;
 }
 

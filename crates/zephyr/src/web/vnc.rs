@@ -108,7 +108,8 @@ pub struct Vnc {
     open: watch::Sender<bool>,
     /// Moves when the holder takes over again: its old socket, if any, ends.
     again: watch::Sender<u64>,
-    /// The same two for the one Watch socket: a new watch ends the old one.
+    /// The same two for the one Watch socket: a new watch ends the old one. `watching` is
+    /// `desktop::Control`'s, which a fill waits on before it types.
     watching: watch::Sender<bool>,
     watch_again: watch::Sender<u64>,
     seen: Mutex<Seen>,
@@ -137,7 +138,7 @@ impl Drop for Open {
 }
 
 impl Vnc {
-    pub fn new() -> Vnc {
+    pub fn new(watching: watch::Sender<bool>) -> Vnc {
         let seen = Seen {
             input: Instant::now(),
             closed: None,
@@ -146,7 +147,7 @@ impl Vnc {
             tickets: Tickets::default(),
             open: watch::channel(false).0,
             again: watch::channel(0).0,
-            watching: watch::channel(false).0,
+            watching,
             watch_again: watch::channel(0).0,
             seen: Mutex::new(seen),
             moved: tokio::sync::Notify::new(),
@@ -189,12 +190,6 @@ impl Vnc {
     }
 }
 
-impl Default for Vnc {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 /// The owner (signed, `attach`) takes the desktop: the ticket that opens `/api/vnc` for this
 /// session, or why not. A session that holds it already gets a fresh ticket, and the wait for
 /// its closed socket starts over. Its old socket, if one is still open (a phone that loaded the
@@ -213,13 +208,17 @@ pub const TAKEN: &str = "the desktop is taken over; watch it once it is handed b
 
 /// The owner (signed, `attach`) watches the desktop: the ticket that opens `/api/vnc` to look
 /// only, or why not. Nothing is held, flagged or drained, so the agent's browser goes on. Not
-/// while the desktop is taken over or a fill types into it; an older Watch socket is ended.
+/// while the desktop is taken over, a fill types into it or a card's number is still in a page
+/// (`cards-filled`); an older Watch socket is ended.
 pub async fn watch(hub: &super::Hub, session: [u8; 32]) -> Result<String, &'static str> {
     if hub.desktop.held().is_some() {
         return Err(TAKEN);
     }
     if hub.desktop.filling() {
         return Err(crate::desktop::FILLING);
+    }
+    if hub.desktop.card_shown() {
+        return Err(crate::desktop::CARD_SHOWN);
     }
     hub.vnc.replace(Mode::Watch).await;
     Ok(hub.vnc.tickets.issue(session, Mode::Watch))
@@ -320,7 +319,10 @@ pub(super) fn ws(mut req: Request<Incoming>, app: &Arc<App>) -> Res {
     let fills = hub.desktop.fills();
     let allowed = match mode {
         Some(Mode::Take) => mine(hub.desktop.held()),
-        Some(Mode::Watch) => hub.desktop.held().is_none() && !hub.desktop.filling(),
+        Some(Mode::Watch) => {
+            let desktop = &hub.desktop;
+            desktop.held().is_none() && !desktop.filling() && !desktop.card_shown()
+        }
         None => false,
     };
     let Some(mode) = mode.filter(|_| allowed) else {
@@ -612,7 +614,7 @@ mod tests {
     async fn input_moves_the_idle_time_without_waking_the_watchdog() {
         use futures_util::FutureExt;
         let cfg: Config = toml::from_str("rpi = '/r'\nhome = '/h'\n").unwrap();
-        let vnc = Vnc::new();
+        let vnc = Vnc::new(watch::channel(false).0);
         let started = Instant::now();
         let first = due(&cfg, started, vnc.seen());
         vnc.input();
