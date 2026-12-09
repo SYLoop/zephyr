@@ -545,6 +545,8 @@ fn upper(b: &u8) -> bool {
 const SHAPES: &[(&str, fn(&u8) -> bool, usize, usize)] = &[
     ("sk-ant-", key, 20, usize::MAX),
     ("sk-proj-", key, 20, usize::MAX),
+    ("sk-svcacct-", key, 20, usize::MAX),
+    ("sk-admin-", key, 20, usize::MAX),
     ("ghp_", u8::is_ascii_alphanumeric, 30, usize::MAX),
     ("gho_", u8::is_ascii_alphanumeric, 30, usize::MAX),
     ("ghu_", u8::is_ascii_alphanumeric, 30, usize::MAX),
@@ -563,40 +565,51 @@ const SHAPES: &[(&str, fn(&u8) -> bool, usize, usize)] = &[
 
 /// Where in `text` (byte ranges) a credential of a well-known shape is: an Anthropic, OpenAI,
 /// GitHub, AWS or Slack key by its prefix (`SHAPES`), standing as a word of its own, or a PEM
-/// private key block. A placeholder (`EXAMPLE`, or four of one character) is none.
+/// or PGP private key block. A placeholder (`EXAMPLE`, `xxxx`, or eight of one character) is
+/// none. Linear in `text`: a prefix or a BEGIN inside a run or block already read is part of
+/// it, and is passed by.
 pub fn credentials(text: &str) -> Vec<(usize, usize)> {
     let b = text.as_bytes();
     let placeholder = |tail: &[u8]| {
-        tail.to_ascii_lowercase()
-            .windows(7)
-            .any(|w| w == b"example")
-            || tail.windows(4).any(|w| w.iter().all(|c| *c == w[0]))
+        tail.windows(7).any(|w| w.eq_ignore_ascii_case(b"example"))
+            || (tail.windows(4)).any(|w| w.iter().all(|c| c.eq_ignore_ascii_case(&b'x')))
+            || tail.windows(8).any(|w| w.iter().all(|c| *c == w[0]))
     };
     let mut out = Vec::new();
-    for i in 0..b.len() {
-        if i > 0 && b[i - 1].is_ascii_alphanumeric() {
+    let mut i = 0;
+    while i < b.len() {
+        let at = i;
+        i += 1;
+        if at > 0 && b[at - 1].is_ascii_alphanumeric() {
             continue;
         }
-        for &(prefix, class, min, max) in SHAPES {
-            if !b[i..].starts_with(prefix.as_bytes()) {
-                continue;
-            }
-            let from = i + prefix.len();
-            let end = from + b[from..].iter().take_while(|&c| class(c)).count();
-            let alone = !b.get(end).is_some_and(u8::is_ascii_alphanumeric);
-            if (min..=max).contains(&(end - from)) && alone && !placeholder(&b[from..end]) {
-                out.push((i, end));
-            }
+        let Some(&(prefix, class, min, max)) =
+            (SHAPES.iter()).find(|s| b[at..].starts_with(s.0.as_bytes()))
+        else {
+            continue;
+        };
+        let from = at + prefix.len();
+        let end = from + b[from..].iter().take_while(|&c| class(c)).count();
+        i = end;
+        let alone = !b.get(end).is_some_and(u8::is_ascii_alphanumeric);
+        if (min..=max).contains(&(end - from)) && alone && !placeholder(&b[from..end]) {
+            out.push((at, end));
         }
     }
-    // `-----BEGIN [RSA |EC |OPENSSH |ENCRYPTED ]PRIVATE KEY-----`, to its end line or the end.
+    // `-----BEGIN [RSA |EC |OPENSSH |ENCRYPTED |PGP ]PRIVATE KEY[ BLOCK]-----`, to its end line
+    // or the end.
+    let mut past = 0;
     for (at, _) in text.match_indices("-----BEGIN ") {
+        if at < past {
+            continue;
+        }
         let rest = &text[at + 11..];
         let Some(n) = rest.find("-----") else {
             continue;
         };
         let label = &rest[..n];
-        if !label.ends_with("PRIVATE KEY") || !label.bytes().all(|c| upper(&c) || c == b' ') {
+        let private = label.ends_with("PRIVATE KEY") || label.ends_with("PRIVATE KEY BLOCK");
+        if !private || !label.bytes().all(|c| upper(&c) || c == b' ') {
             continue;
         }
         let body = at + 11 + n + 5;
@@ -606,6 +619,7 @@ pub fn credentials(text: &str) -> Vec<(usize, usize)> {
             }
             None => text.len(),
         };
+        past = end;
         let key = text[body..end]
             .bytes()
             .filter(|c| c.is_ascii_alphanumeric())
@@ -1075,6 +1089,10 @@ mod tests {
             "-----BEGIN OPENSSH PRIVATE KEY-----\n{}\n-----END OPENSSH PRIVATE KEY-----",
             "b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW"
         );
+        let pgp = format!(
+            "-----BEGIN PGP PRIVATE KEY BLOCK-----\n\n{}\n=Xb4T\n-----END PGP PRIVATE KEY BLOCK-----",
+            "lQOYBGVhbXBsZQEIAKr3k2Lm9Xb4Tn6Vc1Hp8Jd3Fs5Gw0Ye2Ua7Io9Pq4Rs"
+        );
         let keys = [
             "sk-ant-api03-Zq7Rk2Lm9Xb4Tn6Vc1Hp8Jd3Fs5Gw0Ye2Ua7Io9Pq4Rs",
             "sk-ant-oat01-Ab_c-9Zq7Rk2Lm9Xb4Tn6Vc1Hp8",
@@ -1084,7 +1102,12 @@ mod tests {
             "github_pat_11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyzABCDEFGHIJ",
             "AKIAZ7Q3R5T2W4Y6U8I0",
             concat!("xox", "b-123456789012-1234567890123-AbCdEfGhIjKlMnOpQrStUvWx"),
+            // Four of one digit in an ID part is no placeholder.
+            concat!("xox", "b-1200007788123-4567890123456-AbCdEfGhIjKlMnOpQrStUvWx"),
+            "sk-svcacct-Zq7Rk2Lm9Xb4Tn6Vc1Hp8Jd3Fs5Gw0Ye",
+            "sk-admin-Zq7Rk2Lm9Xb4Tn6Vc1Hp8Jd3Fs5Gw0Ye",
             pem.as_str(),
+            pgp.as_str(),
         ];
         for key in keys {
             let text = format!("here: {key}, done");
@@ -1096,6 +1119,7 @@ mod tests {
             "sk-ant-api03-xxxxxxxxxxxxxxxxxxxxxxxxxxxx",
             "AKIAIOSFODNN7EXAMPLE",
             "ghp_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+            "ghp_000000000000000000000000000000000000",
             "sk-ant-FAKE-EXAMPLE-KEY-FAKE-EXAMPLE-",
             "mask-ant-api03-Zq7Rk2Lm9Xb4Tn6Vc1Hp8Jd3Fs5Gw0Ye2Ua7Io9Pq4Rs",
             "AKIAZ7Q3R5T2W4Y6U8I0X and xAKIAZ7Q3R5T2W4Y6U8I0",
@@ -1108,6 +1132,25 @@ mod tests {
         // A private key with no end line is scrubbed to the end of the text.
         let cut = "key: -----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEAu1SU1LfVLPHCozMxH2Mo4lgOEePzNm0tRgeLezV6ffAt0gun";
         assert_eq!(scrub(&[], cut), "key: [credential]");
+    }
+
+    /// The scan is linear: a request-sized text of one prefix again and again, each a word of
+    /// its own inside the run before it, or of BEGIN lines with no end, is read at once.
+    #[test]
+    fn credentials_are_looked_for_in_linear_time() {
+        let started = std::time::Instant::now();
+        for unit in [
+            "sk-ant-",
+            "sk-ant-xxxx-",
+            "github_pat_",
+            "xoxb-",
+            "-----BEGIN PRIVATE KEY-----",
+            "-----BEGIN PRIVATE KEY-----\n-----END ",
+        ] {
+            credentials(&unit.repeat(1_000_000 / unit.len()));
+        }
+        let took = started.elapsed();
+        assert!(took < std::time::Duration::from_secs(3), "{took:?}");
     }
 
     #[test]

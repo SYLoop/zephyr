@@ -962,14 +962,12 @@ impl Scrub {
     }
 
     /// The facts' names in `text` (`names_in`), and [`CREDENTIAL`] when it holds a credential
-    /// of a well-known shape (`facts::credentials`) once the vault's own values are out: a
-    /// vault token on its way out is the owner's, not one the agent found (DESIGN §4.18). It
-    /// has no allowed targets. With the vault unreadable the text is looked at as it is.
+    /// of a well-known shape (`facts::credentials`), which has no allowed targets. A vault
+    /// token counts too: the agent holds its name or a surrogate, never its value, so a value
+    /// in a call came from elsewhere (DESIGN §4.18).
     fn found(&self, facts: &[Fact], text: &str, recipients: &[String]) -> Vec<String> {
         let mut names = names_in(facts, text, recipients);
-        let rest = (self.secrets.as_ref())
-            .map_or_else(|| text.to_string(), |s| crate::vault::scrub(text, s));
-        if !facts::credentials(&rest).is_empty() {
+        if !facts::credentials(text).is_empty() {
             names.push(CREDENTIAL.into());
         }
         names
@@ -3983,7 +3981,7 @@ mod tests {
 
     /// A credential of a well-known shape holds a send as a fact would, to a known recipient
     /// under `ask-new` too, and never shows on the card, in what the agent is told or in the
-    /// audit. A vault token is the owner's and goes; `warn` tells; `off` checks nothing.
+    /// audit, a vault token's value too; `warn` tells; `off` checks nothing.
     #[test]
     fn a_credential_in_a_send_holds_it_as_a_fact_would() {
         const KEY: &str = "ghp_1a2B3c4D5e6F7g8H9i0J1k2L3m4N5o6P7q8R";
@@ -4027,12 +4025,13 @@ mod tests {
             assert!(!shown.contains("1a2B3c4D"), "{shown}");
         }
         assert_eq!(outcomes(&h.store), ["known", "fact-hold"]);
-        // The owner's own token, saved in the vault, is the vault's to scrub, not a leak.
+        // A token saved in the vault counts too: the agent holds its name or a surrogate, never
+        // its value, so the value in a send came from elsewhere.
         let token =
             format!("[[token]]\nname = \"GH_TOKEN\"\nvalue = \"{KEY}\"\nprograms = [\"gh\"]\n");
         let vault = crate::vault::path(&h.cfg);
         std::fs::write(&vault, token).unwrap();
-        assert_eq!(send(&h.cfg, &body, "main:3"), Verdict::Allow);
+        held(&send(&h.cfg, &body, "main:3"));
         std::fs::remove_file(&vault).unwrap();
         // `warn` lets it go and says so, without the value; `off` looks at nothing.
         let warn = config(&h.dir, &facts("warn"));
@@ -4044,7 +4043,7 @@ mod tests {
         );
         let off = config(&h.dir, &facts("off"));
         assert_eq!(send(&off, &body, "main:5"), Verdict::Allow);
-        assert_eq!(outcomes(&h.store)[2..], ["known", "fact-warn", "known"]);
+        assert_eq!(outcomes(&h.store)[2..], ["fact-hold", "fact-warn", "known"]);
     }
 
     #[test]
