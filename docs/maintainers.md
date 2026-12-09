@@ -156,9 +156,11 @@ reachable.
 
 `.github/workflows/rpi-bump.yml` proposes a bump each day at 21:17 UTC, when crates.io has a newer
 `rpi-tui` than the Dockerfile's `RPI_VERSION`, and merges a tested one in a sweep at 22:47, 00:47
-and 03:47 UTC. By hand: `gh workflow run rpi-bump.yml [-f version=X.Y.Z]` proposes that version (the
-newest by default), and `gh workflow run rpi-bump.yml -f merge=true` only looks for a tested bump to
-merge. It never releases: tag as above to ship an image with the new rpi.
+and 03:47 UTC. It proposes the highest release that is not yanked and was published at least 7
+days before, so a bad upstream release has a week to be caught before it runs on the runners. By
+hand: `gh workflow run rpi-bump.yml [-f version=X.Y.Z]` proposes that version at any age (the way
+to take a security fix at once), and `gh workflow run rpi-bump.yml -f merge=true` only looks for a
+tested bump to merge. It never releases: tag as above to ship an image with the new rpi.
 
 `propose` runs `deploy/bump-rpi.sh` in edits-only mode, in a step with no token. It moves every pin:
 the Dockerfile's version and both sha256s (from the release's own `.sha256` files, checked against
