@@ -239,8 +239,8 @@ pub const GATE_DOWN: &str = "[zephyr] the approvals gate could not start, so unt
 ///    `warn`, the owner is told once it runs;
 /// 3. the class's mode: `ask`, `ask-new` (known targets go), `delay N`, `auto` (money with a cap:
 ///    a known amount, in `approvals.currency`, at most the cap);
-/// 4. a repeat: the same message, post or payment again in one run, which only the mode would
-///    let through, waits for the owner;
+/// 4. a repeat: the same message, post or payment again in one run, which only the mode (a
+///    delay too) would let through, waits for the owner's `/ok`;
 /// 5. the flood cap, before anything would wait: 3 actions waiting from one run, 20 held a day;
 ///    past it the call is denied, and the owner gets one summary line per run.
 ///
@@ -1429,26 +1429,28 @@ impl Gate<'_> {
                 Ok(Verdict::Allow)
             }
             Plan::Hold(outcome) => self.hold(&found, None, outcome),
-            Plan::Delay(minutes) => self.hold(&found, Some(minutes), "held"),
+            // The same again in this run waits for an `/ok`, not for a delay to run out.
+            Plan::Delay(minutes) => match self.repeated(Some("delay"))? {
+                Some(at) => {
+                    self.repeat.set(Some(at));
+                    self.hold(&found, None, "repeat")
+                }
+                None => self.hold(&found, Some(minutes), "held"),
+            },
         }
     }
 
-    /// When the same message, post or payment already went in this run, for one the mode alone
-    /// lets through (`auto`, a known target), else it is recorded as gone (DESIGN §4.16): by
-    /// its digest, never its text. A browser click carries none of what it sends (that was
-    /// typed before it), so only a payment's, with its page's total, is compared.
+    /// When the same message, post or payment already went (or was set to go) in this run, for
+    /// one the mode alone lets go (`auto`, a known target, a delay), else it is recorded as
+    /// gone (DESIGN §4.16): by its digest, never its text.
     fn repeated(&self, outcome: Option<&str>) -> rusqlite::Result<Option<i64>> {
         let call = self.call;
-        let Some(g) = &call.gated else {
-            return Ok(None);
-        };
-        if !matches!(outcome, Some("auto" | "known"))
-            || (call.kind == ActionKind::Wait && g.class != Class::Money)
+        if !matches!(outcome, Some("auto" | "known" | "delay")) || !compared(call.kind, &call.class)
         {
             return Ok(None);
         }
         let digest = repeat_digest(&call.class, &call.targets, &call.payload);
-        self.store.let_through(&self.req.run, &digest, self.now)
+        (self.store).let_through(repeat_run(&self.req.run), &digest, self.now)
     }
 
     /// What the class's mode does with a gated call (spec §4.3).
@@ -2359,7 +2361,47 @@ fn repeat_digest(class: &str, targets: &[String], payload: &str) -> String {
 fn repeat_note(cfg: &Config, at: i64) -> String {
     let tz = crate::scheduler::zone(cfg).unwrap_or(jiff::tz::TimeZone::UTC);
     let at = crate::settings::clock(at, &tz);
-    format!("the same was let through at {at} in this run")
+    format!("{REPEAT_NOTE}{at} in this run")
+}
+
+const REPEAT_NOTE: &str = "the same was let through at ";
+
+/// Whether an action is compared for a repeat: a message, post or payment, but not a phone
+/// call (each one waits anyway) nor a browser click that is no payment (what it sends was typed
+/// before it; a Pay click carries its page's total).
+fn compared(kind: ActionKind, class: &str) -> bool {
+    match kind {
+        ActionKind::Call => false,
+        ActionKind::Wait => class == approvals::class_name(Class::Money),
+        _ => class != OUTBOUND,
+    }
+}
+
+/// The run a repeat is compared in: a task's or job run's attempt on another account after a
+/// rate limit (`task-7-1`, `job-2-5-1`) is one run with its first, which it does again from the
+/// start. Only ever wider than the run key, so a forged session loosens nothing.
+fn repeat_run(run: &str) -> &str {
+    let dashes = match run {
+        _ if run.starts_with("task-") => 2,
+        _ if run.starts_with("job-") => 3,
+        _ => return run,
+    };
+    match run.match_indices('-').nth(dashes - 1) {
+        Some((at, _)) => &run[..at],
+        None => run,
+    }
+}
+
+/// Records held action `a`, which the owner approved or whose delay came due and which
+/// started, as gone in its run: the same again there is a repeat (DESIGN §4.16).
+pub fn went(store: &Store, a: &Action, now: i64) {
+    if !compared(a.kind, &a.class) {
+        return;
+    }
+    let digest = repeat_digest(&a.class, &a.targets, &a.payload);
+    if let Err(e) = store.let_through(repeat_run(&a.origin.run), &digest, now) {
+        eprintln!("zephyr: recording #{} as gone failed: {e}", a.id);
+    }
 }
 
 /// `v` as JSON with every object's keys in order.
@@ -2466,10 +2508,11 @@ fn render(a: &Action, cfg: &Config, store: &Store, countdown: bool) -> String {
             }
         }
     }
-    // A repeat in its run: when the same went (DESIGN §4.16).
-    let digest = repeat_digest(&a.class, &a.targets, &a.payload);
-    if let Ok(Some(at)) = store.let_through_at(&a.origin.run, &digest) {
-        lines.push(repeat_note(cfg, at));
+    // A repeat in its run: when the same went, as its summary said at the hold (DESIGN §4.16).
+    if let Some((_, note)) =
+        (a.summary.rsplit_once("; ")).filter(|(_, n)| n.starts_with(REPEAT_NOTE))
+    {
+        lines.push(note.to_string());
     }
     if let Some(command) = &command {
         lines.push(format!("command: \"{}\"", quoted_cut(command, BODY_CHARS)));
@@ -3562,6 +3605,11 @@ mod tests {
         assert_eq!(d(exec(&mail, "task-8")), Verdict::Allow);
         let other = mail_to("alice@example.com", "The report is attached, again.");
         assert_eq!(d(exec(&other, "task-7")), Verdict::Allow);
+        // An attempt on another account after a rate limit does the run again: it is that run.
+        held(&d(exec(&mail, "task-7-1")));
+        assert_eq!(d(exec(&mail, "job-2-5")), Verdict::Allow);
+        held(&d(exec(&mail, "job-2-5-1")));
+        assert_eq!(d(exec(&mail, "job-2-6")), Verdict::Allow);
         // A post to a known repo, under ask-new.
         h.store
             .remember_targets("posts", &["octo/hello".into()])
@@ -3587,8 +3635,8 @@ mod tests {
         assert_eq!(
             outcomes(&h.store),
             [
-                "auto", "repeat", "repeat", "auto", "auto", "known", "repeat", "auto", "repeat",
-                "auto", "auto"
+                "auto", "repeat", "repeat", "auto", "auto", "repeat", "auto", "repeat", "auto",
+                "known", "repeat", "auto", "repeat", "auto", "auto"
             ]
         );
         // What the store keeps is the digest alone.
@@ -3600,10 +3648,42 @@ mod tests {
             let rows = stmt.query_map([], |r| r.get(0)).unwrap();
             rows.map(Result::unwrap).collect()
         };
-        assert_eq!(kept.len(), 5, "{kept:?}");
+        assert_eq!(kept.len(), 7, "{kept:?}");
         assert!(kept
             .iter()
             .all(|k| !k.contains("report") && !k.contains("alice")));
+    }
+
+    /// A delay is compared too: the same post again in its run, while the first waits out its
+    /// delay, waits for an `/ok` rather than a delay of its own. A card's repeat line is the
+    /// one its hold wrote, whatever the store still keeps; a delay's own card has none.
+    #[test]
+    fn a_delayed_send_again_in_its_run_waits_for_an_ok() {
+        let h = home("gate-repeat-delay", "[approvals]\nposts = 'delay 5'\n");
+        let now = crate::now();
+        let gh = "gh issue comment 4 -R octo/hello --body 'thanks'";
+        let d = |run: &str| decide(&h.cfg, &h.store, &exec(gh, run), owner(), now);
+        let first = held(&d("task-7"));
+        let v = d("task-7");
+        let Verdict::Hold { id, text } = &v else {
+            panic!("{v:?}")
+        };
+        let at = crate::settings::clock(now, &jiff::tz::TimeZone::UTC);
+        let note = format!("the same was let through at {at} in this run");
+        assert!(
+            text.starts_with(&format!("held for the owner as #{id} ")),
+            "{text}"
+        );
+        let (first, second) = (action(&h.store, first), action(&h.store, *id));
+        assert_eq!((&*first.status, &*second.status), ("scheduled", "pending"));
+        assert!(held(&d("task-8")) > *id);
+        assert_eq!(outcomes(&h.store), ["held", "repeat", "held"]);
+        h.store
+            .db_for_test()
+            .execute("DELETE FROM let_through", [])
+            .unwrap();
+        assert!(!card(&first, &h.cfg, &h.store).contains(&note));
+        assert!(card(&second, &h.cfg, &h.store).contains(&format!("\n{note}\n")));
     }
 
     #[test]

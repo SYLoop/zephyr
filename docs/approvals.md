@@ -84,11 +84,12 @@ a delayed one (`sending at 14:05 unless /cancel 7`) before it goes, and `/held` 
   also refuses every browser click still waiting, and a restart ends the ones that were waiting.
   Two `/ok` for the same action, from two channels, run it once.
 - The same message, post or payment a second time in one run (same kind, same recipients, same
-  content) waits for your `/ok`, even where `auto` or a known recipient let the first one go: an
-  agent that repeats a send by mistake does not mail or charge twice. Its card says `the same was
-  let through at HH:MM in this run`. Only a fingerprint of each send is kept, for a day. A delay
-  is not affected (it already waits on its card), nor are clicks on a page's Send or Post button,
-  which carry none of what they send; a Pay click with the page's total is.
+  content) waits for your `/ok`, even where `auto`, a known recipient, a delay or your own `/ok`
+  let the first one go: an agent that repeats a send by mistake does not mail or charge twice. A
+  task or job that starts over on another account after a rate limit is still the same run. Its
+  card says `the same was let through at HH:MM in this run`. Only a fingerprint of each send is
+  kept, for a day. Clicks on a page's Send or Post button are not compared, as they carry none of
+  what they send; a Pay click with the page's total is.
 - At most 3 actions wait from one run, and at most 20 held in a day that you did not approve
   with `/ok` (waiting, declined, expired, or delays that went by themselves); past either, the
   agent's further ones that would wait are refused, and you get one line about it. Sends you
