@@ -220,6 +220,9 @@ pub fn delayed_text(id: i64, summary: &str, minutes: i64) -> String {
     )
 }
 
+/// What the agent is told of a call to a connector tool the owner turned off (`off`).
+pub const TOOL_OFF: &str = "not run: the owner turned this connector tool off; don't call it again";
+
 /// The minutes left until `due_at`, at least one, rounded up.
 pub fn minutes_until(due_at: i64, now: i64) -> i64 {
     ((due_at - now + 59) / 60).max(1)
@@ -231,7 +234,8 @@ pub const GATE_DOWN: &str = "[zephyr] the approvals gate could not start, so unt
                              every connector call and the browser's sends are refused";
 
 /// Decides `req` (approvals spec §4.2): a call that is no message, post or payment and sends
-/// nothing out is allowed at once. Otherwise, in order:
+/// nothing out is allowed at once. A call to a connector tool the owner turned `off` is denied
+/// before anything else. Otherwise, in order:
 ///
 /// 1. a connector call the owner approved goes through, once (its pass, §4.6);
 /// 2. the private facts, and any credential of a well-known shape (`facts::credentials`): found
@@ -306,6 +310,18 @@ fn decide_paid(
             );
             return (Verdict::Deny(why), None);
         }
+    }
+    // A connector tool the owner turned off is refused before anything, a pass included.
+    if req.tool == "mcp_call" && connector_off(cfg, &req.args) {
+        let scrub = Scrub::load(cfg);
+        audit_row(
+            store,
+            &req.session,
+            &req.tool,
+            &scrub.json(&req.args),
+            "off",
+        );
+        return (Verdict::Deny(TOOL_OFF.into()), None);
     }
     // A browser action's summary quotes the page's button, scrubbed before it is cut (D9).
     let early = req.browser.is_some().then(|| Scrub::load(cfg));
@@ -1110,8 +1126,20 @@ fn origin_of(raw: &str) -> String {
     }
 }
 
+/// Whether the owner set the class of the connector tool an `mcp_call` names to `off`.
+fn connector_off(cfg: &Config, args: &Value) -> bool {
+    let field = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("");
+    let m = cfg
+        .mcp
+        .iter()
+        .find(|m| m.name.eq_ignore_ascii_case(field("server")));
+    m.and_then(|m| m.classes.get(field("tool")))
+        .is_some_and(|c| c.trim().eq_ignore_ascii_case("off"))
+}
+
 /// The owner's `classes` entry for a connector's tool (spec §4.1): `Some(None)` for `none`. A
-/// value validation would refuse counts as the class whose mode is strictest now, never `none`.
+/// value validation would refuse counts as the class whose mode is strictest now, never `none`;
+/// so does `off`, which `decide` refuses before any class is read.
 pub(crate) fn connector_class(cfg: &Config, server: &str, tool: &str) -> Option<Option<Class>> {
     let mcp = cfg
         .mcp
@@ -2048,8 +2076,12 @@ impl Conn {
                 (deny, None, String::new())
             }
         };
-        if let Verdict::Hold { id, text } = &verdict {
-            self.steer(&session, *id, text, wake).await;
+        match &verdict {
+            Verdict::Hold { id, text } => self.steer(&session, *id, text, wake).await,
+            // shortcut: action id 0 stands for every tool turned off, so a run hears it once
+            // however many off tools it calls; give each its own key if that misleads a run.
+            Verdict::Deny(text) if text == TOOL_OFF => self.steer(&session, 0, text, wake).await,
+            _ => {}
         }
         // A card, a flood or a fact notice may be waiting for the owner: told now, with a
         // browser action's wait already in place (R52) and a hold's note in its run.
@@ -4895,6 +4927,29 @@ mod tests {
         assert_eq!(decide(&h.cfg, &h.store, &req, owner(), now), Verdict::Allow);
         held(&decide(&h.cfg, &h.store, &req, owner(), now));
         assert_eq!(outcomes(&h.store), ["held", "pass", "held"]);
+    }
+
+    /// A connector tool the owner turned off is refused, its own pass or none, with its own
+    /// audit outcome; another tool of the connector is decided as before.
+    #[test]
+    fn a_connector_tool_turned_off_is_refused() {
+        let h = home(
+            "gate-off",
+            "[[mcp]]\nname = 'gh'\ncommand = 'g'\nclasses = { delete_repository = 'off' }\n",
+        );
+        let now = crate::now();
+        let req = mcp("GH", "delete_repository", json!({"repo": "o/r"}), "main");
+        h.store
+            .add_pass(&pass_digest(&req.args).unwrap(), 1, now + 1800)
+            .unwrap();
+        let off = Verdict::Deny(TOOL_OFF.into());
+        assert_eq!(decide(&h.cfg, &h.store, &req, owner(), now), off);
+        let other = mcp("gh", "list_issues", json!({"repo": "o/r"}), "main");
+        assert_eq!(
+            decide(&h.cfg, &h.store, &other, owner(), now),
+            Verdict::Allow
+        );
+        assert_eq!(outcomes(&h.store), ["off"]);
     }
 
     /// Every process run for the agent can ask the gate, as its session, and its browser wrapper

@@ -1020,7 +1020,7 @@ impl Config {
                 (m.classes.iter()).find(|(_, c)| !classes.contains(&c.as_str()))
             {
                 anyhow::bail!(
-                    "connector {}: classes {tool} is {c:?}; use messages, posts, money or none",
+                    "connector {}: classes {tool} is {c:?}; use messages, posts, money, none or off",
                     m.name
                 );
             }

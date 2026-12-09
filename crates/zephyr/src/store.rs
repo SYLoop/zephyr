@@ -846,7 +846,7 @@ const ACTIVITY_BRANCHES: [(&[&str], &str); 6] = [
         &["out", "gate", "refused", "tool"],
         "SELECT ts, 'audit', id,
                 CASE WHEN tool = 'outbound' THEN 'out'
-                     WHEN outcome IN ('refused', 'denied') THEN 'refused'
+                     WHEN outcome IN ('refused', 'denied', 'off') THEN 'refused'
                      WHEN outcome IN ('started', 'error') THEN 'tool' ELSE 'gate' END,
                 session, outcome, iif(tool = 'outbound', args, tool || ' ' || args)
            FROM audit WHERE ts >= ?1 AND ts <= ?3 AND (ts, 'audit', id) < (?3, ?4, ?5)",

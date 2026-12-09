@@ -83,8 +83,9 @@ pub enum Stricter {
     /// An approval mode, ordered by `approvals::stricter`.
     Approval,
     /// A connector tool's class (approvals spec §4.1): only a move into a class from `none`,
-    /// or none at all, is tighter. Classes have no order of their own (which is stricter
-    /// depends on the modes), so any move out of one is a loosening.
+    /// any move into `off`, or none at all, is tighter. Classes have no order of their own
+    /// (which is stricter depends on the modes), so any move out of one, or of `off`, is a
+    /// loosening.
     IntoClass,
     NotOrdered,
 }
@@ -656,7 +657,8 @@ pub static SETTINGS: &[Setting] = &[
         "Connectors",
         "Connector tool class",
         "Which approvals a connector's tool follows, over what its name implies: messages, \
-         posts, money or none; the agent may only move a tool from none into a class.",
+         posts, money or none, or off to refuse every call to it; the agent may only move a \
+         tool from none into a class, or turn it off.",
         Kind::Choice(&crate::approvals::CLASS_CHOICES),
         Access::Tighten,
         true,
@@ -1115,7 +1117,7 @@ pub fn tighter(s: &Setting, old: Option<&str>, new: Option<&str>) -> Option<bool
                 .then_some(raw)
         };
         let (old, new) = (class(old)?, class(new)?);
-        return Some(old == new || old == "none");
+        return Some(old == new || old == "none" || new == "off");
     }
     let (a, b) = (rank(&s.kind, old)?, rank(&s.kind, new)?);
     match (s.stricter, a, b) {
@@ -1959,6 +1961,29 @@ mod tests {
             );
         }
         assert_eq!(tighter(class, Some("none"), Some("spam")), None);
+        // Off is the strictest: moving into it is tighter from anywhere, out of it looser, so a
+        // weak channel and the agent can turn a tool off and only a strong channel back on.
+        for old in ["none", "messages", "posts", "money", "off"] {
+            assert_eq!(tighter(class, Some(old), Some("OFF")), Some(true), "{old}");
+        }
+        for new in ["none", "messages", "posts", "money"] {
+            assert_eq!(tighter(class, Some("off"), Some(new)), Some(false), "{new}");
+        }
+        let discord = Actor::Owner { channel: "discord" };
+        let off = |old, new| decide(class, &discord, loosens(class, old, new), &strong());
+        assert_eq!(off(Some("posts"), Some("off")), Verdict::Apply);
+        assert!(matches!(
+            off(Some("off"), Some("posts")),
+            Verdict::Refuse(_)
+        ));
+        let main = Actor::Agent { session: "main" };
+        let agent = decide(
+            class,
+            &main,
+            loosens(class, Some("money"), Some("off")),
+            &strong(),
+        );
+        assert_eq!(agent, Verdict::Apply);
         for bad in ["mcp.mail.classes.", "mcp..classes.x", "mcp.a.classes.b.c"] {
             assert!(find(bad).is_none(), "{bad}");
         }

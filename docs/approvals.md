@@ -23,7 +23,10 @@ search box, Enter in a login form and links are not caught (clicking a login for
 as a message), and neither is a label zephyr does not know or one in another language. A click
 zephyr cannot read at all waits for you whatever the mode. A connector tool goes by its name (one
 whose name starts with `get`, `list`, `search` and the like is a read); `/set
-mcp.NAME.classes.TOOL messages|posts|money|none` puts it in another class.
+mcp.NAME.classes.TOOL messages|posts|money|none` puts it in another class, and `/set
+mcp.NAME.classes.TOOL off` turns that one tool off: every call to it is refused, and the agent is
+told so. Turning a tool off works from any channel; turning it back on (any other class) needs a
+strong channel.
 
 Each class has a mode:
 

@@ -8075,6 +8075,56 @@ async fn a_connector_pass_is_used_once() {
     gw.shutdown().await;
 }
 
+/// A connector tool the owner turns off from a weak channel (a tightening) is refused by the
+/// gate, with no card, and the agent is told why; only a strong channel turns it back on.
+#[tokio::test]
+async fn a_connector_tool_turned_off_is_refused_until_a_strong_channel_turns_it_on() {
+    let home = home("gate-off");
+    let mcp = "[[mcp]]\nname = \"mail\"\ncommand = \"m\"";
+    let gw = start(on_file_with_discord(&home, mcp));
+    wait(10, || !log(&home, "start").is_empty()).await;
+    gw.say_on("discord", "d1", "downer", "/set mcp.mail.classes.send off")
+        .await;
+    assert_eq!(
+        gw.wait_replies_on("discord", 1).await,
+        ["[zephyr] mcp.mail.classes.send messages → off"]
+    );
+    gw.say("m1", "owner", r#"[mcp mail send {"to": "a@x.org"}]"#)
+        .await;
+    let refused = reply_where(&gw, "chat", |r| r.contains("mcp: ")).await;
+    assert!(refused.ends_with("\nmcp: tool error: blocked"), "{refused}");
+    wait(10, || told_in(&home, "main", zephyr::gate::TOOL_OFF)).await;
+    assert!(
+        !gw.replies_on("chat")
+            .iter()
+            .any(|r| r.contains("approve #")),
+        "{:?}",
+        gw.replies_on("chat")
+    );
+    let audit = Store::open(&home.join("state.db"))
+        .unwrap()
+        .audit_rows()
+        .unwrap();
+    assert!(
+        audit
+            .iter()
+            .any(|(_, t, _, o)| t == "mcp_call" && o == "off"),
+        "{audit:?}"
+    );
+    let on = "/set mcp.mail.classes.send messages";
+    gw.say_on("discord", "d2", "downer", on).await;
+    assert_eq!(
+        gw.wait_replies_on("discord", 2).await[1],
+        "[zephyr] loosening mcp.mail.classes.send needs tui or chat or passkey"
+    );
+    gw.say("m2", "owner", on).await;
+    reply_where(&gw, "chat", |r| {
+        r == "[zephyr] mcp.mail.classes.send off → messages"
+    })
+    .await;
+    gw.shutdown().await;
+}
+
 /// A subagent whose task asks for a connector send and then waits in its next tool while
 /// `tool_wait` exists, so it is still running when the owner approves.
 const ASKER: &str =
