@@ -101,6 +101,12 @@ a delayed one (`sending at 14:05 unless /cancel 7`) before it goes, and `/held` 
   allow phone mum@example.com`) goes to that recipient without a check, but only when the
   command does nothing but that send: anything else beside the mail (a `curl`, a script, even an
   `echo`) is checked as if it went somewhere unknown.
+- **Credentials**: an Anthropic, OpenAI, GitHub, AWS or Slack key, or a private key block, in
+  what the agent sends counts as a private fact you saved, under the same `hold`, `warn` or `off`:
+  a send carrying one (a key the agent read from a config file, put in a mail or a comment) waits
+  for you, and its card shows `[credential]`, never the key. A token from your vault on its way out
+  does not count. A placeholder (`EXAMPLE`, `xxxx`) is not a key, and a key in a file a command
+  sends, or in a plain download's URL, is not looked at.
 
 What it does not stop: an agent set on getting around it, which can run a copy of the real browser,
 send from a Python script or reach a mail API with `curl`. It stops a confused or misled agent
@@ -117,7 +123,8 @@ either elsewhere.
   `upload`, `eval`); plain browsing does not.
 - When the agent sends a message, posts or pays and your approval modes say to wait, you get its
   card (see [Approvals and presets](#approvals-and-presets)); under `warn`, a call holding a private
-  fact tells you `[zephyr] the agent sent your private fact NAME to …`.
+  fact tells you `[zephyr] the agent sent your private fact NAME to …` (or `a credential …` for a
+  key).
 - When the agent repeats a tool call that keeps failing the same way, zephyr tells it after 3 tries
   to change approach, and after 5 stops the run: `[zephyr] stopped a run that repeated a failing …
   call 5 times`. Jobs and background tasks end `failed` the same way.

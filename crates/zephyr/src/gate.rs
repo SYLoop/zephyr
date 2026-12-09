@@ -41,6 +41,9 @@ pub const OUTBOUND: &str = "outbound";
 pub const UNREADABLE: &str = "your private facts could not be read";
 /// Why values are not shown when a fact is split across them.
 const SPLIT: &str = "it holds a private fact split across its values";
+/// What the facts check names for a credential of a well-known shape: no fact's name, which
+/// has no space.
+const CREDENTIAL: &str = "a credential (an API key, token or private key)";
 /// The most of a call's arguments an audit row keeps, in bytes.
 const AUDIT_ARGS: usize = 500;
 /// The longest command or arguments a card shows.
@@ -231,8 +234,9 @@ pub const GATE_DOWN: &str = "[zephyr] the approvals gate could not start, so unt
 /// nothing out is allowed at once. Otherwise, in order:
 ///
 /// 1. a connector call the owner approved goes through, once (its pass, §4.6);
-/// 2. the private facts: found with `hold`, or unreadable unless `off`, hold it whatever the
-///    class's mode; found with `warn`, the owner is told once it runs;
+/// 2. the private facts, and any credential of a well-known shape (`facts::credentials`): found
+///    with `hold`, or unreadable unless `off`, hold it whatever the class's mode; found with
+///    `warn`, the owner is told once it runs;
 /// 3. the class's mode: `ask`, `ask-new` (known targets go), `delay N`, `auto` (money with a cap:
 ///    a known amount, in `approvals.currency`, at most the cap);
 /// 4. the flood cap, before anything would wait: 3 actions waiting from one run, 20 held a day;
@@ -954,6 +958,20 @@ impl Scrub {
         }
     }
 
+    /// The facts' names in `text` (`names_in`), and [`CREDENTIAL`] when it holds a credential
+    /// of a well-known shape (`facts::credentials`) once the vault's own values are out: a
+    /// vault token on its way out is the owner's, not one the agent found (DESIGN §4.18). It
+    /// has no allowed targets. With the vault unreadable the text is looked at as it is.
+    fn found(&self, facts: &[Fact], text: &str, recipients: &[String]) -> Vec<String> {
+        let mut names = names_in(facts, text, recipients);
+        let rest = (self.secrets.as_ref())
+            .map_or_else(|| text.to_string(), |s| crate::vault::scrub(text, s));
+        if !facts::credentials(&rest).is_empty() {
+            names.push(CREDENTIAL.into());
+        }
+        names
+    }
+
     /// Whether `joined`, values already scrubbed one by one, still holds a fact: one split
     /// across them.
     fn split(&self, joined: &str) -> bool {
@@ -979,7 +997,7 @@ pub fn due_check(cfg: &Config, store: &Store, a: &Action) -> Option<String> {
         (FactsMode::Off, _) => {}
         (_, Err(_)) => return Some(UNREADABLE.into()),
         (FactsMode::Hold, Ok(f)) => {
-            let names = names_in(
+            let names = scrub.found(
                 f,
                 &call.text,
                 &recipients(call.kind, &call.targets, beside(&call)),
@@ -1212,10 +1230,20 @@ fn beside(call: &Call) -> bool {
     call.kind == ActionKind::Run && !call.gated.as_ref().is_some_and(|g| g.only_sends)
 }
 
-/// `contains your private fact phone`, or `facts a, b`.
+/// `contains your private fact phone`, or `facts a, b`, or `a credential`.
 fn fact_note(names: &[String]) -> String {
-    let s = if names.len() > 1 { "s" } else { "" };
-    format!("contains your private fact{s} {}", names.join(", "))
+    let facts: Vec<&str> = (names.iter().map(String::as_str))
+        .filter(|n| *n != CREDENTIAL)
+        .collect();
+    let s = if facts.len() > 1 { "s" } else { "" };
+    let mut what = Vec::new();
+    if !facts.is_empty() {
+        what.push(format!("your private fact{s} {}", facts.join(", ")));
+    }
+    if facts.len() < names.len() {
+        what.push(CREDENTIAL.to_string());
+    }
+    format!("contains {}", what.join(" and "))
 }
 
 /// Whether `amount` is known, in `currency` and at most `cap` cents. R21: an amount in another
@@ -1312,7 +1340,7 @@ impl Gate<'_> {
         let found = match (e.facts, &self.scrub.facts) {
             (FactsMode::Off, _) => Found::Nothing,
             (_, Err(_)) => Found::Unreadable,
-            (_, Ok(f)) => match names_in(
+            (_, Ok(f)) => match self.scrub.found(
                 f,
                 &call.text,
                 &recipients(call.kind, &call.targets, beside(call)),
@@ -1375,8 +1403,11 @@ impl Gate<'_> {
                         }
                     };
                     for name in names {
-                        let text =
-                            format!("[zephyr] the agent sent your private fact {name} to {to}");
+                        let what = match name.as_str() {
+                            CREDENTIAL => CREDENTIAL.to_string(),
+                            _ => format!("your private fact {name}"),
+                        };
+                        let text = format!("[zephyr] the agent sent {what} to {to}");
                         tell(store, self.origin, &text);
                     }
                     self.audit("fact-warn");
@@ -2373,7 +2404,7 @@ fn render(a: &Action, cfg: &Config, store: &Store, countdown: bool) -> String {
             Ok(f) => {
                 let text = checked_text(a);
                 let beside = a.kind == ActionKind::Run && !policy::only_sends(&text);
-                let names = names_in(f, &text, &recipients(a.kind, &a.targets, beside));
+                let names = scrub.found(f, &text, &recipients(a.kind, &a.targets, beside));
                 if !names.is_empty() {
                     lines.push(fact_note(&names));
                 }
@@ -3810,6 +3841,72 @@ mod tests {
             "[zephyr] the agent sent your private fact phone to carol@example.com, an unknown \
              destination"
         );
+    }
+
+    /// A credential of a well-known shape holds a send as a fact would, to a known recipient
+    /// under `ask-new` too, and never shows on the card, in what the agent is told or in the
+    /// audit. A vault token is the owner's and goes; `warn` tells; `off` checks nothing.
+    #[test]
+    fn a_credential_in_a_send_holds_it_as_a_fact_would() {
+        const KEY: &str = "ghp_1a2B3c4D5e6F7g8H9i0J1k2L3m4N5o6P7q8R";
+        let facts = |mode: &str| format!("[approvals]\nmessages = 'ask-new'\nfacts = '{mode}'\n");
+        let h = home("gate-credential", &facts("hold"));
+        h.store
+            .remember_targets("messages", &["alice@example.com".into()])
+            .unwrap();
+        let send = |cfg: &Config, body: &str, run: &str| {
+            let req = exec(&mail_to("alice@example.com", body), run);
+            decide(cfg, &h.store, &req, owner(), crate::now())
+        };
+        let body = format!("the token is {KEY}");
+        assert_eq!(send(&h.cfg, "Hi.", "main:1"), Verdict::Allow);
+        let v = send(&h.cfg, &body, "main:2");
+        let Verdict::Hold { id, text } = &v else {
+            panic!("{v:?}")
+        };
+        let summary = action(&h.store, *id).summary;
+        assert_eq!(
+            summary,
+            "email to alice@example.com; contains a credential (an API key, token or private key)"
+        );
+        let card = notices(&h.store).pop().unwrap();
+        assert!(
+            card.contains("first lines: \"the token is [credential]\""),
+            "{card}"
+        );
+        assert!(
+            card.contains("\ncontains a credential (an API key"),
+            "{card}"
+        );
+        let audit: Vec<String> = h
+            .store
+            .audit_rows()
+            .unwrap()
+            .into_iter()
+            .map(|r| r.2)
+            .collect();
+        for shown in [text, &summary, &card].into_iter().chain(&audit) {
+            assert!(!shown.contains("1a2B3c4D"), "{shown}");
+        }
+        assert_eq!(outcomes(&h.store), ["known", "fact-hold"]);
+        // The owner's own token, saved in the vault, is the vault's to scrub, not a leak.
+        let token =
+            format!("[[token]]\nname = \"GH_TOKEN\"\nvalue = \"{KEY}\"\nprograms = [\"gh\"]\n");
+        let vault = crate::vault::path(&h.cfg);
+        std::fs::write(&vault, token).unwrap();
+        assert_eq!(send(&h.cfg, &body, "main:3"), Verdict::Allow);
+        std::fs::remove_file(&vault).unwrap();
+        // `warn` lets it go and says so, without the value; `off` looks at nothing.
+        let warn = config(&h.dir, &facts("warn"));
+        assert_eq!(send(&warn, &body, "main:4"), Verdict::Allow);
+        assert_eq!(
+            notices(&h.store).pop().unwrap(),
+            "[zephyr] the agent sent a credential (an API key, token or private key) to \
+             alice@example.com"
+        );
+        let off = config(&h.dir, &facts("off"));
+        assert_eq!(send(&off, &body, "main:5"), Verdict::Allow);
+        assert_eq!(outcomes(&h.store)[2..], ["known", "fact-warn", "known"]);
     }
 
     #[test]
