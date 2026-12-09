@@ -142,7 +142,8 @@ either elsewhere.
 - When the agent changes its memory (`memory/USER.md`, `MEMORY.md`), you get the diff. The change
   reaches the agent's context only after `/memory ok` (if it changed after you were sent the diff,
   you are shown the new one first); `/memory undo` drops it, `/memory diff` shows
-  it again, `/memory log` lists commits. A web page cannot plant a lasting "preference" without you.
+  it again, `/memory log` lists commits, and `/memory show` shows the memory you approved. A web
+  page cannot plant a lasting "preference" without you.
 - Every memory change waits for `/memory ok`, and its notice says where it came from (`from
   your message`, `from task #7`, `from this conversation, which used exec at 14:02`). You can
   have zephyr save a change at once when it saw the change came from you alone: `/set
