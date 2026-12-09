@@ -1091,7 +1091,7 @@ pub struct Forgot {
 }
 
 const SQUASH_ASK: &str = "[zephyr] /memory squash yes drops the memory's git history, keeping the files as they are now; /memory undo cannot go back past it.";
-const STILL_KEPT: &str = "Still kept: the memory's git history (/memory squash yes drops it); past conversations, where recall can still find it (/new starts one without it); state.db's message log and audit (pruned at 90 days, backups 7 days); files elsewhere in /zephyr; the model provider's logs. Lines that say it in other words are untouched: ask the agent to find them, and review its change as usual.";
+const STILL_KEPT: &str = "Still kept: the memory's git history (/memory squash yes drops it); past conversations, where recall can still find it (/new starts one without it); state.db's message log and audit (pruned at 90 days), and the daily backups of it and of the approved memory (7 days); files elsewhere in /zephyr; the model provider's logs. Lines that say it in other words are untouched: ask the agent to find them, and review its change as usual.";
 
 /// Lower case, whitespace collapsed: how `/forget` compares text.
 fn folded(s: &str) -> String {
@@ -2186,7 +2186,7 @@ mod tests {
         assert_eq!(clean_base(&home, &st), Some(head(&home)));
     }
 
-    const STILL_KEPT: &str = "Still kept: the memory's git history (/memory squash yes drops it); past conversations, where recall can still find it (/new starts one without it); state.db's message log and audit (pruned at 90 days, backups 7 days); files elsewhere in /zephyr; the model provider's logs. Lines that say it in other words are untouched: ask the agent to find them, and review its change as usual.";
+    const STILL_KEPT: &str = "Still kept: the memory's git history (/memory squash yes drops it); past conversations, where recall can still find it (/new starts one without it); state.db's message log and audit (pruned at 90 days), and the daily backups of it and of the approved memory (7 days); files elsewhere in /zephyr; the model provider's logs. Lines that say it in other words are untouched: ask the agent to find them, and review its change as usual.";
 
     #[test]
     fn forget_removes_matching_lines_everywhere_and_undo_brings_them_back() {

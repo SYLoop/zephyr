@@ -29,10 +29,14 @@
     recipients you approved, and the audit of tool calls. Rows older than 90 days
     are pruned (a held action that old keeps its number and summary, not its message); a reply
     that could not be sent for 7 days is given up as `expired`.
-  - `backups/` (0700): a daily copy of `state.db` and five of the files above (`zephyr.toml`,
-    `secrets.env`, `vault.toml`, `facts.toml` and `host.toml`; not `tui.token`), the newest 7 kept.
-    `zephyr doctor` warns when the newest is over 2 days old. Copy this folder off the machine
-    yourself (it holds secrets: keep the copy encrypted).
+  - `backups/` (0700): a daily copy of `state.db`, five of the files above (`zephyr.toml`,
+    `secrets.env`, `vault.toml`, `facts.toml` and `host.toml`; not `tui.token`), your rules, goals
+    and persona (`RULES.md`, `GOALS.md`, `PERSONA.md`) and the memory you approved
+    (`approved/USER.md` and `approved/MEMORY.md`, kept as `approved-USER.md.YYYYMMDD` and
+    `approved-MEMORY.md.YYYYMMDD`), with `version.YYYYMMDD` naming the zephyr that made them; the
+    newest 7 of each kept. `zephyr doctor` warns when the newest is over 2 days old. It is on the
+    same disk as what it copies: copy it off the machine, encrypted, since it holds secrets
+    ("Copying the backups off the machine", [below](#when-something-goes-wrong)).
 
 `zephyr up` caps the container's logs (100 MB), open files (65536) and memory (host.toml's
 `memory`, else 75% of the machine's). A daemon that hangs is restarted inside the container after 5
@@ -47,19 +51,71 @@ An install from before this layout is moved over by the next `zephyr up`.
 `zephyr.toml`, `vault.toml` and `host.toml` backups (works offline when the image is still local).
 If `up` failed to create the new container, the old one was put back and is running.
 
-**Restoring by hand** (the CLI itself is broken, or you want a nightly backup):
+**Restoring by hand** (the CLI itself is broken, or you want a nightly backup), here the backup
+of 5 November 2026:
 
 ```sh
 docker stop zephyr
-sudo ls ~/.zephyr-daemon/backups/                # state-YYYYMMDD.db, zephyr.toml.YYYYMMDD, ...
-sudo cp ~/.zephyr-daemon/backups/state-20261105.db ~/.zephyr-daemon/state.db
-sudo rm -f ~/.zephyr-daemon/state.db-wal ~/.zephyr-daemon/state.db-shm
-sudo cp ~/.zephyr-daemon/backups/zephyr.toml.20261105 ~/.zephyr-daemon/zephyr.toml   # if needed
+Z=~/.zephyr-daemon B=~/.zephyr-daemon/backups D=20261105
+sudo ls $B                                       # state-YYYYMMDD.db, zephyr.toml.YYYYMMDD, ...
+sudo cat $B/version.$D                           # the zephyr that made it
+sudo cp $B/state-$D.db $Z/state.db
+sudo rm -f $Z/state.db-wal $Z/state.db-shm
+sudo mkdir -p $Z/approved
+sudo cp $B/approved-USER.md.$D $Z/approved/USER.md
+sudo cp $B/approved-MEMORY.md.$D $Z/approved/MEMORY.md
+# The rest; leave out any you want to keep as it is now.
+for f in zephyr.toml vault.toml facts.toml host.toml secrets.env RULES.md GOALS.md PERSONA.md; do
+  sudo test -e $B/$f.$D && sudo cp $B/$f.$D $Z/$f
+done
 zephyr up                                        # with the CLI of the version that made the backup
 ```
 
 A newer `state.db` cannot be read by an older zephyr (migrations only go forward), so restore a
-backup made by the version you start, or start a newer one.
+backup made by the version you start, or start a newer one. Put `approved/` back before the first
+start: a start that finds none takes whatever the agent's working memory (`~/.zephyr/memory`)
+holds as approved. A restored `state.db` also brings back what it held that day: recipients you
+approved and actions that were waiting for `/ok`, even ones you removed or refused since. Look at
+`/held` and `/activity grants` once it is up.
+
+**Copying the backups off the machine.** `backups/` sits on the disk it backs up. A root systemd
+timer running [restic](https://restic.net) keeps encrypted copies elsewhere: another disk, or any
+restic repository (`sftp:`, `s3:`, `b2:`, `rclone:`). With your user name for `YOU` and your
+repository for `/mnt/backup/zephyr`:
+
+```sh
+sudo apt install restic
+sudo sh -c 'umask 077; head -c 32 /dev/urandom | base64 > /root/zephyr-restic.key'
+sudo cat /root/zephyr-restic.key    # keep a copy off this machine: without it no copy can be read
+sudo restic -r /mnt/backup/zephyr -p /root/zephyr-restic.key init
+sudo tee /etc/systemd/system/zephyr-offsite.service >/dev/null <<'EOF'
+[Unit]
+Description=Copy zephyr's backups off this disk
+
+[Service]
+Type=oneshot
+Environment=RESTIC_REPOSITORY=/mnt/backup/zephyr RESTIC_PASSWORD_FILE=/root/zephyr-restic.key
+ExecStart=/usr/bin/restic backup /home/YOU/.zephyr-daemon/backups /home/YOU/.zephyr-daemon/skills /home/YOU/.zephyr/memory
+ExecStartPost=/usr/bin/restic forget --keep-daily 14 --keep-weekly 8 --prune
+EOF
+sudo tee /etc/systemd/system/zephyr-offsite.timer >/dev/null <<'EOF'
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
+sudo systemctl daemon-reload && sudo systemctl enable --now zephyr-offsite.timer
+```
+
+`skills` holds the skills you approved and `.zephyr/memory` the agent's working memory, each with
+its git history. Add `/home/YOU/.zephyr` whole (conversations, sign-ins) and your projects folder
+if nothing else backs them up. After losing the disk: install zephyr again with `--no-init`
+([Install](install.md)), put the folders back where they were with
+`sudo restic -r /mnt/backup/zephyr -p KEYFILE restore latest --target /`, then restore from
+`backups/` as above.
 
 **A token leaked.** Rotate it where it was issued, then:
 - the attach token: `sudo rm ~/.zephyr-daemon/tui.token`, then `zephyr doctor --fix` writes a new one

@@ -148,22 +148,36 @@ fn sweep_copies(cfg: &Config, store: &Store) -> rusqlite::Result<usize> {
 /// How many backups of each file `backup` keeps.
 const BACKUPS_KEPT: usize = 7;
 
-/// The daemon's files `backup` copies beside state.db, when present.
-const BACKED_UP: [&str; 5] = [
+/// The daemon's files `backup` copies beside state.db, when present: the settings and secrets,
+/// and the owner's memory as approved and their rules, goals and persona (`memory.rs`). A path's
+/// `/` is `-` in its backup's name.
+const BACKED_UP: [&str; 10] = [
     "zephyr.toml",
     "vault.toml",
     "facts.toml",
     "host.toml",
     "secrets.env",
+    "approved/USER.md",
+    "approved/MEMORY.md",
+    "RULES.md",
+    "GOALS.md",
+    "PERSONA.md",
 ];
+
+/// The name of `path`'s backups, before the date.
+fn backup_base(path: &str) -> String {
+    path.replace('/', "-")
+}
 
 fn backups_dir(cfg: &Config) -> PathBuf {
     cfg.state_dir().join("backups")
 }
 
-/// Once a UTC day: a consistent copy of state.db to `<state>/backups/state-YYYYMMDD.db` and copies
-/// of the `BACKED_UP` files as `<name>.YYYYMMDD`, all root's (dir 0700, files 0600), keeping the
-/// newest `BACKUPS_KEPT` of each. Returns false when today's backup was already there.
+/// Once a UTC day: a consistent copy of state.db to `<state>/backups/state-YYYYMMDD.db`, copies
+/// of the `BACKED_UP` files as `<name>.YYYYMMDD` and the zephyr version that made them as
+/// `version.YYYYMMDD` (an older zephyr cannot read a newer state.db), all root's (dir 0700, files
+/// 0600), keeping the newest `BACKUPS_KEPT` of each. Returns false when today's backup was
+/// already there.
 pub fn backup(cfg: &Config, store: &Store) -> anyhow::Result<bool> {
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
     let dir = backups_dir(cfg);
@@ -180,13 +194,16 @@ pub fn backup(cfg: &Config, store: &Store) -> anyhow::Result<bool> {
     let private =
         |path: &Path| std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
     for name in BACKED_UP {
-        let to = dir.join(format!("{name}.{day}"));
+        let to = dir.join(format!("{}.{day}", backup_base(name)));
         match std::fs::copy(cfg.state_dir().join(name), &to) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
             r => r?,
         };
         private(&to)?;
     }
+    let to = dir.join(format!("version.{day}"));
+    std::fs::write(&to, concat!(env!("CARGO_PKG_VERSION"), "\n"))?;
+    private(&to)?;
     // Last, under a temp name: its presence marks the day's backup as whole.
     let tmp = dir.join(format!(".state-{day}.db.tmp"));
     let _ = std::fs::remove_file(&tmp);
@@ -203,7 +220,7 @@ pub fn backup(cfg: &Config, store: &Store) -> anyhow::Result<bool> {
     Ok(true)
 }
 
-/// The kind of a backup file: `state.db`, or the `BACKED_UP` name it copies.
+/// The kind of a backup file: `state.db`, `version`, or the `BACKED_UP` name it copies.
 fn backup_kind(name: &str) -> Option<&str> {
     let dated = |d: &str| d.len() == 8 && d.bytes().all(|b| b.is_ascii_digit());
     if let Some(d) = name
@@ -213,7 +230,8 @@ fn backup_kind(name: &str) -> Option<&str> {
         return dated(d).then_some("state.db");
     }
     let (base, d) = name.rsplit_once('.')?;
-    (dated(d) && BACKED_UP.contains(&base)).then_some(base)
+    let known = base == "version" || BACKED_UP.iter().any(|p| backup_base(p) == base);
+    (dated(d) && known).then_some(base)
 }
 
 /// Removes all but the newest `BACKUPS_KEPT` of each kind; the date in the name orders them.
@@ -471,13 +489,18 @@ mod tests {
         store.audit("main", "bash", "ls", "started").unwrap();
         std::fs::write(home.join("zephyr.toml"), "rpi = '/r'\n").unwrap();
         std::fs::write(home.join("secrets.env"), "K=v\n").unwrap();
+        // The owner's memory as approved, and their rules (`memory.rs`).
+        std::fs::create_dir_all(home.join("approved")).unwrap();
+        std::fs::write(home.join("approved/MEMORY.md"), "# MEMORY.md\ntea\n").unwrap();
+        std::fs::write(home.join("RULES.md"), "- be brief\n").unwrap();
         let dir = home.join("backups");
         // Eight older days of each kind, the oldest of which goes.
         std::fs::create_dir_all(&dir).unwrap();
         for d in 20250101..20250109 {
-            for name in [format!("state-{d}.db"), format!("zephyr.toml.{d}")] {
-                std::fs::write(dir.join(name), "old").unwrap();
+            for kind in ["zephyr.toml", "approved-MEMORY.md", "version"] {
+                std::fs::write(dir.join(format!("{kind}.{d}")), "old").unwrap();
             }
+            std::fs::write(dir.join(format!("state-{d}.db")), "old").unwrap();
         }
         std::fs::write(dir.join("notes.txt"), "mine").unwrap();
         assert!(backup(&cfg, &store).unwrap());
@@ -497,6 +520,16 @@ mod tests {
             !dir.join(format!("vault.toml.{day}")).exists(),
             "none to copy"
         );
+        let read = |name: &str| std::fs::read_to_string(dir.join(format!("{name}.{day}"))).ok();
+        assert_eq!(read("approved-MEMORY.md").unwrap(), "# MEMORY.md\ntea\n");
+        assert_eq!(read("RULES.md").unwrap(), "- be brief\n");
+        assert_eq!(read("approved-USER.md"), None, "none to copy");
+        assert_eq!(
+            read("version").unwrap(),
+            concat!(env!("CARGO_PKG_VERSION"), "\n")
+        );
+        assert_eq!(mode(&dir.join(format!("approved-MEMORY.md.{day}"))), 0o600);
+        assert_eq!(mode(&dir.join(format!("version.{day}"))), 0o600);
         let mut names: Vec<_> = std::fs::read_dir(&dir)
             .unwrap()
             .map(|e| e.unwrap().file_name().into_string().unwrap())
@@ -509,13 +542,11 @@ mod tests {
                 .count(),
             7
         );
-        assert_eq!(
-            names
-                .iter()
-                .filter(|n| n.starts_with("zephyr.toml."))
-                .count(),
-            7
-        );
+        for kind in ["zephyr.toml", "approved-MEMORY.md", "version"] {
+            let kept = names.iter().filter(|n| backup_kind(n) == Some(kind));
+            assert_eq!(kept.count(), 7, "{kind}: {names:?}");
+            assert!(!names.contains(&format!("{kind}.20250102")), "{names:?}");
+        }
         assert!(!names.contains(&"state-20250101.db".into()), "{names:?}");
         assert!(!names.contains(&"state-20250102.db".into()), "{names:?}");
         assert!(names.contains(&"state-20250103.db".into()), "{names:?}");
