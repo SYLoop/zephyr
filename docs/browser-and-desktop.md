@@ -51,7 +51,8 @@ The image gives the agent a browser and a screen of its own (DESIGN §4.11):
   PDF) with its reply. Its `schedule` tool only proposes a job: you are shown it, and it runs after
   `/job ok N` (`/job rm N` drops it, though not while one of its runs is in progress; `/job list`
   marks the ones waiting). A job can carry a check, a command that sends nothing (`curl -s URL |
-  jq …`): each run runs it first, as the agent, and wakes the model only when its output changed,
+  jq …`) and does not run `agent-browser`, `xdotool` or `camoufox-python`, since a click there
+  could send what the gate does not read as a send: each run runs it first, as the agent, and wakes the model only when its output changed,
   handing it that output. Otherwise the run ends quietly, at no cost. A check gets no vault token,
   so it suits what needs none (a public page, a tool logged in on its own), and must not carry
   one: `gh` with `GH_TOKEN` or `himalaya` with `MAIL_PASSWORD` fails there. It may write, as the

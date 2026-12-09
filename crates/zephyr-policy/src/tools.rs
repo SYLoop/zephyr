@@ -799,6 +799,9 @@ pub fn send_file(params: &Value) -> Result<String, String> {
     Ok(format!("{path} will be sent to the owner with your reply"))
 }
 
+/// The programs that drive the browser or the desktop, which a job's check may not run.
+const DRIVERS: [&str; 3] = ["agent-browser", "xdotool", "camoufox-python"];
+
 /// `schedule`'s check. The daemon parses the schedule; a bad one is reported to the owner.
 pub fn schedule(params: &Value) -> Result<String, String> {
     for key in ["name", "schedule", "prompt"] {
@@ -815,10 +818,19 @@ pub fn schedule(params: &Value) -> Result<String, String> {
 /// Whether `command` may be a job's check (DESIGN §4.5), here, at `/job add` and before each
 /// run. The daemon runs a check itself, past this plugin's veto and the gate, so it may only be
 /// a command neither would stop or hold: nothing hardline, no message, post or payment, nothing
-/// that sends data off the machine.
+/// that sends data off the machine, and no browser or desktop, whose clicks the gate cannot all
+/// read as sends.
 pub fn check_command(command: &str) -> Result<(), String> {
     if command.is_empty() {
         return Err("`check` is empty".into());
+    }
+    if let Some(p) = crate::policy::programs(command)
+        .into_iter()
+        .find(|p| DRIVERS.contains(&p.as_str()))
+    {
+        return Err(format!(
+            "a check is a cheap read and may not drive the browser or the desktop ({p})"
+        ));
     }
     let args = json!({ "command": command });
     if let crate::policy::Decision::Deny(why) = crate::policy::check("bash", &args) {
@@ -1415,6 +1427,17 @@ mod tests {
         }
         let why = check_command("cat ~/.ssh/id_rsa").unwrap_err();
         assert!(why.starts_with("the check is refused"), "{why}");
+        for drives in [
+            "agent-browser snapshot -i",
+            "/opt/zephyr/gate/bin/agent-browser get url | grep -q done",
+            "test -f x && sh -c 'xdotool key Return'",
+            "echo $(camoufox-python -c 'print(1)')",
+            "timeout 5 xdotool getactivewindow",
+        ] {
+            let why = check_command(drives).unwrap_err();
+            assert!(why.contains("may not drive the browser"), "{drives}: {why}");
+        }
+        assert!(check_command("grep -c agent-browser notes.txt").is_ok());
         assert!(
             schedule(&json!({ "name": "n", "schedule": "s", "prompt": "p", "check": 1 })).is_err()
         );

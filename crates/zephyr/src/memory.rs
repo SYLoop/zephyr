@@ -170,8 +170,8 @@ Besides your file and shell tools, this container gives you:
   are answering.
 - **schedule** proposes a job: a five-field cron expression or an RFC 3339 time, and a prompt. It
   runs only after the owner approves it with `/job ok`. To watch something, give it a `check`, a
-  command that sends nothing (`curl -s URL | jq …`): each run then starts a session only when the
-  check's output changed, and hands it that output. A check gets no vault token, so it cannot
+  command that sends nothing and drives no browser or desktop (`curl -s URL | jq …`): each run
+  then starts a session only when the check's output changed, and hands it that output. A check gets no vault token, so it cannot
   use what needs one (`gh`, `himalaya`); never write a token into one.
 - **gateway** runs a read-only Zephyr command and returns its output in your turn:
   `/status`, `/model`, `/switch`, `/rules`, `/goals`, `/persona`, `/memory diff`, `/memory log`,
