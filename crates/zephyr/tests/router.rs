@@ -1111,6 +1111,103 @@ async fn a_job_run_past_its_time_limit_is_aborted() {
 }
 
 #[tokio::test]
+async fn a_job_failing_three_times_in_a_row_is_turned_off() {
+    let home = home("job-off");
+    let mut cfg = config(&home);
+    cfg.budget = Some(toml::from_str("run_turns = 2").unwrap());
+    let gw = start(cfg);
+    gw.say(
+        "m1",
+        "owner",
+        &format!("/job add loop | {NEVER} | [turns 5] go"),
+    )
+    .await;
+    gw.say(
+        "m2",
+        "owner",
+        &format!("/job add fine | {NEVER} | say: done"),
+    )
+    .await;
+    for (n, id) in (1..).zip(["r1", "r2", "r3"]) {
+        gw.say(id, "owner", "/job run 1").await;
+        wait(10, || run_status(&home, "failed") == n).await;
+    }
+    let off =
+        "[zephyr] job #1 (loop) failed 3 times in a row, so it is off; /job ok 1 turns it back on";
+    wait(10, || gw.replies().iter().any(|r| r == off)).await;
+    let store = Store::open(&home.join("state.db")).unwrap();
+    let on = || store.job(1).unwrap().unwrap().enabled;
+    assert!(!on());
+    gw.say("m3", "owner", "/job list").await;
+    wait(10, || {
+        gw.replies()
+            .iter()
+            .any(|r| r.contains("[turns 5] go | to chat | waiting for /job ok"))
+    })
+    .await;
+
+    // Turned back on (a little later), it counts afresh: one more failure leaves it on.
+    let db = rusqlite::Connection::open(home.join("state.db")).unwrap();
+    db.execute_batch("UPDATE runs SET started_at = started_at - 5")
+        .unwrap();
+    gw.say("m4", "owner", "/job ok 1").await;
+    wait(10, &on).await;
+    gw.say("r4", "owner", "/job run 1").await;
+    gw.say("r5", "owner", "/job run 2").await; // runs after r4 has been seen through
+    wait(10, || run_status(&home, "completed") == 1).await;
+    assert_eq!(run_status(&home, "failed"), 4);
+    assert!(on());
+    assert_eq!(gw.replies().iter().filter(|r| *r == off).count(), 1);
+    gw.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_job_that_cannot_start_for_cooldowns_is_not_turned_off() {
+    let home = home("job-off-cooling");
+    for account in ["a", "b"] {
+        rate_limit(&home, account, "invalid request: bad tool schema");
+    }
+    let gw = start(pooled(&home));
+    gw.say(
+        "m1",
+        "owner",
+        &format!("/job add broken | {NEVER} | say: hi"),
+    )
+    .await;
+    let store = Store::open(&home.join("state.db")).unwrap();
+    let cooling = |on: bool| {
+        for account in ["a", "b"] {
+            let until = zephyr::now() + 3600;
+            let c = zephyr::store::Cooldown {
+                until,
+                reason: "429".into(),
+                level: 1,
+            };
+            match on {
+                true => store.set_cooldown(account, &c).unwrap(),
+                false => store.clear_cooldown(account).unwrap(),
+            }
+        }
+    };
+    // Two failures, then two runs that cannot start: neither counted nor ending the streak.
+    for (n, id) in (1..).zip(["r1", "r2", "r3", "r4"]) {
+        cooling(n > 2);
+        gw.say(id, "owner", "/job run 1").await;
+        wait(10, || run_status(&home, "failed") == n).await;
+    }
+    let cannot = "[zephyr] job #1 (broken) run 4 could not start: every account is rate-limited";
+    wait(10, || gw.replies().iter().any(|r| r.starts_with(cannot))).await;
+    assert!(store.job(1).unwrap().unwrap().enabled);
+    // The third failure that got going turns it off.
+    cooling(false);
+    gw.say("r5", "owner", "/job run 1").await;
+    let off = "[zephyr] job #1 (broken) failed 3 times in a row, so it is off; /job ok 1 turns it back on";
+    wait(10, || gw.replies().iter().any(|r| r == off)).await;
+    assert!(!store.job(1).unwrap().unwrap().enabled);
+    gw.shutdown().await;
+}
+
+#[tokio::test]
 async fn a_run_cut_off_by_a_restart_is_reported_not_retried() {
     let home = home("job-unknown");
     let cfg = config(&home);

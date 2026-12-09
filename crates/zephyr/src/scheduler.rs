@@ -29,6 +29,8 @@ const USAGE: &str = "[zephyr] usage: /job add <name> | <cron or RFC3339 time> | 
 const CHECK_MAX: usize = 64 * 1024;
 /// How long a job's check may run.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(60);
+/// How many failed runs in a row turn a job off (DESIGN §4.5).
+const FAILED_IN_A_ROW: usize = 3;
 
 /// Wakeups between the router and the scheduler.
 #[derive(Default)]
@@ -276,10 +278,7 @@ pub async fn run(mut cfgs: watch::Receiver<Arc<Config>>, wake: &Wake) -> anyhow:
                 _ => run.job.prompt.clone(),
             };
             wake.running.store(true, Ordering::SeqCst);
-            let label = format!(
-                "[zephyr] job #{} ({}) run {}",
-                run.job.id, run.job.name, run.id
-            );
+            let label = run_label(&run.job, run.id);
             // A job with a check asks the model only when the check's output changed (§4.5);
             // the output's hash is kept once a run has seen it through.
             let (mut prompt, mut settled, mut seen) = (prompt, None, None);
@@ -337,6 +336,8 @@ pub async fn run(mut cfgs: watch::Receiver<Arc<Config>>, wake: &Wake) -> anyhow:
             }
             if run.job.builtin.is_some() {
                 resync_review(&mut store, &cfg);
+            } else if status == "failed" && run.job.enabled {
+                turn_off_failing(&store, &run.job);
             }
             if let Some(notice) = memory {
                 if let Err(e) = store.notify(&run.job.channel, &run.job.recipient, &notice) {
@@ -358,6 +359,52 @@ pub async fn run(mut cfgs: watch::Receiver<Arc<Config>>, wake: &Wake) -> anyhow:
             wake.outbox.notify_one();
         }
     }
+}
+
+/// `[zephyr] job #1 (name) run 2`: how a job run's notices and failures name it.
+fn run_label(job: &crate::store::Job, run: i64) -> String {
+    format!("[zephyr] job #{} ({}) run {run}", job.id, job.name)
+}
+
+/// Turns `job` off once its last `FAILED_IN_A_ROW` runs that got going all failed, and tells its
+/// channel how to turn it back on (DESIGN §4.5). A run that could not start (every account
+/// cooling down, none on its provider, no rpi) or that a pause cut says nothing about the job,
+/// so it is passed over, neither counted nor ending the streak. The daily review is never
+/// turned off here: `/job ok` cannot turn it back on.
+fn turn_off_failing(store: &Store, job: &crate::store::Job) {
+    // shortcut: looks back 50 runs; more runs in a row that never got going only delay this.
+    let runs = match store.ended_runs(job.id, 50) {
+        Ok(runs) => runs,
+        Err(e) => return eprintln!("zephyr: reading job #{}'s runs failed: {e}", job.id),
+    };
+    let counted: Vec<&str> = (runs.iter())
+        .filter(|(id, status, output)| {
+            status != "failed" || got_going(&run_label(job, *id), output)
+        })
+        .map(|(_, status, _)| status.as_str())
+        .take(FAILED_IN_A_ROW)
+        .collect();
+    if counted.len() < FAILED_IN_A_ROW || counted.iter().any(|s| *s != "failed") {
+        return;
+    }
+    if let Err(e) = store.disable_job(job.id) {
+        return eprintln!("zephyr: turning job #{} off failed: {e}", job.id);
+    }
+    let (id, name) = (job.id, &job.name);
+    let text = format!(
+        "[zephyr] job #{id} ({name}) failed {FAILED_IN_A_ROW} times in a row, so it is off; \
+         /job ok {id} turns it back on"
+    );
+    if let Err(e) = store.notify(&job.channel, &job.recipient, &text) {
+        eprintln!("zephyr: telling the owner job #{id} is off failed: {e}");
+    }
+}
+
+/// Whether a failed run, by its `output` (which starts with its `label`, words the agent never
+/// writes), got as far as running: not one that could not start or that a pause cut.
+fn got_going(label: &str, output: &str) -> bool {
+    let rest = output.strip_prefix(label).unwrap_or_default();
+    !(rest.starts_with(" could not start: ") || rest.starts_with(" was aborted: paused"))
 }
 
 /// Runs job check `command` as the agent (DESIGN §4.5), as `exec` runs a command: in its home,
@@ -1363,6 +1410,22 @@ mod tests {
         );
         assert!(why.starts_with("[zephyr] a check may only read"), "{why}");
         assert_eq!(s.jobs().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn only_a_run_that_got_going_counts_toward_turning_its_job_off() {
+        let label = "[zephyr] job #1 (j) run 2";
+        let got_going = |rest: &str| got_going(label, &format!("{label}{rest}"));
+        assert!(got_going(" failed: stalled: no progress for 600s"));
+        assert!(got_going(" failed: its check ended with exit status: 1"));
+        assert!(got_going(" was aborted after 1800s"));
+        assert!(!got_going(
+            " could not start: every account is rate-limited until 10:00"
+        ));
+        assert!(!got_going(" could not start: no account on openai"));
+        assert!(!got_going(
+            " was aborted: paused\nIts last message before that:\nhalfway"
+        ));
     }
 
     #[test]

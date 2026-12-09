@@ -3491,6 +3491,24 @@ impl Store {
         tx.commit()
     }
 
+    /// Job `job_id`'s runs that ended `completed` or `failed` since it was made or last turned
+    /// on (`enable_job`), newest first, at most `limit`: `(run id, status, output)`.
+    pub fn ended_runs(
+        &self,
+        job_id: i64,
+        limit: i64,
+    ) -> rusqlite::Result<Vec<(i64, String, String)>> {
+        let mut stmt = self.db.prepare(
+            "SELECT r.id, r.status, coalesce(r.output, '') FROM runs r JOIN jobs j ON j.id = r.job_id
+             WHERE r.job_id = ?1 AND r.status IN ('completed', 'failed') AND r.started_at >= j.created_at
+             ORDER BY r.id DESC LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![job_id, limit], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })?;
+        rows.collect()
+    }
+
     /// Startup: runs left `running` by a dead gateway become `unknown` and are reported,
     /// never retried. Returns how many.
     pub fn interrupt_running_runs(&mut self, now: i64) -> rusqlite::Result<usize> {
