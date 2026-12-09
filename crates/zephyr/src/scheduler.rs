@@ -373,8 +373,9 @@ pub async fn execute(
         }
         _ => cfg,
     };
-    // A job runs on the first account not cooling down. A rate-limited attempt cools that
-    // account and retries on the next one, in a fresh session; each account is tried once.
+    // A job runs on the first account not cooling down. An attempt that hit a rate limit or a
+    // provider error cools that account and retries on the next one, in a fresh session; each
+    // account is tried once.
     let mut crossed = false;
     for attempt in 0.. {
         let session = match attempt {
@@ -404,11 +405,16 @@ pub async fn execute(
         crossed |= over;
         // Only the run's own error: the label holds ids ("task #429") and a cut-short report
         // holds the agent's words.
-        let limited = error.as_deref().and_then(crate::pool::rate_limit);
-        let (Some(a), Some(resets_at)) = (account, limited) else {
-            return (status, text, crossed);
+        let failure = (error.as_deref()).map_or(crate::pool::Failure::Other, crate::pool::classify);
+        let Some(a) = account.filter(|_| failure.fails_over()) else {
+            let login = match (account, failure) {
+                (Some(a), crate::pool::Failure::Auth) => crate::pool::relogin(a),
+                _ => String::new(),
+            };
+            return (status, text + &login, crossed);
         };
-        if let Err(e) = crate::pool::cool_down(store, &a.name, &text, resets_at, crate::now()) {
+        let now = crate::now();
+        if let Err(e) = crate::pool::cool_down(store, &a.name, &text, failure.resets_at(now), now) {
             eprintln!("zephyr: recording a cooldown failed: {e}");
             return (status, text, crossed);
         }

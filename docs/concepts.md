@@ -10,7 +10,7 @@ The words the other pages use, in plain terms. [DESIGN.md](../DESIGN.md) has the
 | **The daemon** | `zephyr run` inside the container: it keeps rpi running, reads every channel and does the scheduling. The `zephyr` command on your machine (the host CLI) sets it up and talks to it. |
 | **`main`** | The one long conversation all your channels share. A message from Discord and one from the terminal land in the same conversation, tagged with where they came from. |
 | **Owner** | You: the people allowed to talk to the agent on each channel. Anyone else is ignored. |
-| **Account** and **failover** | One sign-in with an AI provider. With several, zephyr moves to the next when one is rate limited. |
+| **Account** and **failover** | One sign-in with an AI provider. With several, zephyr moves to the next when one is rate limited or its provider fails. |
 | **Task** and **job** | A task is background work the agent starts itself and reports on; a job runs on a schedule you or the agent set. |
 | **Approvals**, **card** and **`/ok`** | Before the agent sends a message, posts or pays, zephyr can hold the action and show you a card with a number. `/ok N` lets it go, `/no N` refuses it. |
 | **Preset** | How much is held: `manual` (everything consequential waits), `semi`, or `full` (nothing waits). See [Approvals](approvals.md). |

@@ -69,6 +69,12 @@ backup made by the version you start, or start a newer one.
 - a vault entry: `zephyr vault edit NAME` (grants are kept);
 - a connector's secret: edit `secrets.env` through `zephyr config` or `sudo`, then `zephyr reload`.
 
+**An account fails.** With several `[[account]]`s, zephyr moves to the next one when an account is
+rate limited (until its reset, else 15 min, 1 h, then 4 h) or its provider is overloaded, answers
+5xx or cannot be reached (2 minutes), and tells you which. `zephyr status` shows each account's
+state and the error that cooled it. A refused sign-in moves nowhere: the reply ends with
+`zephyr login <provider> --account NAME`, which signs that account in again.
+
 **Moving to a new machine.** `zephyr down`, then copy `~/.zephyr` and `~/.zephyr-daemon`
 (`sudo rsync -aHAX`, keeping owners), and the projects folder at the same path. On the new
 machine: install the CLI of the same version, `zephyr up`, `zephyr doctor`.

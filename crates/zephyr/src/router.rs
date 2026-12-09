@@ -2834,10 +2834,17 @@ impl<'a> Router<'a> {
             eprintln!("zephyr: recording spend failed: {e:#}");
             false
         });
+        let failure = ev["error"]
+            .as_str()
+            .map_or(crate::pool::Failure::Other, crate::pool::classify);
         let fallback = match ev["error"].as_str() {
             Some(e) => format!(
-                "[zephyr] run {}: {e}",
-                ev["outcome"].as_str().unwrap_or("failed")
+                "[zephyr] run {}: {e}{}",
+                ev["outcome"].as_str().unwrap_or("failed"),
+                match (&self.account, failure) {
+                    (Some(a), crate::pool::Failure::Auth) => crate::pool::relogin(a),
+                    _ => String::new(),
+                }
             ),
             None => "[zephyr] the run ended without a reply".into(),
         };
@@ -2850,11 +2857,9 @@ impl<'a> Router<'a> {
             .account
             .clone()
             .zip(ev["error"].as_str())
-            .and_then(|(a, e)| crate::pool::rate_limit(e).map(|resets| (a, e, resets)));
+            .filter(|_| failure.fails_over());
         match limited {
-            Some((account, error, resets_at)) => {
-                log(self.fail_over(&account, error, resets_at).await)
-            }
+            Some((account, error)) => log(self.fail_over(&account, error, failure).await),
             None => {
                 if let (Some(a), "completed") =
                     (&self.account, ev["outcome"].as_str().unwrap_or(""))
@@ -2892,28 +2897,34 @@ impl<'a> Router<'a> {
         self.restart_if_idle().await;
     }
 
-    /// The turn hit `account`'s rate limit: cool it down, put the turn's unanswered rows back,
-    /// tell the owner, and restart on the next account (or wait for the first reset). The new
-    /// child continues the same session, and the rows are sent again as prompts.
+    /// The turn hit `account`'s rate limit or a provider error: cool it down, put the turn's
+    /// unanswered rows back, tell the owner why, and restart on the next account (or wait for the
+    /// first reset). The new child continues the same session, and the rows are sent again as
+    /// prompts.
     async fn fail_over(
         &mut self,
         account: &Account,
         error: &str,
-        resets_at: Option<i64>,
+        failure: crate::pool::Failure,
     ) -> anyhow::Result<()> {
         let now = crate::now();
+        let resets_at = failure.resets_at(now);
         let until = crate::pool::cool_down(&self.store, &account.name, error, resets_at, now)?;
         let rows = self.store.inbox_with_status("dispatched")?;
         self.reconcile(None, true).await?;
+        let why = match failure {
+            crate::pool::Failure::RateLimit(_) => "is rate-limited",
+            _ => "got a provider error, so it rests",
+        };
+        let (name, until) = (&account.name, crate::pool::iso(until));
         let text = match crate::pool::pick(&self.cfg.accounts, &self.store.cooldowns()?, now) {
             Ok(next) => format!(
-                "[zephyr] account {} is rate-limited until {}; switched to {}",
-                account.name,
-                crate::pool::iso(until),
+                "[zephyr] account {name} {why} until {until}; switched to {}",
                 next.name
             ),
             Err(at) => format!(
-                "[zephyr] every account is rate-limited; messages wait in the inbox until {}",
+                "[zephyr] account {name} {why} until {until}; every account is cooling down, \
+                 so messages wait in the inbox until {}",
                 crate::pool::iso(at)
             ),
         };

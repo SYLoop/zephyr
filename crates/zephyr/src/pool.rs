@@ -10,9 +10,102 @@ use std::path::{Path, PathBuf};
 /// Cooldowns when the error names no reset time: 15 min, 1 h, then 4 h.
 const BACKOFF: [i64; 3] = [15 * 60, 60 * 60, 4 * 60 * 60];
 
+/// How long an account rests after a provider error: fixed, its backoff level untouched. The
+/// next turn on it after that is the probe.
+const PROVIDER_REST: i64 = 2 * 60;
+
+/// Why a turn failed, as far as the pool is concerned (DESIGN §4.9).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Failure {
+    /// A rate limit or quota, with the reset time the providers' marker carries.
+    RateLimit(Option<i64>),
+    /// The provider was overloaded, answered 5xx, or could not be reached.
+    Provider,
+    /// The account's sign-in was refused: the owner signs it in again.
+    Auth,
+    Other,
+}
+
+impl Failure {
+    /// Whether the pool moves to the next account.
+    pub fn fails_over(self) -> bool {
+        matches!(self, Failure::RateLimit(_) | Failure::Provider)
+    }
+
+    /// The reset time to cool the account down with: the marker's, or the end of a provider
+    /// error's rest.
+    pub fn resets_at(self, now: i64) -> Option<i64> {
+        match self {
+            Failure::RateLimit(resets) => resets,
+            Failure::Provider => Some(now + PROVIDER_REST),
+            Failure::Auth | Failure::Other => None,
+        }
+    }
+}
+
+/// Classifies a failed turn's error, case-insensitively, a status code only as a whole word.
+pub fn classify(error: &str) -> Failure {
+    if let Some(resets) = rate_limit(error) {
+        return Failure::RateLimit(resets);
+    }
+    let lower = error.to_ascii_lowercase();
+    let has = |phrases: &[&str]| phrases.iter().any(|p| lower.contains(p));
+    let code = |codes: &[&str]| {
+        lower
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|w| codes.contains(&w))
+    };
+    if code(&["401"])
+        || has(&[
+            "unauthorized",
+            "authentication",
+            "api key",
+            "api_key",
+            "api-key",
+            "token has expired",
+            "token expired",
+            "invalid_grant",
+        ])
+    {
+        Failure::Auth
+    } else if code(&["500", "502", "503", "504", "529"])
+        || has(&[
+            "overloaded",
+            "server error",
+            "server had an error",
+            "bad gateway",
+            "service unavailable",
+            "gateway timeout",
+            "upstream connect",
+            "connection error",
+            "connection reset",
+            "connection refused",
+            "econnreset",
+            "econnrefused",
+            "socket hang up",
+            "fetch failed",
+            "network error",
+            "request timed out",
+        ])
+    {
+        Failure::Provider
+    } else {
+        Failure::Other
+    }
+}
+
+/// What a turn that failed on `account`'s sign-in tells the owner to run.
+pub fn relogin(account: &Account) -> String {
+    format!(
+        "; sign in again with `zephyr login {} --account {}`",
+        account.provider(),
+        account.name
+    )
+}
+
 /// Whether a failed turn's error is a rate limit. `Some(resets_at)` when it is; `resets_at`
 /// comes from the providers' `rate_limited; resets_at=<unix>` marker, else a text match.
-pub fn rate_limit(error: &str) -> Option<Option<i64>> {
+fn rate_limit(error: &str) -> Option<Option<i64>> {
     let lower = error.to_ascii_lowercase();
     if lower.contains("rate_limited;") {
         let resets = lower
@@ -221,6 +314,50 @@ mod tests {
         ] {
             assert_eq!(rate_limit(text), None, "{text}");
         }
+    }
+
+    #[test]
+    fn provider_errors_fail_over_and_sign_in_errors_do_not() {
+        assert_eq!(classify("HTTP 429"), Failure::RateLimit(None));
+        assert_eq!(
+            classify("rate_limited; resets_at=17"),
+            Failure::RateLimit(Some(17))
+        );
+        for text in [
+            "529 overloaded_error: Overloaded",
+            "503 Service Unavailable",
+            "500 server error",
+            r#"500 {"type":"api_error","message":"Internal server error"}"#,
+            "502 Bad Gateway",
+            "upstream connect error or disconnect/reset before headers",
+            "Connection error.",
+            "read ECONNRESET",
+            "fetch failed",
+        ] {
+            assert_eq!(classify(text), Failure::Provider, "{text}");
+        }
+        for text in [
+            "401 authentication_error: invalid x-api-key",
+            "Incorrect API key provided",
+            "Unauthorized",
+            "OAuth token has expired",
+        ] {
+            assert_eq!(classify(text), Failure::Auth, "{text}");
+        }
+        for text in [
+            "invalid request: bad tool schema",
+            "prompt is too long: 204290 tokens",
+            "task #1429 failed: boom",
+            "max_tokens: 5000 > 4096",
+            "stalled: no progress for 600s",
+        ] {
+            assert_eq!(classify(text), Failure::Other, "{text}");
+        }
+        assert!(Failure::RateLimit(None).fails_over() && Failure::Provider.fails_over());
+        assert!(!Failure::Auth.fails_over() && !Failure::Other.fails_over());
+        // A fixed rest, which `cool_down` takes as a reset time: the backoff level stays.
+        assert_eq!(Failure::Provider.resets_at(1000), Some(1000 + 2 * 60));
+        assert_eq!(Failure::RateLimit(Some(5)).resets_at(1000), Some(5));
     }
 
     #[test]
