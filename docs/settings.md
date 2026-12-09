@@ -91,6 +91,9 @@ example to test beside a live install.
 
 `[budget]` in `zephyr.toml`, all optional: `daily_tokens` and `daily_cost_usd` pause the gateway
 for the rest of the UTC day, also when you lower one under what the day has spent already.
+`daily_cost_usd` counts only the cost a provider reports; one that reports none (the Cursor
+provider, for one) adds nothing to it, so give such a model `daily_tokens` as well. With
+`[[account]]`s, `zephyr status` and `zephyr doctor` point out an account whose usage it misses.
 `/resume` of that pause overrides the limits it was paused over, as they are, until midnight UTC;
 changing one of them ends its override, and raising a limit over the day's spend ends the pause
 by itself; `run_turns` and `run_minutes` stop one run that

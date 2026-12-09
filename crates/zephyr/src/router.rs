@@ -592,6 +592,8 @@ struct Router<'a> {
     note_pending: bool,
     /// Why the current run was stopped by a run limit; told to the owner at its settle.
     cut: Option<String>,
+    /// The owner's `/stop` or `/pause` came during the current run, so it never fails over.
+    halted: bool,
     /// When `cut` was set: a cut run that never settles is a wedged child (`cap_run`).
     cut_at: Option<Instant>,
     /// Failed child starts in a row, so the owner is told once (`SPAWN_FAILURES`).
@@ -781,6 +783,7 @@ impl<'a> Router<'a> {
             note_pending: false,
             cut: None,
             cut_at: None,
+            halted: false,
             spawn_failures: 0,
             stopping: false,
             procs: Default::default(),
@@ -2092,7 +2095,7 @@ impl<'a> Router<'a> {
             Err(until) => {
                 // Every account is cooling down: rows wait in the inbox until the first reset.
                 eprintln!(
-                    "zephyr: every account is rate-limited until {}",
+                    "zephyr: every account is cooling down until {}",
                     crate::pool::iso(until)
                 );
                 let wait = Duration::from_secs((until - crate::now()).max(1) as u64);
@@ -2186,6 +2189,7 @@ impl<'a> Router<'a> {
         self.run_start = None;
         self.cut = None;
         self.cut_at = None;
+        self.halted = false;
         if let Some((channel, to)) = self.compacting.take() {
             let text = "[zephyr] /compact was cut off: the agent restarted";
             log(self.store.notify(&channel, &to, text).map_err(Into::into));
@@ -2404,6 +2408,7 @@ impl<'a> Router<'a> {
 
     /// The kill switch (DESIGN §4.4), run outside the queue. Returns the reply text.
     async fn control(&mut self, cmd: &str) -> String {
+        self.halted |= self.busy && cmd != "/resume";
         let reply = match cmd {
             "/pause" => {
                 log(self.store.set_paused(Some("user")).map_err(Into::into));
@@ -2797,6 +2802,7 @@ impl<'a> Router<'a> {
         }
         let cut = self.cut.take();
         self.cut_at = None;
+        let halted = std::mem::take(&mut self.halted);
         self.compacted(ev);
         // Before reconcile dispatches the next row, so that row runs on the new model.
         self.apply_model().await;
@@ -2834,10 +2840,17 @@ impl<'a> Router<'a> {
             eprintln!("zephyr: recording spend failed: {e:#}");
             false
         });
+        let failure = ev["error"]
+            .as_str()
+            .map_or(crate::pool::Failure::Other, crate::pool::classify);
         let fallback = match ev["error"].as_str() {
             Some(e) => format!(
-                "[zephyr] run {}: {e}",
-                ev["outcome"].as_str().unwrap_or("failed")
+                "[zephyr] run {}: {e}{}",
+                ev["outcome"].as_str().unwrap_or("failed"),
+                match (&self.account, failure) {
+                    (Some(a), crate::pool::Failure::Auth) => crate::pool::relogin(a),
+                    _ => String::new(),
+                }
             ),
             None => "[zephyr] the run ended without a reply".into(),
         };
@@ -2846,15 +2859,15 @@ impl<'a> Router<'a> {
             eprintln!("zephyr: reading the last owner failed: {e}");
             None
         });
+        // Never a run the owner or a run limit ended: its rows are answered, not sent again.
         let limited = self
             .account
             .clone()
             .zip(ev["error"].as_str())
-            .and_then(|(a, e)| crate::pool::rate_limit(e).map(|resets| (a, e, resets)));
+            .filter(|_| failure.fails_over() && ev["outcome"] == "failed")
+            .filter(|_| cut.is_none() && !halted);
         match limited {
-            Some((account, error, resets_at)) => {
-                log(self.fail_over(&account, error, resets_at).await)
-            }
+            Some((account, error)) => log(self.fail_over(&account, error, failure, fallback).await),
             None => {
                 if let (Some(a), "completed") =
                     (&self.account, ev["outcome"].as_str().unwrap_or(""))
@@ -2892,28 +2905,35 @@ impl<'a> Router<'a> {
         self.restart_if_idle().await;
     }
 
-    /// The turn hit `account`'s rate limit: cool it down, put the turn's unanswered rows back,
-    /// tell the owner, and restart on the next account (or wait for the first reset). The new
-    /// child continues the same session, and the rows are sent again as prompts.
+    /// The turn hit `account`'s rate limit or a provider error: cool it down, put the turn's
+    /// unanswered rows back, tell the owner why, and restart on the next account (or wait for the
+    /// first reset). The new child continues the same session, and the rows are sent again as
+    /// prompts; a row out of tries is answered `fallback`, the error.
     async fn fail_over(
         &mut self,
         account: &Account,
         error: &str,
-        resets_at: Option<i64>,
+        failure: crate::pool::Failure,
+        fallback: String,
     ) -> anyhow::Result<()> {
         let now = crate::now();
+        let resets_at = failure.resets_at(now);
         let until = crate::pool::cool_down(&self.store, &account.name, error, resets_at, now)?;
         let rows = self.store.inbox_with_status("dispatched")?;
-        self.reconcile(None, true).await?;
+        self.reconcile(Some(fallback), true).await?;
+        let why = match failure {
+            crate::pool::Failure::RateLimit(_) => "is rate-limited",
+            _ => "got a provider error, so it rests",
+        };
+        let (name, until) = (&account.name, crate::pool::iso(until));
         let text = match crate::pool::pick(&self.cfg.accounts, &self.store.cooldowns()?, now) {
             Ok(next) => format!(
-                "[zephyr] account {} is rate-limited until {}; switched to {}",
-                account.name,
-                crate::pool::iso(until),
+                "[zephyr] account {name} {why} until {until}; switched to {}",
                 next.name
             ),
             Err(at) => format!(
-                "[zephyr] every account is rate-limited; messages wait in the inbox until {}",
+                "[zephyr] account {name} {why} until {until}; every account is cooling down, \
+                 so messages wait in the inbox until {}",
                 crate::pool::iso(at)
             ),
         };
@@ -4267,7 +4287,7 @@ impl<'a> Router<'a> {
             (None, Err(until)) => {
                 let until = crate::pool::iso(until);
                 return format!(
-                    "[zephyr] /btw failed: every account is rate-limited until {until}"
+                    "[zephyr] /btw failed: every account is cooling down until {until}"
                 );
             }
         };

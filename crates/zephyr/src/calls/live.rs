@@ -770,7 +770,7 @@ impl<'a> Live<'a> {
             false => {
                 let cooling = self.store.cooldowns().unwrap_or_default();
                 let picked = crate::pool::pick(&accounts, &cooling, crate::now());
-                Some(picked.map_err(|_| "every account is rate-limited")?.clone())
+                Some(picked.map_err(|_| "every account is cooling down")?.clone())
             }
         };
         let own = Config {

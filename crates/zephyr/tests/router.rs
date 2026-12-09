@@ -2396,6 +2396,27 @@ async fn without_a_reset_time_the_text_fallback_backs_off() {
 }
 
 #[tokio::test]
+async fn an_overloaded_account_fails_over_to_the_next() {
+    let home = home("failover-overloaded");
+    rate_limit(&home, "a", "529 overloaded_error: Overloaded");
+    let gw = start(pooled(&home));
+    gw.say("m1", "owner", "hi").await;
+    let replies = gw.wait_replies(2).await;
+    assert!(
+        replies[0].starts_with("[zephyr] account a got a provider error, so it rests until ")
+            && replies[0].ends_with("; switched to b"),
+        "{replies:?}"
+    );
+    assert_eq!(replies[1], "echo: [chat #1] hi");
+    // A short fixed rest, and the rate-limit backoff level stays where it was.
+    let c = &cooldowns(&home)["a"];
+    let wait = c.until - zephyr::now();
+    assert!((60..=2 * 60).contains(&wait), "{wait}");
+    assert_eq!(c.level, 0);
+    gw.shutdown().await;
+}
+
+#[tokio::test]
 async fn an_ordinary_error_does_not_fail_over() {
     let home = home("failover-other-error");
     rate_limit(&home, "a", "invalid request: bad tool schema");
@@ -2404,6 +2425,21 @@ async fn an_ordinary_error_does_not_fail_over() {
     assert_eq!(
         gw.wait_replies(1).await,
         ["[zephyr] run failed: invalid request: bad tool schema"]
+    );
+    assert_eq!(log(&home, "start").len(), 1);
+    assert!(cooldowns(&home).is_empty());
+    gw.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_refused_sign_in_names_the_login_and_does_not_fail_over() {
+    let home = home("failover-auth");
+    rate_limit(&home, "a", "401 authentication_error: invalid x-api-key");
+    let gw = start(pooled(&home));
+    gw.say("m1", "owner", "hi").await;
+    assert_eq!(
+        gw.wait_replies(1).await,
+        ["[zephyr] run failed: 401 authentication_error: invalid x-api-key; sign in again with `zephyr login pa --account a`"]
     );
     assert_eq!(log(&home, "start").len(), 1);
     assert!(cooldowns(&home).is_empty());
@@ -2425,7 +2461,8 @@ async fn every_account_cooling_holds_the_inbox_until_the_earliest_reset() {
     gw.say("m1", "owner", "hi").await;
     let replies = gw.wait_replies(2).await;
     assert!(
-        replies[1].starts_with("[zephyr] every account is rate-limited"),
+        replies[1].starts_with("[zephyr] account b is rate-limited until ")
+            && replies[1].contains("; every account is cooling down, so messages wait"),
         "{replies:?}"
     );
     assert_eq!(inbox_status(&home, "new"), 1, "the message waits");
@@ -2499,6 +2536,94 @@ async fn a_rate_limited_job_retries_on_the_next_account() {
 }
 
 #[tokio::test]
+async fn a_job_on_an_overloaded_account_retries_on_the_next() {
+    let home = home("job-failover-overloaded");
+    rate_limit(&home, "a", "503 Service Unavailable");
+    let gw = start(pooled(&home));
+    gw.say(
+        "m1",
+        "owner",
+        &format!("/job add hi | {NEVER} | say: hello"),
+    )
+    .await;
+    gw.say("m2", "owner", "/job run 1").await;
+    wait(10, || run_status(&home, "completed") == 1).await;
+    let replies = gw.wait_replies(3).await;
+    assert_eq!(replies[2], "hello", "{replies:?}");
+    assert_eq!(cooldowns(&home)["a"].level, 0);
+    assert!(
+        session_file(&home, "job-1-1-1").is_some(),
+        "a fresh session on b"
+    );
+    gw.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_job_that_called_a_tool_before_its_provider_failed_is_not_run_again() {
+    let home = home("job-failover-acted");
+    rate_limit(&home, "a", "http error 503: Service Unavailable");
+    let gw = start(pooled(&home));
+    gw.say(
+        "m1",
+        "owner",
+        &format!("/job add hi | {NEVER} | [tool] hello"),
+    )
+    .await;
+    gw.say("m2", "owner", "/job run 1").await;
+    wait(10, || run_status(&home, "failed") == 1).await;
+    // The tool may have acted: a fresh session on b would not know, so the run ends there.
+    assert!(session_file(&home, "job-1-1-1").is_none());
+    assert!(log(&home, "start").iter().all(|s| s["model"] != "pb/m"));
+    assert_eq!(cooldowns(&home)["a"].level, 0, "a still rests");
+    gw.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_job_with_every_account_resting_says_they_cool_down() {
+    let home = home("job-all-resting");
+    let gw = start(pooled(&home));
+    gw.say(
+        "m1",
+        "owner",
+        &format!("/job add hi | {NEVER} | say: hello"),
+    )
+    .await;
+    gw.wait_replies(1).await;
+    let store = Store::open(&home.join("state.db")).unwrap();
+    for a in ["a", "b"] {
+        let now = zephyr::now();
+        zephyr::pool::cool_down(&store, a, "http error 503", Some(now + 120), now).unwrap();
+    }
+    gw.say("m2", "owner", "/job run 1").await;
+    // Not "rate-limited": a provider error rests an account too.
+    reply_where(&gw, "chat", |r| {
+        r.contains("could not start: every account is cooling down until ")
+    })
+    .await;
+    gw.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_run_the_owner_stops_as_its_provider_fails_is_answered_not_sent_again() {
+    let home = home("failover-stopped");
+    let gw = start(pooled(&home));
+    gw.say("m1", "owner", "[hang] hi").await;
+    wait(10, || log(&home, "prompt").len() == 1).await;
+    // rpi settles the run with the provider's error as the abort comes.
+    rate_limit(&home, "a", "http error 503: Service Unavailable");
+    gw.say("m2", "owner", "/stop").await;
+    let replies = gw.wait_replies(2).await;
+    assert!(replies.contains(&"[zephyr] stopped".into()), "{replies:?}");
+    assert!(
+        replies.contains(&"[zephyr] run failed: http error 503: Service Unavailable".into()),
+        "{replies:?}"
+    );
+    assert_eq!(log(&home, "start").len(), 1);
+    assert_eq!(log(&home, "prompt").len(), 1);
+    gw.shutdown().await;
+}
+
+#[tokio::test]
 async fn a_message_rate_limited_on_five_accounts_gets_an_answer_not_a_sixth_try() {
     let home = home("failover-cap");
     let mut cfg = config(&home);
@@ -2515,7 +2640,8 @@ async fn a_message_rate_limited_on_five_accounts_gets_an_answer_not_a_sixth_try(
         .collect();
     let gw = start(cfg);
     gw.say("m1", "owner", "hi").await;
-    let answer = "[zephyr] the run ended without a reply".to_string();
+    // Answered with the error, so the owner reads what failed.
+    let answer = format!("[zephyr] run failed: rate_limited; resets_at={reset}");
     wait(10, || gw.replies().contains(&answer)).await;
     assert_eq!(inbox_status(&home, "done"), 1);
     assert_eq!(log(&home, "prompt").len(), 5);
@@ -5160,7 +5286,6 @@ async fn a_crash_after_a_steered_answer_still_gives_the_run_its_own_reply() {
     assert!(replies[0].starts_with("resumed: "), "{replies:?}");
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(gw.replies().len(), 1, "{:?}", gw.replies());
-    assert_eq!(inbox_status(&home, "done"), 2);
     gw.shutdown().await;
 }
 

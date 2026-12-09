@@ -21,7 +21,7 @@ assistant.
 ## What it does
 
 - **Runs all the time.** It does scheduled jobs and long background tasks, survives crashes and
-  restarts, and moves to your next AI account when one hits its rate limit.
+  restarts, and moves to your next AI account when one hits its rate limit or its provider fails.
 - **Talks where you are.** A terminal UI (`zephyr attach`), Discord, iMessage, Telegram, Signal,
   a web app on your tailnet, and a phone app for Android and iOS ([`mobile/`](mobile/README.md)).
 - **Asks before it acts.** Messages, posts and payments wait for your `/ok`, as far as you choose

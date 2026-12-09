@@ -19,7 +19,8 @@ coming back), otherwise it prompts and reads one stdin line; a `login_fail` file
 `auth check --json --provider P` prints {"ready": true} iff P is stored.
 Accounts: each start logs {"type": "start", "agentDir", "model"} to ./log.jsonl. A
 `rate_limited` file in $RPI_CODING_AGENT_DIR holds an error text: every prompt then ends with
-that error (stopReason "error", settle outcome "failed"), as a rate-limited provider does.
+that error (stopReason "error", settle outcome "failed"), as a rate-limited provider does; with
+`[tool]` in it, after its tool call; a hanging run aborted while the file exists settles that way too.
 A prompt containing WRITE_MEMORY first writes memory/MEMORY.md under the home.
 argv.json holds the argv of the latest start, and `env-<session id>.json` the environment of that session's latest start. With a `tool_sleep` file in the home, each start
 leaves a `sleep 300` running in its process group, as a tool would, its pid in `tool_pid`. With a
@@ -712,6 +713,8 @@ for line in iter(next_line, None):
                 break
             continue
         if rate_limit() is not None:
+            if "[tool]" in cmd["message"] and tools:
+                run_tool(s)  # a provider error after the run has acted
             fail(s, rate_limit()); continue
         if "[progress]" in cmd["message"]:
             # A note of its own before the rest, so a run cut later has partial work.
@@ -811,7 +814,12 @@ for line in iter(next_line, None):
     elif kind == "abort":
         abort_reply(cmd)
         if hanging:
-            hanging = False; finish(s, "", "aborted")
+            # A `rate_limited` file written meanwhile: the provider's error lands as the abort does.
+            hanging = False
+            if rate_limit() is not None:
+                fail(s, rate_limit())
+            else:
+                finish(s, "", "aborted")
     elif kind == "stop":
         respond(cmd, {"stopped": True}); break
     else:
