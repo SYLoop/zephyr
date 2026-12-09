@@ -1819,12 +1819,16 @@ fn alert_installs_a_user_timer_and_posts_only_when_health_changes() {
     let body = &p[0][p[0].iter().position(|a| a == "-d").unwrap() + 1];
     assert_eq!(
         body,
-        &format!(
-            "the disk holding {} is almost full: 4.0 GiB of 100.0 GiB free",
-            env.daemon().display()
-        )
+        "zephyr's disk is almost full: 4.0 GiB of 100.0 GiB free"
     );
+    // The same state is not written again: a write on a full disk could leave the file empty.
+    let state = env.home.join(".local/state/zephyr/alert-state");
+    let then = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+    let file = std::fs::File::options().write(true).open(&state).unwrap();
+    file.set_modified(then).unwrap();
     check(&low);
+    assert_eq!(std::fs::metadata(&state).unwrap().modified().unwrap(), then);
+    assert_eq!(std::fs::read_to_string(&state).unwrap(), "up 0 low\n");
     check(&[("SHIM_DF", "104857600 7340032")]);
     assert!(posts(&env).is_empty(), "under 10%: still low, told once");
     check(&[]);

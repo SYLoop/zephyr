@@ -111,7 +111,7 @@ fn target() -> anyhow::Result<String> {
 /// send than before (a count, not a state: failed rows stay until they are pruned), and when the
 /// disk holding `~/.zephyr-daemon` runs low (`retention::disk_low`), read here so it is posted
 /// with the daemon down too. The state is saved only once the posts went out, so a failed post is
-/// tried again at the next check.
+/// tried again at the next check, and only when it changed.
 fn check(h: &Host) -> anyhow::Result<()> {
     let url = target()?;
     let (problem, failed) = problem(h);
@@ -127,9 +127,9 @@ fn check(h: &Host) -> anyhow::Result<()> {
         crate::retention::disk_low(was_low, free, total)
     });
     if let (Some((free, total)), true, false) = (space, low, was_low) {
+        // No path: it would name the host's user to whoever reads the topic.
         let body = format!(
-            "the disk holding {} is almost full: {}",
-            h.data.daemon.display(),
+            "zephyr's disk is almost full: {}",
             crate::retention::disk_free(free, total)
         );
         post(&url, "zephyr's disk is almost full", &body)?;
@@ -150,7 +150,6 @@ fn check(h: &Host) -> anyhow::Result<()> {
         );
         post(&url, "zephyr could not deliver replies", &body)?;
     }
-    std::fs::create_dir_all(path.parent().context("no parent")?)?;
     let state = if problem.is_some() { "down" } else { "up" };
     // While the status cannot be read, the last count stands.
     let failed = if problem.is_some() {
@@ -159,7 +158,12 @@ fn check(h: &Host) -> anyhow::Result<()> {
         failed
     };
     let disk = if low { "low" } else { "ok" };
-    std::fs::write(&path, format!("{state} {failed} {disk}\n"))?;
+    let line = format!("{state} {failed} {disk}\n");
+    // Only a change, renamed over the old: a write on a full disk must not leave it empty.
+    if line != saved {
+        std::fs::create_dir_all(path.parent().context("no parent")?)?;
+        super::conf::replace_private(&path, &line)?;
+    }
     match problem {
         Some(why) => println!("unhealthy: {why}"),
         None => println!("healthy"),
