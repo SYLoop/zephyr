@@ -2714,16 +2714,25 @@ async fn an_account_out_of_credit_fails_over_and_says_so() {
     let replies = gw.wait_replies(2).await;
     assert!(
         replies[0].starts_with(
-            "[zephyr] account a is out of credit (top it up with its provider), so it rests until "
-        ) && replies[0].ends_with("; switched to b"),
+            "[zephyr] account a is out of credit, so it rests until you top it up with its \
+             provider and send /account ready a; switched to b"
+        ),
         "{replies:?}"
     );
     assert_eq!(replies[1], "echo: [chat #1] hi");
-    // The rate-limit ladder: 15 minutes first.
-    let c = &cooldowns(&home)["a"];
-    let wait = c.until - zephyr::now();
-    assert!((14 * 60..=15 * 60).contains(&wait), "{wait}");
-    assert_eq!(c.level, 1);
+    // No time ends the rest: only the owner, once it is topped up.
+    assert_eq!(cooldowns(&home)["a"].until, i64::MAX);
+    gw.say("m2", "owner", "/account ready z").await;
+    gw.say("m3", "owner", "/account ready a").await;
+    let replies = gw.wait_replies(4).await;
+    assert_eq!(
+        replies[2..],
+        [
+            "[zephyr] no account z (zephyr accounts list shows them)",
+            "[zephyr] account a is ready again",
+        ]
+    );
+    assert!(cooldowns(&home).is_empty());
     gw.shutdown().await;
 }
 

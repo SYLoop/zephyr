@@ -245,6 +245,11 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("Gateway", "/usage [days]", "spend per day and account"),
     (
         "Gateway",
+        "/account ready <name>",
+        "an account you topped up is used again",
+    ),
+    (
+        "Gateway",
         "/login",
         "sign in to a provider and add its account",
     ),
@@ -2005,7 +2010,7 @@ mod tests {
         let got = plain(&render(&mut o, &rows, &DARK, 80, 8));
         assert_eq!(got.len(), 8);
         assert_eq!(got[2], format!("│ Chat{}│", " ".repeat(73)));
-        assert!(got[7].ends_with(" 1-5 of 109 ─╯"), "{got:?}");
+        assert!(got[7].ends_with(" 1-5 of 110 ─╯"), "{got:?}");
         for _ in 0..45 {
             key(&mut o, press(KeyCode::Down), &rows);
         }
@@ -2015,7 +2020,7 @@ mod tests {
             got[6],
             "│  › /memory ok                  let the agent see the waiting change          │"
         );
-        assert!(got[7].ends_with(" 45-49 of 109 ─╯"), "{got:?}");
+        assert!(got[7].ends_with(" 45-49 of 110 ─╯"), "{got:?}");
         key(&mut o, press(KeyCode::Down), &rows);
         assert_eq!(
             key(&mut o, press(KeyCode::Enter), &rows),
