@@ -3024,6 +3024,12 @@ impl<'a> Router<'a> {
                 self.owner_set("persona", arg, from.0, |a| a).await
             }
             ("/forget", text) => self.forget(text).await,
+            // Read-only on every channel; scrubbed as other daemon output (DESIGN §4.6).
+            ("/memory", arg) if word(arg).0 == "show" => {
+                crate::memory::show(self.cfg.state_dir(), word(arg).1, |text| {
+                    crate::facts::scrubbed(&self.cfg, crate::vault::scrubbed(&self.cfg, text))
+                })
+            }
             ("/memory", "squash yes") => {
                 let squashed = crate::memory::squash(&self.cfg.home, self.cfg.state_dir()).await;
                 if squashed.is_ok() {

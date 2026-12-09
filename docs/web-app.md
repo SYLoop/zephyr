@@ -116,7 +116,8 @@ when you hand back, since the page may have changed under it; the agent is told 
 look first. **Hand back** returns the desktop. It also goes back by itself after 10 minutes
 without a key or a tap, after 60 minutes, or a minute after the app closes, and you are told. On
 a phone, **Keyboard** opens a field, and what you type in it is typed on the agent's screen. One
-device at a time; another can still hand it back.
+device at a time; another can still hand it back. When the agent reaches a step only a person can do (a code
+sent to your phone, "approve on your phone", a CAPTCHA), it asks you to take over here and waits: hand back, then tell it to go on.
 
 **Watch the desktop.** To see what the agent is doing without stopping it, tap **Watch** on the
 Desktop screen and approve with your passkey. You only look: taps and keys do nothing, and the

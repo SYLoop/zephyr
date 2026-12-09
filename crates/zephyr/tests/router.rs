@@ -3817,6 +3817,26 @@ async fn a_job_gets_no_gateway() {
 }
 
 #[tokio::test]
+async fn memory_show_reads_the_approved_memory_with_facts_scrubbed() {
+    let home = home("memory-show");
+    let gw = start(config(&home));
+    gw.say("m1", "owner", "/new").await;
+    gw.wait_replies(1).await;
+    gw.say("m2", "owner", "WRITE_MEMORY code 4165550142").await;
+    reply_starting(&gw, "[zephyr] memory").await;
+    std::fs::write(
+        home.join("facts.toml"),
+        "[[fact]]\nname = \"phone\"\nkind = \"digits\"\nvalue = \"4165550142\"\n",
+    )
+    .unwrap();
+    gw.say("m3", "owner", "/memory show memory").await;
+    let shown = reply_starting(&gw, "MEMORY.md").await;
+    assert!(shown.contains("WRITE_MEMORY code [fact:phone]"), "{shown}");
+    assert!(!shown.contains("4165550142"), "{shown}");
+    gw.shutdown().await;
+}
+
+#[tokio::test]
 async fn the_agent_adds_a_fact_at_once_but_only_a_strong_ok_removes_it() {
     const PHONE: &str = "+1 555 010 2345";
     let home = home("facts");

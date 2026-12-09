@@ -117,9 +117,20 @@ sudo systemctl daemon-reload && sudo systemctl enable --now zephyr-offsite.timer
 `skills` holds the skills you approved and `.zephyr/memory` the agent's working memory, each with
 its git history. Add `/home/YOU/.zephyr` whole (conversations, sign-ins) and your projects folder
 if nothing else backs them up. After losing the disk: install zephyr again with `--no-init`
-([Install](install.md)), put the folders back where they were with
-`sudo restic -r /mnt/backup/zephyr -p KEYFILE restore latest --target /`, then restore from
-`backups/` as above.
+([Install](install.md)), restore into a new folder only root can open, not over `/` and not a
+fixed name in `/tmp`, look at what came back, then copy each folder you backed up into place
+(restic keeps each file's full path, owner and mode under the target):
+
+```sh
+D=$(sudo mktemp -d /root/zephyr-restore.XXXXXX)
+sudo restic -r /mnt/backup/zephyr -p KEYFILE restore latest --target "$D"
+sudo ls -la "$D"/home/YOU/.zephyr-daemon/backups   # the newest day is there
+sudo cp -a "$D"/home/YOU/. /home/YOU/
+sudo cp -a "$D"/srv/code/. /srv/code/   # each other folder you added, e.g. projects in /srv/code
+sudo rm -rf "$D"   # it holds your secrets
+```
+
+then restore from `backups/` as above.
 
 **A token leaked.** Rotate it where it was issued, then:
 - the attach token: `sudo rm ~/.zephyr-daemon/tui.token`, then `zephyr doctor --fix` writes a new one

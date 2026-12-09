@@ -91,6 +91,11 @@ The image gives the agent a browser and a screen of its own (DESIGN §4.11):
   prompt = """You explore and report; you never edit files."""
   ```
 
+  A subagent's prompt is guidance, not a limit: nothing stops `explorer` from editing a file or
+  running a command if its model ignores the prompt. What holds for every task holds for it (the
+  command policy, the approvals and the network floor); zephyr does not take tools away per
+  subagent, since one without `bash` could do little.
+
   A task's model is the one the agent names, else its subagent's, else `[tasks] model`, else the
   account's own. You set these from any channel, and the agent may propose a change (a card shows
   the exact command; `/ok N` applies it only if the subagents are unchanged since): `/subagent` lists them,

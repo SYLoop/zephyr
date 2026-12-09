@@ -166,6 +166,11 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
         "drop the waiting change, else the last one",
     ),
     ("Memory", "/memory log", "the last 10 memory commits"),
+    (
+        "Memory",
+        "/memory show [user|memory]",
+        "the memory you approved, scrubbed",
+    ),
     ("Memory", "/goals", "the goals the agent keeps in mind"),
     (
         "Memory",
@@ -2000,7 +2005,7 @@ mod tests {
         let got = plain(&render(&mut o, &rows, &DARK, 80, 8));
         assert_eq!(got.len(), 8);
         assert_eq!(got[2], format!("│ Chat{}│", " ".repeat(73)));
-        assert!(got[7].ends_with(" 1-5 of 108 ─╯"), "{got:?}");
+        assert!(got[7].ends_with(" 1-5 of 109 ─╯"), "{got:?}");
         for _ in 0..45 {
             key(&mut o, press(KeyCode::Down), &rows);
         }
@@ -2010,7 +2015,7 @@ mod tests {
             got[6],
             "│  › /memory ok                  let the agent see the waiting change          │"
         );
-        assert!(got[7].ends_with(" 45-49 of 108 ─╯"), "{got:?}");
+        assert!(got[7].ends_with(" 45-49 of 109 ─╯"), "{got:?}");
         key(&mut o, press(KeyCode::Down), &rows);
         assert_eq!(
             key(&mut o, press(KeyCode::Enter), &rows),
@@ -2117,6 +2122,9 @@ mod tests {
                 "Memory" => {
                     crate::memory::command(&dir, &dir, &text, true, Some(&store)).is_some()
                         || crate::drafts::command(&cfg, &text, true, true).is_some()
+                        // `/memory show` is the router's, for its scrub.
+                        || (text.starts_with("/memory show "))
+                            && !crate::memory::show(&dir, "", |t| t).starts_with("usage:")
                         // A rule is a setting: the router's `set_setting` calls `memory::rule`.
                         || (text.strip_prefix("/rule "))
                             .is_some_and(|arg| crate::memory::rule(&dir, arg).is_ok())

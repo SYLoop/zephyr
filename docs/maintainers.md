@@ -152,6 +152,13 @@ sit on their own Docker network with no Docker socket, no access to the host's f
 to its localhost; services the host serves on all interfaces (SSH, ComfyUI, ...) are still
 reachable.
 
+**Mutation testing, by hand.** After changing a security decision in `egress.rs` (`public`,
+`decide`, `target`, `parse_allow`, the DNS reader) run `cargo install --locked cargo-mutants`, then
+`cargo mutants -f crates/zephyr/src/egress.rs -F 'in (in4|in6|public|private_ok|entry|parse_allow|target|refused|decide|Decrypted::for_this_host|hop_by_hop|encoded|dns_answers|hosts_with|allow_script)$' -j 1 --test-package zephyr -C=--lib -- egress::`
+(about 100 mutants, 40 s each); give each mutant it reports `MISSED` a unit test, or a reason it
+cannot matter. One is known and harmless: `&&` to `||` in `target`'s digit check, since `url`
+refuses the same ports (`+443`) after it. Not a CI job.
+
 ### Keeping rpi current
 
 `.github/workflows/rpi-bump.yml` proposes a bump each day at 21:17 UTC, when crates.io has a newer
