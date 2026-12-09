@@ -2927,10 +2927,10 @@ impl<'a> Router<'a> {
         self.restart_if_idle().await;
     }
 
-    /// The turn hit `account`'s rate limit or a provider error: cool it down, put the turn's
-    /// unanswered rows back, tell the owner why, and restart on the next account (or wait for the
-    /// first reset). The new child continues the same session, and the rows are sent again as
-    /// prompts; a row out of tries is answered `fallback`, the error.
+    /// The turn hit `account`'s rate limit, a provider error or an empty balance: cool it down,
+    /// put the turn's unanswered rows back, tell the owner why, and restart on the next account
+    /// (or wait for the first reset). The new child continues the same session, and the rows are
+    /// sent again as prompts; a row out of tries is answered `fallback`, the error.
     async fn fail_over(
         &mut self,
         account: &Account,
