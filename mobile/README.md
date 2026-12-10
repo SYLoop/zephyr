@@ -59,7 +59,37 @@ cd android
 
 The APK is `android/app/build/outputs/apk/release/app-release.apk`. Prebuild signs release
 builds with the Expo debug keystore; replace the `signingConfig` in `android/app/build.gradle`
-(or build with EAS) before distributing it.
+(or build with EAS) before distributing it, or let CI sign it with your key (below).
+
+## Build in CI
+
+`.github/workflows/android.yml` builds the release APK with `build-android.sh` (the steps above,
+signed with your key, for arm64) on the owner's `zephyr-local` runners (`deploy/runner`; repo
+variable `ZEPHYR_ANDROID_RUNNER` names another label). The job installs `mise`, which installs Node,
+JDK 17 and the SDK's cmdline-tools from `mise.toml`; on a runner with no `mise`, the build needs
+JDK 17 and `ANDROID_HOME`. A `v*` tag puts the APK on
+that tag's GitHub release; `gh workflow run android.yml` puts it on the prerelease `android-latest`.
+It never runs for a pull request, so no PR's code sees the key.
+
+The signing key is yours to make: Android has no authority that issues one, and an app outside
+the Play Store is identified by the key alone. Make it once, with the JDK's `keytool`, and keep the
+file and its password somewhere safe besides GitHub: every later APK must be signed with the same
+key, or the phone refuses it as an update.
+
+```sh
+keytool -genkeypair -keystore zephyr-release.p12 -storetype PKCS12 -alias zephyr \
+  -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=zephyr"
+base64 -w0 zephyr-release.p12 | gh secret set ANDROID_KEYSTORE_BASE64
+gh secret set ANDROID_KEYSTORE_PASSWORD     # the password keytool asked for
+gh secret set ANDROID_KEY_ALIAS --body zephyr
+gh secret set GOOGLE_SERVICES_JSON < google-services.json   # optional: push (below)
+```
+
+A PKCS12 key's password is the store's, so `ANDROID_KEY_PASSWORD` is only for a JKS store with a
+key password of its own. The build fails if the APK is still signed with the Expo debug key, and
+prints its certificate's SHA-256 digest. An app installed from a debug-signed build cannot be
+updated by one signed with your key: uninstall it first, then enrol the phone again (`/web rm`
+the old passkey).
 
 ## Build (iOS)
 

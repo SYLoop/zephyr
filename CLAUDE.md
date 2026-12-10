@@ -31,6 +31,7 @@ deploy/release.sh 0.2.1 | --cli                           # release from a clean
 deploy/runner/start.sh up [N]|down                        # the owner's zephyr-local CI runners (docs/maintainers.md "CI")
 cargo nextest run --workspace --profile ci   # CI's test job, as .github/ci.sh runs it
 (cd mobile && npm test && npm run test:ui)                # the phone app; mobile/README.md builds Android and iOS
+gh workflow run android.yml                               # the signed APK, built on zephyr-local (mobile/README.md "Build in CI")
 deploy/bump-rpi.sh [0.22.0]                               # move every rpi pin; .github/workflows/rpi-bump.yml runs it daily
 ```
 

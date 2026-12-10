@@ -225,7 +225,7 @@ check() {
   export TMPDIR=${RUNNER_TEMP:-${TMPDIR:-/tmp}}
   case $what in
     lint)
-      shellcheck deploy/install.sh deploy/runner/start.sh deploy/release.sh deploy/bump-rpi.sh .github/ci.sh
+      shellcheck deploy/install.sh deploy/runner/start.sh deploy/release.sh deploy/bump-rpi.sh .github/ci.sh mobile/build-android.sh
       cargo fmt --all --check
       cargo deny check advisories bans
       seed
