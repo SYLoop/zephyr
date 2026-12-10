@@ -46,7 +46,7 @@ image (`:dev`) without pushing it; `-f local=true` builds it here.
 
 ### CI
 
-The phone app's APK is built apart from CI, on the owner's GPU server runner: `.github/workflows/android.yml` (on a `v*` tag, or `gh workflow run android.yml`), signed with the key in the repo's secrets (mobile/README.md "Build in CI").
+The phone app's APK is built apart from CI, on the owner's `zephyr-local` runners: `.github/workflows/android.yml` (on a `v*` tag, or `gh workflow run android.yml`), signed with the key in the repo's secrets (mobile/README.md "Build in CI").
 
 CI runs on GitHub's runners and on the owner's own, label `zephyr-local`, at once, and gets by
 with either. `.github/ci.sh` holds the placement and the checks; the jobs are:

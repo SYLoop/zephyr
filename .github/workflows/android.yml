@@ -1,9 +1,11 @@
 # The phone app's release APK (mobile/README.md "Build in CI"), built by mobile/build-android.sh on
-# the owner's GPU server runner (label GPU-server, or repo variable ZEPHYR_ANDROID_RUNNER), signed
-# with the owner's key from the repo's secrets and published as a GitHub release asset:
+# the owner's zephyr-local runners (deploy/runner; repo variable ZEPHYR_ANDROID_RUNNER names another
+# label), signed with the owner's key from the repo's secrets and published as a GitHub release asset:
 #   a v* tag     -> the APK on that tag's release (made if there is none)
 #   run by hand  -> the APK on the prerelease `android-latest`, moved to the commit built
 # Never on a pull request: the runner holds the signing key, and a PR's code must not reach it.
+# Each zephyr-local container serves one job and is removed, so the key leaves with it; the image has
+# no JDK or Android SDK, so mise installs them from mobile/mise.toml into the job's own home.
 name: android
 on:
   push:
@@ -16,12 +18,19 @@ concurrency:
   cancel-in-progress: false
 jobs:
   apk:
-    runs-on: ${{ vars.ZEPHYR_ANDROID_RUNNER || 'GPU-server' }}
+    runs-on: ${{ vars.ZEPHYR_ANDROID_RUNNER || 'zephyr-local' }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Only mise itself: build-android.sh runs `mise install` (Node 22, JDK 17, the SDK's
+      # cmdline-tools). No cache, so nothing another run saved reaches the signing job.
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        with:
+          version: 2026.12.5
+          install: false
+          cache: false
       - name: build
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -33,6 +42,8 @@ jobs:
           set -euo pipefail
           [ -n "$KEYSTORE_B64" ] || { echo "::error::secret ANDROID_KEYSTORE_BASE64 is not set (mobile/README.md \"Build in CI\")"; exit 1; }
           umask 077
+          # mise's android-sdk sets ANDROID_HOME to its own install; Maestro is only for the tests.
+          export MISE_DISABLE_TOOLS=maestro
           export ANDROID_KEYSTORE_FILE="$RUNNER_TEMP/zephyr-release.keystore"
           # The runner is the owner's own machine and keeps its disk: nothing of the key stays on it.
           trap 'rm -f "$ANDROID_KEYSTORE_FILE" mobile/google-services.json' EXIT

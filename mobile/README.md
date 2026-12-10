@@ -64,9 +64,10 @@ builds with the Expo debug keystore; replace the `signingConfig` in `android/app
 ## Build in CI
 
 `.github/workflows/android.yml` builds the release APK with `build-android.sh` (the steps above,
-signed with your key, for arm64) on the GPU server's self-hosted runner, label `GPU-server` (repo
-variable `ZEPHYR_ANDROID_RUNNER` names another), whose `mise` installs Node, JDK 17 and the SDK's
-cmdline-tools; with no `mise`, the runner needs JDK 17 and `ANDROID_HOME`. A `v*` tag puts the APK on
+signed with your key, for arm64) on the owner's `zephyr-local` runners (`deploy/runner`; repo
+variable `ZEPHYR_ANDROID_RUNNER` names another label). The job installs `mise`, which installs Node,
+JDK 17 and the SDK's cmdline-tools from `mise.toml`; on a runner with no `mise`, the build needs
+JDK 17 and `ANDROID_HOME`. A `v*` tag puts the APK on
 that tag's GitHub release; `gh workflow run android.yml` puts it on the prerelease `android-latest`.
 It never runs for a pull request, so no PR's code sees the key.
 
