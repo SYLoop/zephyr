@@ -29,7 +29,10 @@ echo "sdk.dir=$ANDROID_HOME" > android/local.properties
 esc() { local s=${1//\\/\\\\}; printf '%s' "${s//$'\n'/}"; }
 trap "sed -i '/^android\\.injected\\.signing\\./d' android/gradle.properties" EXIT
 chmod 600 android/gradle.properties
+# Prebuild leaves the file without a last newline: start on a line of our own, or the first
+# property joins prebuild's last line (and outlives the trap, which deletes whole lines).
 {
+  echo
   printf 'android.injected.signing.store.file=%s\n' "$(esc "$(realpath "$ANDROID_KEYSTORE_FILE")")"
   printf 'android.injected.signing.store.password=%s\n' "$(esc "$ANDROID_KEYSTORE_PASSWORD")"
   printf 'android.injected.signing.key.alias=%s\n' "$(esc "$ANDROID_KEY_ALIAS")"
