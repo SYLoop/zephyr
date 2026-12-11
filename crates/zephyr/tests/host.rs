@@ -5082,7 +5082,7 @@ fn release_and_runner_scripts_keep_their_defaults() {
     );
     let runner = read(&deploy.join("runner/start.sh"));
     assert!(
-        runner.contains("repo=${ZEPHYR_GH_REPO:-SYProds/zephyr}"),
+        runner.contains("repo=${ZEPHYR_GH_REPO:-SYLoop/zephyr}"),
         "{runner}"
     );
     assert!(read(&deploy.join("bump-rpi.sh")).contains("rpi-$old/bin/rpi"));

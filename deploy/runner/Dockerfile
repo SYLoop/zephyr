@@ -1,6 +1,6 @@
 # The self-hosted CI runner (deploy/runner/start.sh builds it as zephyr-runner:local): GitHub's
 # runner image with everything zephyr's .github/workflows needs baked in, so a job on zephyr-local
-# installs nothing. The other SYProds repos' jobs (label syprods-local) get Go, Python, Node, Bun and
+# installs nothing. The other SYLoop repos' jobs (label syprods-local) get Go, Python, Node, Bun and
 # Java from their setup-* actions, into the runner's tool cache with no sudo; unzip, jq, xz and venv
 # are here for them. The tests' tools are the ones GitHub's ubuntu runners have (tmux, python3, node, script),
 # so no test skips here that runs there. The phone app's check (ci.sh run mobile)

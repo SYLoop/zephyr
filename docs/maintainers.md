@@ -147,8 +147,8 @@ The rootless BuildKit (`zephyr-buildkitd`) answers only a client with the certif
 the same network can reach the daemon but not use it. Each build step runs in its own process
 namespace (BuildKit's sandbox). A release (a `v*` tag) built here uses no cache at all, so what a
 branch's image build left in the cache never reaches a release. The runners register with
-the `SYProds` organization (`ZEPHYR_GH_ORG`), in runner group `syprods-local` (`ZEPHYR_RUNNER_GROUP`),
-which admits only the repos in `ZEPHYR_RUNNER_REPOS`; `warm` builds `SYProds/zephyr`'s main
+the `SYLoop` organization (`ZEPHYR_GH_ORG`), in runner group `syprods-local` (`ZEPHYR_RUNNER_GROUP`),
+which admits only the repos in `ZEPHYR_RUNNER_REPOS`; `warm` builds `SYLoop/zephyr`'s main
 (`ZEPHYR_GH_REPO`). They and the rootless BuildKit
 sit on their own Docker network with no Docker socket, no access to the host's files and no route
 to its localhost; services the host serves on all interfaces (SSH, ComfyUI, ...) are still
