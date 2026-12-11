@@ -4118,10 +4118,16 @@ async fn a_meeting_runs_from_start_to_wrap_up() {
         .meeting(
             "save",
             json!({"title": "커피챗", "kind": "chat", "person": "김OO",
-                   "cards": [{"text": "근황"}, {"text": "포트폴리오 링크 보내기"}]}),
+                   "cards": [{"text": "근황: 다시 연락드릴게요"},
+                             {"text": "포트폴리오 링크 보내기", "todo": true}]}),
         )
         .await;
     let id = m["id"].as_i64().unwrap();
+    assert_eq!(
+        (&m["cards"][0]["todo"], &m["cards"][1]["todo"]),
+        (&json!(false), &json!(true)),
+        "a card is a promise (약속) only when marked"
+    );
     assert_eq!(
         ws.meeting_err("note", json!({"id": id, "text": "x"})).await,
         -32602,
@@ -4157,7 +4163,7 @@ async fn a_meeting_runs_from_start_to_wrap_up() {
         (&set["cur"], &set["cards"][0]["done"]),
         (&json!(1), &json!(true))
     );
-    let added = json!({"id": id, "cards": [{"id": one, "text": "근황"},
+    let added = json!({"id": id, "cards": [{"id": one, "text": "근황: 다시 연락드릴게요"},
         {"id": two, "text": "포트폴리오 링크 보내기"}, {"text": "다음 만남 잡기"}]});
     let m = ws.meeting("save", added).await;
     assert_eq!(m["cards"].as_array().unwrap().len(), 3);
@@ -4165,14 +4171,32 @@ async fn a_meeting_runs_from_start_to_wrap_up() {
         m["cards"][0]["done"], true,
         "an edited card keeps its check"
     );
+    assert_eq!(
+        m["cards"][1]["todo"], true,
+        "and its promise when the edit leaves it out"
+    );
 
     let note = ws
         .meeting("note", json!({"id": id, "text": "채용 공고 다음 달"}))
         .await;
     assert_eq!(note["note"]["text"], "채용 공고 다음 달");
     assert!(note["note"]["at"].as_i64().unwrap() >= started);
+    assert_eq!(note["note"]["card"], 1, "taken on the card at cur");
     let mark = ws.meeting("note", json!({"id": id})).await["note"].clone();
     assert_eq!(mark["text"], "", "a one-tap mark");
+    assert_eq!(mark["card"], 1);
+    let named = ws
+        .meeting("note", json!({"id": id, "text": "첫 카드 때", "card": 0}))
+        .await["note"]
+        .clone();
+    assert_eq!(named["card"], 0, "the card the app names");
+    ws.meeting("note_rm", json!({"id": id, "note_id": named["id"]}))
+        .await;
+    assert_eq!(
+        ws.meeting_err("note", json!({"id": id, "card": 3})).await,
+        -32602,
+        "no such card"
+    );
     let wrong = ws
         .meeting("note", json!({"id": id, "text": "잘못 누름"}))
         .await["note"]
@@ -4191,21 +4215,33 @@ async fn a_meeting_runs_from_start_to_wrap_up() {
         .await;
     let notes = ws.meeting("get", json!({"id": id})).await["notes"].clone();
     assert_eq!(notes.as_array().unwrap().len(), 3, "{notes}");
+    assert_eq!(notes[1]["card"], 1, "the card is stored: {notes}");
 
     let ended = ws.meeting("end", json!({"id": id})).await;
     assert_eq!(ended["phase"], "wrap");
     assert!(ended["ended"].as_i64().unwrap() >= started);
     let wrap = &ended["wrap"];
     let summary = wrap["summary"].as_array().unwrap();
-    assert_eq!(summary.len(), 2, "the marks are left out: {wrap}");
+    assert_eq!(summary.len(), 3, "{wrap}");
     assert!(
-        summary[0].as_str().unwrap().ends_with("채용 공고 다음 달"),
+        summary[0]
+            .as_str()
+            .unwrap()
+            .ends_with("분 · 채용 공고 다음 달"),
         "{wrap}"
+    );
+    assert!(
+        (summary[1].as_str().unwrap()).ends_with("분 · ★ 표시 · 포트폴리오 링크 보내기"),
+        "a mark keeps the card it was taken on: {wrap}"
     );
     let actions: Vec<&str> = (wrap["actions"].as_array().unwrap().iter())
         .map(|a| a["text"].as_str().unwrap())
         .collect();
-    assert_eq!(actions, ["포트폴리오 링크 보내기", "이력서 보내기"]);
+    assert_eq!(
+        actions,
+        ["포트폴리오 링크 보내기", "이력서 보내기"],
+        "the promise card and the 할 일 note, not the card that only says 연락"
+    );
     assert_eq!(wrap["draft"]["to"], "");
     assert_eq!(wrap["draft"]["subject"], "김OO님, 오늘 감사했습니다");
     assert!(wrap["draft"]["body"]

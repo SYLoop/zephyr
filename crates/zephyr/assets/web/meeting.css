@@ -27,7 +27,7 @@
   font-family: "Pretendard Variable", Pretendard, "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif;
   font-size: 14px;
   line-height: 1.5;
-  padding: 12px;
+  padding: 12px 12px 96px; /* room below for the toast, so it never sits on the last rows */
 }
 #meeting * { transition: none !important; animation: none !important; }
 #meeting :focus-visible, #mz-toast :focus-visible { outline: 3px solid var(--m-focus); outline-offset: 2px; }
@@ -89,6 +89,11 @@
 .mz-pill.assist { color: #d6d8ff; background: rgba(40, 44, 110, 0.9); border-color: var(--m-practice); }
 .mz-pill.accom { color: var(--m-accom-text); background: rgba(10, 56, 26, 0.92); border-color: var(--m-accom); }
 .mz-pill.consent, .mz-badge.consent { color: var(--m-consent); border-color: var(--m-consent); background: transparent; }
+/* Interview and coding: nothing listens, said in a neutral grey. */
+.mz-pill.off { color: var(--m-sub); border-color: #636366; background: transparent; font-weight: 500; }
+.mz-nowrap { white-space: nowrap; }
+.mz-hint-inline { margin: 0; font-size: 14px; color: #ffd60a; word-break: keep-all; }
+#meeting .mz-todo { min-height: 36px; padding: 0 12px; font-size: 13px; }
 
 /* The island */
 .mz-island { background: rgba(0, 0, 0, 0.92); border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 30px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45); }
@@ -99,7 +104,7 @@
 .mz-badge.real.accom { border-color: var(--m-accom); }
 .mz-now { flex: 1 1 140px; min-width: 0; font-size: 15px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mz-time { flex: none; font-size: 13px; font-weight: 500; color: var(--m-sub); font-variant-numeric: tabular-nums; }
-.mz-controls { display: flex; gap: 8px; align-items: center; margin-left: auto; }
+.mz-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-left: auto; }
 .mz-hintbox { margin: 0 8px; border-top: 1px solid rgba(84, 84, 88, 0.65); padding: 12px 10px 8px; display: flex; flex-direction: column; gap: 6px; }
 .mz-hintlabel { font-size: 12px; font-weight: 500; color: var(--m-sub); display: flex; gap: 8px; align-items: center; }
 .mz-dots { display: flex; gap: 4px; }
@@ -134,11 +139,13 @@
 .mz-who.ai { border-style: dashed; }
 
 /* The widget overlay: the page behind is dimmed 35%. */
-.mz-dim { position: fixed; inset: 0; z-index: 3; background: rgba(0, 0, 0, 0.35); overflow-y: auto; padding: 12px; }
+/* The overlay's surfaces are opaque, so nothing behind them reads through at a narrow width. */
+.mz-dim { position: fixed; inset: 0; z-index: 3; background: rgba(0, 0, 0, 0.72); overflow-y: auto; padding: 12px 12px 96px; }
 .mz-layer { max-width: 560px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
 .mz-wbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px; border-radius: 30px;
-  background: rgba(44, 44, 48, 0.62); -webkit-backdrop-filter: blur(30px) saturate(1.8); backdrop-filter: blur(30px) saturate(1.8);
-  border: 1px solid rgba(255, 255, 255, 0.14); }
+  background: #2c2c30; border: 1px solid rgba(255, 255, 255, 0.14); }
+.mz-layer .mz-panel { background: #1e1e20; }
+.mz-layer .mz-labels { background: var(--m-bg); border-radius: 16px; padding: 6px; }
 .mz-wbar .mz-sep { flex: 1; }
 
 /* Prep and wrap */
@@ -163,8 +170,8 @@
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3); display: flex; align-items: center; gap: 8px;
   font-family: "Pretendard Variable", Pretendard, "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif; }
 #mz-toast:empty { display: none; }
-#mz-toast span { padding: 4px 10px 4px 0; }
-#mz-toast button { min-height: 44px; border: 0; border-radius: 22px; background: rgba(118, 118, 128, 0.4); color: #f5f5f7; font-weight: 600; padding: 0 14px; }
+#mz-toast span { padding: 4px 10px 4px 0; word-break: keep-all; overflow-wrap: break-word; }
+#mz-toast button { flex: none; white-space: nowrap; min-height: 44px; border: 0; border-radius: 22px; background: rgba(118, 118, 128, 0.4); color: #f5f5f7; font-weight: 600; padding: 0 14px; }
 
 /* The phone remote: the hint in the top third, 막혔어 in the thumb zone. */
 .mz-root.phone { max-width: none; min-height: calc(100vh - 140px); gap: 10px; }

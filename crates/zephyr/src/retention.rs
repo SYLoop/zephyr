@@ -577,7 +577,7 @@ mod tests {
         let meeting = |made: i64, started: Option<i64>, ended: Option<i64>| {
             let p = serde_json::json!({"title": "t", "kind": "chat", "cards": [{"text": "c"}]});
             let id = call("save", p, made)["id"].as_i64().unwrap();
-            store.add_meeting_note(id, made, "n").unwrap();
+            store.add_meeting_note(id, made, "n", None).unwrap();
             if let Some(at) = started {
                 call("start", serde_json::json!({"id": id}), at);
             }

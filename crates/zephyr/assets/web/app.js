@@ -1181,6 +1181,11 @@
   const LABEL_ASSIST = "연습 모드 · 답·힌트 켜짐 · 같이 보는 사람에게도 보여요";
   const LABEL_ACCOM = "편의 지원 모드 · 감독관 허락 · 답·힌트 없음";
   const CONSENT = "○ 내 메모만";
+  const LISTEN_OFF = "○ 듣기 꺼짐";
+  const ACCOM_OFF = "편의 지원 모드 · 감독관이 허락했을 때만 켜세요";
+  const ASSIST_OFF = "답·힌트 꺼짐";
+  const TITLE_WORD = { chat: "커피챗", interview: "면접", coding: "코딩테스트" };
+  const MARK_GAP_MS = 1500;
   const NO_ASSIST_IN_REAL = "실전에서는 답·힌트를 켤 수 없어요.";
   const NO_ACCOM_IN_PRACTICE = "편의 지원은 실전용이에요. 연습에서는 답·힌트 스위치를 써요.";
   const FADE_MS = 20000;
@@ -1201,6 +1206,12 @@
     overlay: false,
     open: { list: true, memo: true, consent: false },
     pinned: { list: false, memo: false, consent: false },
+    pinFor: null, // pins belong to one meeting
+    want: null, // a meeting id from the address (#meeting/12), opened once connected
+    lastMark: 0,
+    adding: false, // the one-line card input of an interview with no cards
+    addText: "",
+    nameHint: false,
     memoText: "",
     readAid: false,
     phone: matchMedia("(pointer: coarse)").matches,
@@ -1217,6 +1228,39 @@
 
   const now = () => Math.floor(Date.now() / 1000);
   const hhmm = (unix) => new Date(unix * 1000).toTimeString().slice(0, 5);
+
+  // "12월 11일 (금) 오후 5:03"; `noTime` leaves the time out.
+  function kdate(unix, noTime) {
+    const t = new Date(unix * 1000);
+    const day = (t.getMonth() + 1) + "월 " + t.getDate() + "일 (" + "일월화수목금토"[t.getDay()] + ")";
+    if (noTime) return day;
+    const h = t.getHours();
+    return day + " " + (h < 12 ? "오전 " : "오후 ") + (h % 12 || 12) + ":" + String(t.getMinutes()).padStart(2, "0");
+  }
+
+  // 와 after a vowel, 과 after a final consonant (받침); 와 for anything not Hangul.
+  function wa(word) {
+    const c = String(word || "").trim().slice(-1).charCodeAt(0) - 0xac00;
+    return c >= 0 && c < 11172 && c % 28 !== 0 ? "과" : "와";
+  }
+
+  // A long label wraps only at its " · ": each part keeps to one line.
+  function parts(text) {
+    const out = [];
+    String(text).split(" · ").forEach((part, i) => {
+      if (i) out.push(document.createTextNode(" · "));
+      out.push(el("span", "mz-nowrap", part));
+    });
+    return out;
+  }
+
+  // The open meeting lives in the address (#meeting/12), so a reload comes back to it.
+  function syncHash() {
+    const root = $("meeting");
+    const want = meet.m && meet.m.id && root && !root.hidden ? "#meeting/" + meet.m.id : "";
+    if (meet.want && !want) return; // still opening the one the address named
+    if (location.hash !== want) history.replaceState(null, "", want || location.pathname + location.search);
+  }
 
   function flags(m) {
     const chat = m.kind === "chat";
@@ -1352,6 +1396,7 @@
     meet.times = [];
     const box = el("div", "mz-root" + (meet.phone && meet.m && meet.m.phase === "live" ? " phone" : ""));
     const m = meet.m;
+    syncHash();
     if (!m) drawList(box);
     else if (m.phase === "prep") drawPrep(box, m);
     else if (m.phase === "live") drawLive(box, m);
@@ -1368,9 +1413,16 @@
   // Rules 3 and 6: shown whatever else is on screen, until switched off.
   function labels(m) {
     const row = el("div", "mz-labels");
-    if (m.assist) row.append(el("span", "mz-pill assist", LABEL_ASSIST));
-    if (m.accom) row.append(el("span", "mz-pill accom", LABEL_ACCOM));
-    if (m.kind !== "chat") row.append(el("span", "mz-pill consent", CONSENT));
+    const pill = (cls, text) => {
+      const p = el("span", "mz-pill " + cls);
+      p.append(...parts(text));
+      return p;
+    };
+    if (m.assist) row.append(pill("assist", LABEL_ASSIST));
+    if (m.accom) row.append(pill("accom", LABEL_ACCOM));
+    // Chat says "내 메모만" on its badge; here a neutral note that nothing listens, never a
+    // colour that reads against "답·힌트 켜짐" or "편의 지원 모드".
+    if (m.kind !== "chat") row.append(pill("off", LISTEN_OFF));
     return row;
   }
 
@@ -1422,7 +1474,7 @@
       const b = mbtn("", "mz-rowbtn", () => openMeeting(it.id), { k: "m" + it.id });
       b.append(el("span", "mz-card-title mz-grow", it.title || KIND[it.kind]));
       const play = it.play === "real" ? " · 실전" : it.play === "practice" ? " · 연습" : "";
-      b.append(el("span", "mz-sub", KIND[it.kind] + play + " · " + PHASE[it.phase] + " · " + clock(it.started || it.created)));
+      b.append(el("span", "mz-sub", KIND[it.kind] + play + " · " + PHASE[it.phase] + " · " + kdate(it.started || it.created)));
       li.append(b);
       rows.append(li);
     }
@@ -1453,6 +1505,12 @@
     meet.breaks = Math.floor(elapsed(m) / BREAK_SECS);
     meet.d = null;
     meet.step = 1;
+    meet.adding = false;
+    meet.addText = "";
+    if (meet.pinFor !== m.id) {
+      meet.pinFor = m.id;
+      meet.pinned = { list: false, memo: false, consent: false };
+    }
     if (m.phase === "prep") startDraft(m);
     mrender();
   }
@@ -1466,8 +1524,9 @@
 
   function newMeeting() {
     meet.m = null;
-    meet.d = { id: null, kind: null, play: null, title: "", person: "", purpose: "", lang: "ko", minutes: 30, cards: [], problem_id: null, titleTouched: false };
+    meet.d = { id: null, kind: null, play: null, title: "", person: "", purpose: "", lang: "ko", minutes: 30, cards: [], problem_id: null, created: now() };
     meet.step = 0;
+    meet.nameHint = false;
     meet.confirmDel = false;
     drawPrepAlone();
   }
@@ -1475,12 +1534,16 @@
   // ---- meeting: prep, one question a screen ----
 
   function startDraft(m) {
-    meet.d = {
-      id: m.id, kind: m.kind, play: m.play, title: m.title || "", person: m.person || "", purpose: m.purpose || "",
+    const d = {
+      id: m.id, kind: m.kind, play: m.play, title: "", person: m.person || "", purpose: m.purpose || "",
       lang: m.lang || "ko", minutes: m.minutes || 30,
-      cards: (m.cards || []).map((c) => ({ id: c.id, text: c.text, who: c.who || "me", kw: c.kw || "" })),
-      problem_id: m.problem ? m.problem.id : null, titleTouched: true,
+      cards: (m.cards || []).map(draftCard),
+      problem_id: m.problem ? m.problem.id : null, created: m.created || now(),
     };
+    // `title` holds only what the user typed; a title made for them stays made.
+    if (m.title && m.title !== autoTitle(d)) d.title = m.title;
+    meet.d = d;
+    meet.nameHint = false;
     meet.step = Math.min(meet.step || 1, prepSteps(meet.d.kind).length - 1);
   }
 
@@ -1491,14 +1554,21 @@
     return ["kind"];
   }
 
+  const draftCard = (c) => ({ id: c.id, text: c.text, who: c.who || "me", kw: c.kw || "", todo: !!c.todo });
+
+  // The title made when none is typed: "<person> <kind>", or the kind and the day. A typed
+  // title is never added to.
   function autoTitle(d) {
+    const word = TITLE_WORD[d.kind] || "회의";
     if (d.kind === "coding") {
       const p = (meet.problems || []).find((x) => x.id === d.problem_id);
-      return (p ? p.title + " · " : "") + "코딩테스트";
+      if (p) return p.title + " · " + word;
     }
-    const word = d.kind === "chat" ? "커피챗" : "면접";
-    return d.person ? d.person + " " + word : word;
+    const person = (d.person || "").trim();
+    return person ? person + " " + word : word + " " + kdate(d.created || now(), true);
   }
+
+  const titleOf = (d) => d.title.trim() || autoTitle(d);
 
   // Before the meeting has a row, the prep draws without one.
   function drawPrepAlone() {
@@ -1543,6 +1613,11 @@
         input("text", d.person, d.kind === "chat" ? "예: 김OO" : "예: OO회사 1차", (v) => { d.person = v; }, { max: 80, k: "person" })));
       sheet.append(field(d.kind === "chat" ? "이번 목적 한 줄" : "지원한 자리 한 줄",
         input("text", d.purpose, d.kind === "chat" ? "예: 추천 부탁하기" : "예: 백엔드 개발자", (v) => { d.purpose = v; }, { max: 200, k: "purpose" })));
+      if (meet.nameHint) {
+        const note = el("p", "mz-hint-inline", "이름이 비어 있어요. 이대로면 제목이 「" + autoTitle(d) + "」이 돼요. 괜찮으면 다음을 한 번 더 눌러요.");
+        note.setAttribute("role", "alert");
+        sheet.append(note);
+      }
     } else if (at === "problem") {
       q.textContent = "어떤 문제로 할까요?";
       if (!meet.problems) {
@@ -1590,7 +1665,8 @@
     } else if (at === "start") {
       q.textContent = "이대로 시작할까요?";
       const facts = el("ul", "mz-facts");
-      for (const [k, v] of [["상대", d.person || "적지 않음"], ["목적", d.purpose || "적지 않음"], ["길이", d.minutes + "분"], ["큐카드", d.cards.filter((c) => c.text.trim()).length + "장"]]) {
+      const said = d.cards.filter((c) => c.text.trim());
+      for (const [k, v] of [["상대", d.person || "적지 않음"], ["목적", d.purpose || "적지 않음"], ["길이", d.minutes + "분"], ["큐카드", said.length + "장" + (said.some((c) => c.todo) ? " · 약속 " + said.filter((c) => c.todo).length + "개" : "")]]) {
         const li = el("li");
         li.append(el("span", "mz-sub", k), el("span", "", v));
         facts.append(li);
@@ -1609,25 +1685,27 @@
     const last = meet.step === steps.length - 1 && at !== "kind";
     if (at !== "kind") {
       const ok = at !== "problem" || !!d.problem_id;
-      foot.append(mbtn(last ? "시작" : "다음", "mz-primary", last ? startMeeting : nextStep, { disabled: !ok, k: "next" }));
+      foot.append(mbtn(last ? "시작" : "다음", "mz-primary", last ? startMeeting : () => nextStep(at), { disabled: !ok, k: "next" }));
     }
     sheet.append(foot);
     box.append(sheet);
     if (m) box.append(deleteRow());
   }
 
+  // Empty means the made title, shown as the placeholder.
   function titleField(d) {
-    if (!d.titleTouched && !d.title) d.title = autoTitle(d);
-    return field("제목", input("text", d.title, autoTitle(d), (v) => { d.title = v; d.titleTouched = true; }, { max: 80, k: "title" }));
+    return field("제목 (비우면 「" + autoTitle(d) + "」)", input("text", d.title, autoTitle(d), (v) => { d.title = v; }, { max: 80, k: "title" }));
   }
 
   function drawCardsStep(sheet, q, d) {
     const max = d.kind === "interview" ? 8 : 20;
-    q.textContent = d.kind === "chat" ? (d.person ? d.person + "와 할 말" : "할 말") : d.kind === "interview" ? "내 이야기 카드" : "내 메모 (안 써도 돼요)";
+    const person = d.person.trim();
+    q.textContent = d.kind === "chat" ? (person ? person + wa(person) + " 할 말" : "할 말") : d.kind === "interview" ? "내 이야기 카드" : "내 메모 (안 써도 돼요)";
     sheet.append(el("p", "mz-sub", d.kind === "interview"
       ? "내 이야기를 짧게 적어 두면 연습에서 쓰고, 실전에서는 이 메모만 보여요."
       : d.kind === "chat" ? "막혔어를 누르면 지금 차례 줄이 바로 보여요." : "실전 편의 지원이나 연습 때 문제 옆에 보여요."));
-    sheet.append(el("p", "mz-sub", "[나]는 내가 쓴 줄이에요. AI는 내 줄을 고치지 않아요. 지금은 모두 [나]예요."));
+    sheet.append(el("p", "mz-sub", "AI가 쓴 줄엔 [AI]가 붙어요. 지금은 모두 내가 쓴 줄이에요."));
+    if (d.kind === "chat") sheet.append(el("p", "mz-sub", "약속을 누른 줄은 끝나고 정리의 할 일에 들어가요."));
     const list = el("ol", "mz-rows");
     d.cards.forEach((card, i) => {
       const li = el("li", "mz-cardrow");
@@ -1638,12 +1716,17 @@
       // AI never edits my lines: a [나] line is the user's own; an [AI] line may be changed by them.
       const kw = input("text", card.kw, "굵게 볼 말 (선택)", (v) => { card.kw = v; }, { max: 200, k: "kw-" + i, aria: "카드 " + (i + 1) + " 핵심어" });
       kw.classList.add("mz-kw-in");
-      li.append(tag, text, kw, mbtn("", "mz-icon", () => { d.cards.splice(i, 1); redrawPrep(); }, { icon: "trash", aria: "카드 " + (i + 1) + " 지우기", k: "cdel-" + i }));
+      li.append(tag, text, kw);
+      if (d.kind === "chat") {
+        li.append(mbtn(card.todo ? "✓ 약속" : "약속", "mz-cap mz-todo", () => { card.todo = !card.todo; redrawPrep(); },
+          { pressed: !!card.todo, aria: "카드 " + (i + 1) + " 약속 · 정리의 할 일에 넣기", k: "todo-" + i }));
+      }
+      li.append(mbtn("", "mz-icon", () => { d.cards.splice(i, 1); redrawPrep(); }, { icon: "trash", aria: "카드 " + (i + 1) + " 지우기", k: "cdel-" + i }));
       list.append(li);
     });
     sheet.append(list);
     sheet.append(mbtn("+ 한 줄 추가", "", () => {
-      d.cards.push({ text: "", who: "me", kw: "" });
+      d.cards.push({ text: "", who: "me", kw: "", todo: false });
       redrawPrep();
       const again = $("meeting").querySelector('[data-k="card-' + (d.cards.length - 1) + '"]');
       if (again) again.focus();
@@ -1666,9 +1749,10 @@
     }
     sheet.append(group);
     if (m && m.play === "practice") {
-      sheet.append(mswitch("답·힌트 보기", m.assist, "wide", () => setAssist(!m.assist), "assist-prep", '켜면 "답·힌트 켜짐"이 화면에 계속 보여요'));
+      sheet.append(mswitch(m.assist ? LABEL_ASSIST : ASSIST_OFF, m.assist, "wide", () => setAssist(!m.assist), "assist-prep",
+        m.assist ? "끄면 라벨도 사라져요" : '켜면 "답·힌트 켜짐"이 화면에 계속 보여요'));
     } else if (m && m.play === "real") {
-      sheet.append(mswitch("편의 지원 · 감독관 허락 받음", m.accom, "wide accom", () => setAccom(!m.accom), "accom-prep",
+      sheet.append(mswitch(m.accom ? LABEL_ACCOM : ACCOM_OFF, m.accom, "wide accom", () => setAccom(!m.accom), "accom-prep",
         iv ? "시간, 내 메모, 어디까지 했지, 쉬는 알림. 답·힌트는 없어요." : "시간, 쉬는 알림, 메모, 어디까지 했지, 읽기 도움, 요구사항 나누기. 답·힌트는 없어요."));
     }
     sheet.append(titleField(d));
@@ -1691,21 +1775,19 @@
     if (d.kind !== kind) {
       d.kind = kind;
       d.play = kind === "chat" ? null : d.play || "practice";
-      if (!d.titleTouched) d.title = "";
     }
     if (kind === "coding" && !meet.problems) loadProblems();
-    nextStep();
+    nextStep("kind");
   }
 
   // Saves the draft (a new row the first time), then moves on.
   async function savePrep() {
     const d = meet.d;
-    if (!d.titleTouched || !d.title.trim()) d.title = autoTitle(d);
     const params = {
-      title: d.title.trim().slice(0, 80), kind: d.kind, person: d.person.trim(), purpose: d.purpose.trim(),
+      title: titleOf(d).slice(0, 80), kind: d.kind, person: d.person.trim(), purpose: d.purpose.trim(),
       lang: d.lang, minutes: d.minutes,
       cards: d.cards.filter((c) => c.text.trim()).map((c) => {
-        const card = { text: c.text.trim(), who: c.who || "me" };
+        const card = { text: c.text.trim(), who: c.who || "me", todo: !!c.todo };
         if (c.kw && c.kw.trim() && c.text.includes(c.kw.trim())) card.kw = c.kw.trim();
         if (c.id) card.id = c.id;
         return card;
@@ -1719,14 +1801,23 @@
     d.play = m.play;
     // Keep ids so a later save edits the same cards.
     const saved = m.cards || [];
-    d.cards = saved.map((c) => ({ id: c.id, text: c.text, who: c.who || "me", kw: c.kw || "" }));
+    d.cards = saved.map(draftCard);
     meet.m = m;
     return m;
   }
 
-  async function nextStep() {
+  async function nextStep(at) {
     const d = meet.d;
     if (!d.kind) return;
+    // No name and no title: say what the title will be once, rather than pass in silence.
+    if (at === "who" && !d.person.trim() && !d.title.trim() && !meet.nameHint) {
+      meet.nameHint = true;
+      redrawPrep();
+      const box = $("meeting").querySelector('[data-k="person"]');
+      if (box) box.focus();
+      return;
+    }
+    meet.nameHint = false;
     try {
       await savePrep();
     } catch (error) {
@@ -1820,10 +1911,10 @@
 
   function chipDefs(m) {
     const f = flags(m);
-    if (f.chat) return [["next", "다음 말"], ["recall", "어디까지 했지 · 내 메모"]];
+    if (f.chat) return [["next", "지금 할 말"], ["recall", "어디까지 했지 · 내 메모"]];
     if (f.iv && f.real) return f.accom ? [["own", "지금 메모"], ["recall", "어디까지 했지"]] : [["own", "지금 메모"], ["nextnote", "다음 메모"]];
     if (f.code && f.real) return f.accom ? [["recall", "어디까지 했지"], ["rest", "쉬어 가기"]] : [];
-    if (f.ladder) return [["next", meet.rung >= 3 ? "끝까지 봤어요" : meet.rung === 2 ? "다음 단계 · 답" : "다음 단계 · 힌트"], ["recall", "어디까지 했지"]];
+    if (f.ladder) return [["next", meet.rung === 2 ? "다음 단계 · 답" : "다음 단계 · 힌트"], ["recall", "어디까지 했지"]];
     if (f.code) return [["enable", "답·힌트 켜기"], ["recall", "어디까지 했지"]];
     return [["next", "내 이야기"], ["recall", "어디까지 했지"]];
   }
@@ -1865,7 +1956,7 @@
   function ownNote(m, i) {
     const cards = m.cards || [];
     const card = cards[i];
-    if (!card) return hint("own", "내 메모", { pre: "", kw: "준비한 메모가 없어요", post: "" }, "준비에서 내 이야기 카드를 적어 두면 여기 보여요");
+    if (!card) return hint("own", "내 메모", { pre: "", kw: "준비한 메모가 없어요", post: "" }, "메모 추가로 한 줄 적어 두면 여기 보여요");
     return hint("own", "내가 쓴 메모 " + (i + 1) + "/" + cards.length, split(card.text, card.kw), "출처: 내가 쓴 메모 · AI 없음");
   }
 
@@ -1882,7 +1973,7 @@
           { pre: p.title + " · 요구사항 " + (m.reqs_done || []).length + "/" + (p.reqs || []).length + " · ", kw: min, post: " 지남" },
           "근거: 내가 체크한 요구사항 · 풀이 힌트 없음");
       }
-      return hint("cue", "어디까지 했지", { pre: p.title + " · 연 단계 " + meet.rung + "/3 · ", kw: min, post: " 지남" },
+      return hint("cue", "어디까지 했지", { pre: p.title + " · 열어 본 힌트 " + meet.rung + "/3단계 · ", kw: min, post: " 지남" },
         said ? "근거: 내 메모 " + hhmm(said.at) : "근거: 시작 시각과 연 단계");
     }
     if (f.iv) {
@@ -1997,6 +2088,14 @@
     if (!m || m.phase !== "live") return;
     const f = flags(m);
     if (f.timerOnly) return;
+    // With nothing open, 막혔어 always shows the line for now (the current card or note); the
+    // chip picked last counts only while its hint is open.
+    if (!meet.hint) {
+      meet.chip = defaultChip(m);
+      if (f.ladder) chip("next");
+      else showHint(makeHint(m, meet.chip), false);
+      return;
+    }
     if (f.ladder) {
       chip("next");
       return;
@@ -2079,10 +2178,28 @@
     const row = el("div", "mz-chips");
     for (const [id, label] of chipDefs(m)) {
       const done = id === "next" && flags(m).ladder && meet.rung >= 3 && meet.hint && meet.hint.src === "ladder";
-      row.append(mbtn(label, "mz-cap", () => chip(id), { pressed: meet.chip === id && !!meet.hint, disabled: done, k: "chip-" + id }));
+      if (done) row.append(...lastRung());
+      else row.append(mbtn(label, "mz-cap", () => chip(id), { pressed: meet.chip === id && !!meet.hint, k: "chip-" + id }));
     }
+    const next = nextItemButton(m);
+    if (next) row.append(next);
     if (withClose && meet.hint) row.append(mbtn("닫기", "mz-cap mz-quiet mz-close", () => { closeHint(); mrender(); }, { k: "hint-close" }));
     return row;
+  }
+
+  // The ladder's end: plain words, and a way back to its first rung.
+  function lastRung() {
+    return [el("span", "mz-sub mz-nowrap", "마지막 단계예요"),
+      mbtn("처음부터", "mz-cap", () => { meet.rung = 0; openRung(1); }, { k: "rung-restart" })];
+  }
+
+  // "다음 항목 ›": ticks the card on now and moves `cur` on (chat and interview with cards).
+  function nextItemButton(m) {
+    const f = flags(m);
+    const cards = m.cards || [];
+    if (!(f.chat || f.iv) || !cards.length) return null;
+    const end = f.chat ? chatCur(m) < 0 : m.cur >= cards.length - 1;
+    return mbtn("다음 항목 ›", "mz-cap", nextCue, { disabled: end, k: "next-item" });
   }
 
   function stuckButton(cls) {
@@ -2106,8 +2223,8 @@
     const bar = el("div", "mz-bar");
     bar.append(badge(m), el("span", "mz-now", islandNow(m)), timeNode(m));
     const controls = el("div", "mz-controls");
-    if (f.practice) controls.append(mswitch("답·힌트", m.assist, "", () => setAssist(!m.assist), "assist"));
-    if (f.real) controls.append(mswitch("편의 지원", m.accom, "accom", () => setAccom(!m.accom), "accom"));
+    if (f.practice) controls.append(mswitch(m.assist ? "답·힌트 켜짐" : ASSIST_OFF, m.assist, "", () => setAssist(!m.assist), "assist"));
+    if (f.real) controls.append(mswitch(m.accom ? "편의 지원 켜짐" : "편의 지원 꺼짐", m.accom, "accom", () => setAccom(!m.accom), "accom"));
     if (widgetItems(m).length) {
       controls.append(mbtn("", "mz-icon", toggleOverlay, { icon: "grid", aria: "위젯 열기 (Alt+Shift+G)", pressed: meet.overlay, keys: "Alt+Shift+G", k: "widgets" }));
     }
@@ -2115,6 +2232,8 @@
     bar.append(controls);
     island.append(bar, hintBlock(m, false));
     if (meet.hint) island.append(chipsRow(m, true));
+    const add = addCardRow(m);
+    if (add) island.append(add);
     box.append(island);
 
     // Pinned panels stay when the widgets are closed (while open, they are in the overlay).
@@ -2123,6 +2242,8 @@
     if (!f.timerOnly) {
       const quick = el("div", "mz-quick");
       quick.append(mbtn("지금 표시", "mz-cap", markNow, { icon: "clock", k: "mark" }));
+      const next = meet.hint ? null : nextItemButton(m);
+      if (next) quick.append(next);
       quick.append(el("span", "mz-grow"));
       quick.append(mbtn(endLabel(m), "mz-cap mz-quiet", endMeeting, { k: "end2" }));
       box.append(quick);
@@ -2133,12 +2254,14 @@
   function drawPhone(box, m, f) {
     const top = el("div", "mz-ptop");
     top.append(badge(m));
-    if (f.practice) top.append(mswitch("답·힌트", m.assist, "", () => setAssist(!m.assist), "assist"));
-    if (f.real) top.append(mswitch("편의 지원", m.accom, "accom", () => setAccom(!m.accom), "accom"));
+    if (f.practice) top.append(mswitch(m.assist ? "답·힌트 켜짐" : ASSIST_OFF, m.assist, "", () => setAssist(!m.assist), "assist"));
+    if (f.real) top.append(mswitch(m.accom ? "편의 지원 켜짐" : "편의 지원 꺼짐", m.accom, "accom", () => setAccom(!m.accom), "accom"));
     top.append(timeNode(m));
     box.append(top);
     box.append(hintBlock(m, true));
     if (!f.timerOnly) box.append(chipsRow(m, false));
+    const add = addCardRow(m);
+    if (add) box.append(add);
     box.append(el("div", "mz-spacer"));
     if (!f.timerOnly) box.append(stuckButton("mz-big"));
     const foot = el("div", "mz-pfoot");
@@ -2237,17 +2360,14 @@
       if (c.who === "ai") li.append(el("span", "mz-who ai", "[AI]"));
       list.append(li);
     });
-    if (!cards.length) body.append(el("p", "mz-sub", "준비한 카드가 없어요."));
+    if (!cards.length) {
+      body.append(el("p", "mz-sub", "준비한 카드가 없어요."));
+      if (f.iv && !meet.adding) body.append(mbtn("메모 추가", "", openAdd, { k: "add-card-p" }));
+    }
     body.append(list);
-    if (f.chat) {
-      body.append(mbtn("다음 항목", "", nextCue, { disabled: at < 0, k: "next-cue" }));
-    } else {
-      body.append(mbtn(f.real ? "다음 메모" : "다음 카드", "", async () => {
-        await mset({ cur: Math.min(cards.length - 1, m.cur + 1) }, "넘기지 못했어요.");
-        meet.rung = 0;
-        if (meet.hint) showHint(ownNote(meet.m, meet.m.cur), false);
-        else mrender();
-      }, { disabled: m.cur >= cards.length - 1, k: "next-card" }));
+    if (cards.length) {
+      const label = f.chat ? "다음 항목" : f.real ? "다음 메모" : "다음 카드";
+      body.append(mbtn(label, "", nextCue, { disabled: f.chat ? at < 0 : m.cur >= cards.length - 1, k: "next-cue" }));
     }
     if (f.iv && f.real) {
       body.append(el("p", "mz-sub", f.accom ? "편의 지원 · 쉬는 알림 20분마다. 미리 쓴 메모만 보여요. AI 없음, 듣지 않음."
@@ -2255,16 +2375,74 @@
     }
   }
 
+  // Ticks the card on now and moves on to the next one.
   async function nextCue() {
     const m = meet.m;
-    const at = chatCur(m);
+    const chat = m.kind === "chat";
+    const at = chat ? chatCur(m) : m.cur;
     const card = (m.cards || [])[at];
     if (!card) return;
+    if (!chat && at >= m.cards.length - 1) return;
     const cur = Math.min(at + 1, m.cards.length - 1);
     const got = await mset({ done: { card_id: card.id, on: true }, cur }, "넘기지 못했어요.");
     if (!got) return;
-    if (meet.hint && meet.hint.src === "cue") showHint(cardHint(got, chatCur(got)), false);
-    else mrender();
+    if (!chat) meet.rung = 0;
+    const h = meet.hint;
+    if (h && h.src === "cue" && chat) showHint(cardHint(got, chatCur(got)), false);
+    else if (h && (h.src === "own" || h.src === "ladder")) {
+      if (h.src === "ladder") closeHint();
+      showHint(ownNote(got, got.cur), false);
+    } else mrender();
+  }
+
+  // An interview with no cards: one line, added as a story card (allowed while live).
+  function addCardRow(m) {
+    const f = flags(m);
+    if (!f.iv || (m.cards || []).length || m.phase !== "live") return null;
+    const row = el("div", "mz-chips");
+    if (!meet.adding) {
+      row.append(mbtn("메모 추가", "mz-cap", openAdd, { k: "add-card" }));
+      return row;
+    }
+    const text = input("text", meet.addText, "예: 결제 장애, 3일 만에 복구", (v) => { meet.addText = v; }, { max: 200, k: "add-text", aria: "내 메모 한 줄" });
+    text.classList.add("mz-grow");
+    text.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.isComposing) {
+        event.preventDefault();
+        addCard();
+      } else if (event.key === "Escape") {
+        meet.adding = false;
+        mrender();
+      }
+    });
+    row.append(text, mbtn("저장", "mz-cap", addCard, { k: "add-save" }), mbtn("취소", "mz-cap mz-quiet", () => { meet.adding = false; mrender(); }, { k: "add-no" }));
+    return row;
+  }
+
+  function openAdd() {
+    meet.adding = true;
+    meet.overlay = false;
+    mrender();
+    const box = $("meeting").querySelector('[data-k="add-text"]');
+    if (box) box.focus();
+  }
+
+  async function addCard() {
+    const m = meet.m;
+    const text = meet.addText.trim();
+    if (!text) return;
+    const cards = (m.cards || []).map((c) => ({ id: c.id, text: c.text, who: c.who, kw: c.kw || "", todo: !!c.todo }));
+    cards.push({ text, who: "me" });
+    try {
+      const got = await rpc("zephyr.meeting_save", { id: m.id, cards });
+      meet.m = got;
+      meet.adding = false;
+      meet.addText = "";
+      showHint(ownNote(got, got.cur), false);
+      toast("메모를 넣었어요.");
+    } catch (error) {
+      failed(error, "메모를 넣지 못했어요.");
+    }
   }
 
   function problemBody(body, m) {
@@ -2316,8 +2494,13 @@
         list.append(li);
       });
       body.append(list);
-      body.append(mbtn(m.assist ? "다음 단계 열기" : "답·힌트 켜기", "", () => chip(m.assist ? "next" : "enable"),
-        { disabled: m.assist && meet.rung >= 3, k: "rung-next" }));
+      if (m.assist && meet.rung >= 3) {
+        const end = el("div", "mz-row");
+        end.append(...lastRung());
+        body.append(end);
+      } else {
+        body.append(mbtn(m.assist ? "다음 단계 열기" : "답·힌트 켜기", "", () => chip(m.assist ? "next" : "enable"), { k: "rung-next" }));
+      }
       body.append(el("p", "mz-sub", "한 번에 한 단계씩 열려요."));
     } else {
       body.append(el("p", "mz-sub", "문제 글을 줄로 나눠 적기만 해요. 풀이는 없어요. 쉬는 알림은 20분마다."));
@@ -2367,7 +2550,7 @@
     const list = el("ul", "mz-list");
     for (const n of notes) {
       const li = el("li");
-      li.append(el("span", "mz-at", hhmm(n.at)), el("span", "mz-text", n.text || "★ 표시"));
+      li.append(el("span", "mz-at", hhmm(n.at)), el("span", "mz-text", n.text || "★ 표시" + markCard(m, n)));
       li.append(mbtn("", "mz-icon", () => removeNote(n.id), { icon: "trash", aria: hhmm(n.at) + " 메모 지우기", k: "note-rm-" + n.id }));
       list.append(li);
     }
@@ -2375,19 +2558,59 @@
     body.append(list);
   }
 
-  async function addNote(text) {
+  // " · <card>" for a mark taken on a card.
+  function markCard(m, n) {
+    const card = n.card !== null && n.card !== undefined ? (m.cards || [])[n.card] : null;
+    return card ? " · " + card.text : "";
+  }
+
+  // The card on screen now, which the note keeps.
+  function cardNow(m) {
+    const cards = m.cards || [];
+    if (!cards.length) return null;
+    const at = m.kind === "chat" ? chatCur(m) : Math.min(m.cur, cards.length - 1);
+    return at >= 0 ? at : null;
+  }
+
+  // Saves a note; the promise gives the note the daemon stored (its id is what undo removes).
+  function addNote(text) {
     const m = meet.m;
-    const got = await rpc("zephyr.meeting_note", text ? { id: m.id, text } : { id: m.id });
-    m.notes = (m.notes || []).concat([got.note]);
-    return got.note;
+    const params = { id: m.id };
+    if (text) params.text = text;
+    const card = m.phase === "live" ? cardNow(m) : null;
+    if (card !== null) params.card = card;
+    return rpc("zephyr.meeting_note", params).then((got) => {
+      // The meeting may have been read again meanwhile: add it to the one on screen.
+      const cur = meet.m;
+      if (cur && cur.id === m.id && !(cur.notes || []).some((n) => n.id === got.note.id)) {
+        cur.notes = (cur.notes || []).concat([got.note]);
+      }
+      return got.note;
+    });
+  }
+
+  // Undo waits for a save still on its way, then removes exactly the note it stored.
+  function undoOf(saving) {
+    return async () => {
+      const note = await saving.catch(() => null);
+      if (note) removeNote(note.id);
+    };
   }
 
   async function markNow() {
+    // A second tap within a moment is the same mark.
+    if (Date.now() - meet.lastMark < MARK_GAP_MS) {
+      toast("방금 표시했어요.");
+      return;
+    }
+    meet.lastMark = Date.now();
+    const saving = addNote("");
+    toast(hhmm(now()) + "에 표시했어요. 정리에서 보여요.", undoOf(saving));
     try {
-      const note = await addNote("");
+      await saving;
       mrender();
-      toast(hhmm(note.at) + "에 표시했어요. 나중에 정리에서 보여요.", () => removeNote(note.id));
     } catch (error) {
+      meet.lastMark = 0;
       failed(error, "표시하지 못했어요.");
     }
   }
@@ -2398,24 +2621,36 @@
       toast("지금 표시만 눌러도 돼요.");
       return;
     }
+    const saving = addNote(text);
+    meet.memoText = "";
+    toast("메모 저장됨 · " + hhmm(now()), undoOf(saving));
     try {
-      const note = await addNote(text);
-      meet.memoText = "";
+      await saving;
       mrender();
-      toast("메모 저장됨 · " + hhmm(note.at), () => removeNote(note.id));
     } catch (error) {
+      meet.memoText = meet.memoText || text;
+      mrender();
       failed(error, "메모를 저장하지 못했어요.");
     }
   }
 
   async function removeNote(noteId) {
-    const m = meet.m;
+    const id = meet.m && meet.m.id;
+    if (!id) return;
     try {
-      await rpc("zephyr.meeting_note_rm", { id: m.id, note_id: noteId });
-      m.notes = (m.notes || []).filter((n) => n.id !== noteId);
+      await rpc("zephyr.meeting_note_rm", { id, note_id: noteId });
+      const cur = meet.m;
+      if (cur && cur.id === id) cur.notes = (cur.notes || []).filter((n) => n.id !== noteId);
       toast("지웠어요.");
       mrender();
     } catch (error) {
+      // Already gone (a second undo) is what was asked.
+      if (error && error.code === -32000) {
+        const cur = meet.m;
+        if (cur && cur.id === id) cur.notes = (cur.notes || []).filter((n) => n.id !== noteId);
+        mrender();
+        return;
+      }
       failed(error, "지우지 못했어요.");
     }
   }
@@ -2629,10 +2864,10 @@
   }
 
   function wrapReview(sheet, m, w, f) {
-    const took = Math.round(elapsed(m) / 60);
+    const took = Math.floor(elapsed(m) / 60); // as the live timer counted it
     const facts = el("ul", "mz-facts");
     const rows = [["걸린 시간", took + "분 / " + m.minutes + "분"]];
-    if (f.practice) rows.push(["연 단계", (m.rungs || 0) + "/3"]);
+    if (f.practice) rows.push(["열어 본 힌트", (m.rungs || 0) + "/3단계"]);
     else rows.push(["답·힌트", "꺼져 있었어요"]);
     if (f.code && f.practice) rows.push(["답 코드", (m.rungs || 0) >= 3 ? "봤어요" : "안 봤어요"]);
     if (f.code && m.problem) rows.push(["요구사항 체크", (m.reqs_done || []).length + "/" + (m.problem.reqs || []).length]);
@@ -2723,6 +2958,15 @@
 
   // A reconnect reads the open meeting again (one client a meeting; no pushes in M0).
   function meetingOnline() {
+    if (meet.want) {
+      const id = meet.want;
+      showScreen("meeting");
+      openMeeting(id).then(() => {
+        meet.want = null;
+        syncHash();
+      });
+      return;
+    }
     if (meet.m && !$("meeting").hidden) loadMeeting();
   }
 
@@ -2738,6 +2982,8 @@
   function showScreen(name) {
     for (const screen of document.querySelectorAll(".screen")) screen.hidden = screen.id !== name;
     $("screens").hidden = true;
+    if (name !== "meeting") meet.want = null;
+    syncHash();
     if (loaders[name]) loaders[name]();
   }
 
@@ -2802,6 +3048,9 @@
     } else if (hash.startsWith("#held/")) {
       state.held = Number(hash.slice(6)) || null;
       history.replaceState(null, "", "/");
+    } else if (hash.startsWith("#meeting/")) {
+      // Kept in the address: opened again once connected.
+      meet.want = Number(hash.slice(9)) || null;
     }
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("/sw.js").catch(() => null);

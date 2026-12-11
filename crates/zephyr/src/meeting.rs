@@ -110,6 +110,8 @@ pub struct Card {
     pub done: bool,
     /// A bold keyword inside `text`, or "".
     pub kw: String,
+    /// A promise (약속): the wrap-up lists it as an action.
+    pub todo: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -118,6 +120,8 @@ pub struct Note {
     pub at: i64,
     /// "" is a one-tap mark.
     pub text: String,
+    /// The index of the card on screen when it was taken, if there were cards.
+    pub card: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -336,9 +340,23 @@ pub fn story_rung(card: &Card, n: i64) -> Rung {
 /// their cards and notes name, and for a chat a Korean thank-you draft.
 pub fn prefill(m: &Meeting) -> Wrap {
     let base = m.started.unwrap_or(m.created);
+    // Minutes are the floor of the seconds since the start, as the app's timer shows them. A
+    // mark says which card was on screen, so it keeps its context.
     let summary = (m.notes.iter())
-        .filter(|n| !n.text.trim().is_empty())
-        .map(|n| format!("{}분 · {}", ((n.at - base) / 60).max(0), n.text.trim()))
+        .map(|n| {
+            let min = ((n.at - base) / 60).max(0);
+            let text = n.text.trim();
+            if !text.is_empty() {
+                return format!("{min}분 · {text}");
+            }
+            let card = (n.card)
+                .and_then(|i| usize::try_from(i).ok())
+                .and_then(|i| m.cards.get(i));
+            match card {
+                Some(c) => format!("{min}분 · ★ 표시 · {}", c.text),
+                None => format!("{min}분 · ★ 표시"),
+            }
+        })
         .take(SUMMARY_MAX)
         .collect();
     let mut actions: Vec<Action> = vec![];
@@ -353,13 +371,8 @@ pub fn prefill(m: &Meeting) -> Wrap {
             });
         }
     };
-    for c in &m.cards {
-        if ["약속", "보내기", "연락"]
-            .iter()
-            .any(|w| c.text.contains(w))
-        {
-            add(&c.text);
-        }
+    for c in m.cards.iter().filter(|c| c.todo) {
+        add(&c.text);
     }
     for n in &m.notes {
         let t = n.text.trim();
@@ -461,10 +474,13 @@ impl Meeting {
                    "text": p.text, "reqs": p.reqs})
         });
         let cards: Vec<Value> = (self.cards.iter())
-            .map(|c| json!({"id": c.id, "text": c.text, "who": c.who, "done": c.done, "kw": c.kw}))
+            .map(|c| {
+                json!({"id": c.id, "text": c.text, "who": c.who, "done": c.done, "kw": c.kw,
+                       "todo": c.todo})
+            })
             .collect();
         let notes: Vec<Value> = (self.notes.iter())
-            .map(|n| json!({"id": n.id, "at": n.at, "text": n.text}))
+            .map(|n| json!({"id": n.id, "at": n.at, "text": n.text, "card": n.card}))
             .collect();
         json!({
             "id": self.id, "title": self.title, "kind": self.kind, "play": self.play,
@@ -609,8 +625,17 @@ pub fn handle_at(store: &Store, method: &str, p: &Value, now: i64) -> Result<Val
             if m.notes.len() >= NOTES_MAX {
                 return Err(bad(format!("at most {NOTES_MAX} notes")));
             }
-            let id = store.add_meeting_note(m.id, now, &text).map_err(db)?;
-            Ok(json!({"note": {"id": id, "at": now, "text": text}}))
+            // The card on screen: the one the app names, else `cur`, while live and with cards.
+            let card = match &p["card"] {
+                _ if m.phase != "live" || m.cards.is_empty() => None,
+                Value::Null => Some(m.cur),
+                v => match v.as_i64() {
+                    Some(i) if (0..m.cards.len() as i64).contains(&i) => Some(i),
+                    _ => return Err(bad("card is past the cards")),
+                },
+            };
+            let id = store.add_meeting_note(m.id, now, &text, card).map_err(db)?;
+            Ok(json!({"note": {"id": id, "at": now, "text": text, "card": card}}))
         }
         "zephyr.meeting_note_rm" => {
             let m = load(store, id_of(p, "id")?)?;
@@ -767,8 +792,9 @@ fn apply_cards(m: &mut Meeting, given: &Value) -> Result<(), Refusal> {
         if !body.contains(kw.as_str()) {
             return Err(bad("kw must be part of the card's text"));
         }
-        let (id, done) = match &c["id"] {
-            Value::Null => (0, false),
+        let todo = flag(c, "todo")?;
+        let (id, done, was) = match &c["id"] {
+            Value::Null => (0, false, false),
             v => {
                 let id = v
                     .as_i64()
@@ -777,7 +803,7 @@ fn apply_cards(m: &mut Meeting, given: &Value) -> Result<(), Refusal> {
                 if cards.iter().any(|c: &Card| c.id == id) {
                     return Err(bad("a card is listed twice"));
                 }
-                (id, old.done)
+                (id, old.done, old.todo)
             }
         };
         cards.push(Card {
@@ -786,6 +812,7 @@ fn apply_cards(m: &mut Meeting, given: &Value) -> Result<(), Refusal> {
             who: who.unwrap_or_else(|| "me".into()),
             done,
             kw,
+            todo: todo.unwrap_or(was),
         });
     }
     if m.phase == "live" && !(m.cards.iter()).all(|o| cards.iter().any(|c| c.id == o.id)) {
@@ -983,6 +1010,7 @@ mod tests {
             who: "me".into(),
             done: false,
             kw: kw.into(),
+            todo: false,
         }
     }
 
@@ -1064,26 +1092,32 @@ mod tests {
         let mut m = Meeting::new("chat", 0);
         m.person = "김OO".into();
         m.started = Some(600);
-        m.cards = vec![
-            card("근황: 팀 분위기", ""),
-            card("포트폴리오 링크 보내기", ""),
-        ];
-        let note = |at, text: &str| Note {
+        let promise = Card {
+            todo: true,
+            ..card("포트폴리오 링크 보내기", "")
+        };
+        // Only a card marked 약속 is an action, whatever its words.
+        m.cards = vec![card("근황: 다시 연락드릴게요", ""), promise];
+        let note = |at, text: &str, card| Note {
             id: 1,
             at,
             text: text.into(),
+            card,
         };
         m.notes = vec![
-            note(660, "채용 공고 다음 달"),
-            note(700, ""),
-            note(900, "할 일: 이력서 고치기"),
-            note(960, "→ 다음 주 다시 연락"),
+            note(660, "채용 공고 다음 달", Some(0)),
+            note(719, "", Some(1)),
+            note(720, "", None),
+            note(900, "할 일: 이력서 고치기", Some(1)),
+            note(960, "→ 다음 주 다시 연락", None),
         ];
         let w = prefill(&m);
         assert_eq!(
             w.summary,
             [
                 "1분 · 채용 공고 다음 달",
+                "1분 · ★ 표시 · 포트폴리오 링크 보내기",
+                "2분 · ★ 표시",
                 "5분 · 할 일: 이력서 고치기",
                 "6분 · → 다음 주 다시 연락"
             ]

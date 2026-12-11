@@ -1350,10 +1350,12 @@ impl Store {
                     wrap TEXT); -- JSON, from the end on
                  CREATE TABLE meeting_cards(id INTEGER PRIMARY KEY AUTOINCREMENT, meeting INTEGER NOT NULL,
                     pos INTEGER NOT NULL, text TEXT NOT NULL, who TEXT NOT NULL,
-                    done INTEGER NOT NULL, kw TEXT NOT NULL);
+                    done INTEGER NOT NULL, kw TEXT NOT NULL,
+                    todo INTEGER NOT NULL DEFAULT 0); -- a promise (약속)
                  CREATE INDEX meeting_cards_meeting ON meeting_cards(meeting);
                  CREATE TABLE meeting_notes(id INTEGER PRIMARY KEY AUTOINCREMENT, meeting INTEGER NOT NULL,
-                    at INTEGER NOT NULL, text TEXT NOT NULL);
+                    at INTEGER NOT NULL, text TEXT NOT NULL,
+                    card INTEGER); -- the index of the card on screen
                  CREATE INDEX meeting_notes_meeting ON meeting_notes(meeting);
                  PRAGMA user_version = 24;",
             )?;
@@ -3250,7 +3252,8 @@ impl Store {
             return Ok(None);
         };
         let mut stmt = self.db.prepare(
-            "SELECT id, text, who, done, kw FROM meeting_cards WHERE meeting = ?1 ORDER BY pos, id",
+            "SELECT id, text, who, done, kw, todo FROM meeting_cards WHERE meeting = ?1
+             ORDER BY pos, id",
         )?;
         let cards = stmt.query_map(params![id], |r| {
             Ok(MeetingCard {
@@ -3259,17 +3262,19 @@ impl Store {
                 who: r.get(2)?,
                 done: r.get(3)?,
                 kw: r.get(4)?,
+                todo: r.get(5)?,
             })
         })?;
         m.cards = cards.collect::<rusqlite::Result<_>>()?;
-        let mut stmt = self
-            .db
-            .prepare("SELECT id, at, text FROM meeting_notes WHERE meeting = ?1 ORDER BY at, id")?;
+        let mut stmt = self.db.prepare(
+            "SELECT id, at, text, card FROM meeting_notes WHERE meeting = ?1 ORDER BY at, id",
+        )?;
         let notes = stmt.query_map(params![id], |r| {
             Ok(MeetingNote {
                 id: r.get(0)?,
                 at: r.get(1)?,
                 text: r.get(2)?,
+                card: r.get(3)?,
             })
         })?;
         m.notes = notes.collect::<rusqlite::Result<_>>()?;
@@ -3326,15 +3331,16 @@ impl Store {
         for (pos, c) in m.cards.iter_mut().enumerate() {
             if c.id > 0 {
                 tx.execute(
-                    "UPDATE meeting_cards SET pos = ?1, text = ?2, who = ?3, done = ?4, kw = ?5
-                     WHERE id = ?6 AND meeting = ?7",
-                    params![pos as i64, c.text, c.who, c.done, c.kw, c.id, m.id],
+                    "UPDATE meeting_cards SET pos = ?1, text = ?2, who = ?3, done = ?4, kw = ?5,
+                        todo = ?6
+                     WHERE id = ?7 AND meeting = ?8",
+                    params![pos as i64, c.text, c.who, c.done, c.kw, c.todo, c.id, m.id],
                 )?;
             } else {
                 tx.execute(
-                    "INSERT INTO meeting_cards(meeting, pos, text, who, done, kw)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                    params![m.id, pos as i64, c.text, c.who, c.done, c.kw],
+                    "INSERT INTO meeting_cards(meeting, pos, text, who, done, kw, todo)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    params![m.id, pos as i64, c.text, c.who, c.done, c.kw, c.todo],
                 )?;
                 c.id = tx.last_insert_rowid();
             }
@@ -3342,11 +3348,17 @@ impl Store {
         tx.commit()
     }
 
-    /// Adds a note (`""` is a mark) to meeting `meeting`; its id.
-    pub fn add_meeting_note(&self, meeting: i64, at: i64, text: &str) -> rusqlite::Result<i64> {
+    /// Adds a note (`""` is a mark) to meeting `meeting`, taken on card `card`; its id.
+    pub fn add_meeting_note(
+        &self,
+        meeting: i64,
+        at: i64,
+        text: &str,
+        card: Option<i64>,
+    ) -> rusqlite::Result<i64> {
         self.db.execute(
-            "INSERT INTO meeting_notes(meeting, at, text) VALUES (?1, ?2, ?3)",
-            params![meeting, at, text],
+            "INSERT INTO meeting_notes(meeting, at, text, card) VALUES (?1, ?2, ?3, ?4)",
+            params![meeting, at, text, card],
         )?;
         Ok(self.db.last_insert_rowid())
     }
@@ -5863,7 +5875,7 @@ mod tests {
             )
             .unwrap();
             let id = m["id"].take().as_i64().unwrap();
-            store.add_meeting_note(id, 6, "n").unwrap();
+            store.add_meeting_note(id, 6, "n", Some(0)).unwrap();
             let got = store.meeting(id).unwrap().unwrap();
             assert_eq!((got.cards.len(), got.notes.len()), (1, 1));
             assert!(store.remove_meeting(id).unwrap());
