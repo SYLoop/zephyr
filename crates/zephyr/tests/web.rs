@@ -4463,11 +4463,12 @@ async fn a_real_coding_meeting_without_accom_sends_no_problem_text() {
         k
     };
     // Rule 5: timer only, so the problem keeps its name and length but not its text.
-    assert_eq!(keys(&m), ["id", "level", "minutes", "title"]);
+    // n_reqs stays, so the wrap can say "1/4" after the requirements are gone.
+    assert_eq!(keys(&m), ["id", "level", "minutes", "n_reqs", "title"]);
     ws.meeting("start", json!({"id": id})).await;
     assert_eq!(
         keys(&ws.meeting("get", json!({"id": id})).await),
-        ["id", "level", "minutes", "title"]
+        ["id", "level", "minutes", "n_reqs", "title"]
     );
     // 편의 지원 brings the text and the requirements back; switching it off takes them away.
     let on = ws.meeting("set", json!({"id": id, "accom": true})).await;
@@ -4482,6 +4483,7 @@ async fn a_real_coding_meeting_without_accom_sends_no_problem_text() {
     );
     let ended = ws.meeting("end", json!({"id": id})).await;
     assert!(ended["problem"]["text"].is_null(), "{ended}");
+    assert_eq!(ended["problem"]["n_reqs"], 5, "{ended}");
     // Practice keeps the whole problem.
     let p = ws
         .meeting(

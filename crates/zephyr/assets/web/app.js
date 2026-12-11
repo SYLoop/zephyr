@@ -2226,8 +2226,7 @@
     }
     if (f.iv && f.real) return f.accom ? "내 메모 · AI와 듣기 꺼짐" : "내 메모만 · AI와 듣기 꺼짐";
     if (f.code && f.real) {
-      const reqs = (m.problem && m.problem.reqs) || [];
-      return f.accom ? "요구사항 " + (m.reqs_done || []).length + "/" + reqs.length + " · 힌트 없음" : "힌트 꺼짐 · 시간만";
+      return f.accom ? "요구사항 " + (m.reqs_done || []).length + "/" + ((m.problem && m.problem.n_reqs) || 0) + " · 힌트 없음" : "힌트 꺼짐 · 시간만";
     }
     if (f.iv) return cards.length ? "내 이야기 " + (Math.min(m.cur, cards.length - 1) + 1) + "/" + cards.length + " · " + cards[Math.min(m.cur, cards.length - 1)].text : "내 이야기 카드 없음";
     return ((m.problem && m.problem.title) || "문제") + " · 단계 " + meet.rung + "/3";
@@ -2362,6 +2361,14 @@
     const bar = el("div", "mz-bar");
     bar.append(badge(m), el("span", "mz-now", islandNow(m)), timeNode(m));
     const controls = el("div", "mz-controls");
+    // Timer only: while 끝났어요 asks, the confirm has the controls to itself.
+    if (meet.confirmEnd === "end") {
+      controls.append(endControl("끝났어요", "mz-cap", "end"));
+      bar.append(controls);
+      island.append(bar);
+      box.append(island);
+      return;
+    }
     if (f.practice) controls.append(mswitch(m.assist ? "답·힌트 켜짐" : ASSIST_OFF, m.assist, "", () => setAssist(!m.assist), "assist"));
     if (f.real) controls.append(mswitch(m.accom ? "편의 지원 켜짐" : "편의 지원 꺼짐", m.accom, "accom", () => setAccom(!m.accom), "accom"));
     if (widgetItems(m).length) {
@@ -2380,10 +2387,13 @@
 
     if (!f.timerOnly) {
       const quick = el("div", "mz-quick");
-      quick.append(markButton());
-      const next = meet.hint ? null : nextItemButton(m);
-      if (next) quick.append(next);
-      quick.append(el("span", "mz-grow"));
+      // While asking "회의를 끝낼까요?", the confirm has the row to itself (P2-2: no squeezed labels).
+      if (meet.confirmEnd !== "end2") {
+        quick.append(markButton());
+        const next = meet.hint ? null : nextItemButton(m);
+        if (next) quick.append(next);
+        quick.append(el("span", "mz-grow"));
+      }
       quick.append(endControl(endLabel(m), "mz-cap mz-quiet", "end2"));
       box.append(quick);
       box.append(el("p", "mz-sub", "Space 막혔어 · ⌥⇧G 위젯 · 화면 공유에도 그대로 보여요."));
@@ -2397,7 +2407,7 @@
     if (f.real) top.append(mswitch(m.accom ? "편의 지원 켜짐" : "편의 지원 꺼짐", m.accom, "accom", () => setAccom(!m.accom), "accom"));
     top.append(timeNode(m));
     // 종료 sits up here, small, away from the thumb row; timer only keeps 끝났어요 below.
-    if (!f.timerOnly) top.append(endControl("종료", "mz-cap mz-quiet mz-small", "end"));
+    if (!f.timerOnly) top.append(endControl("종료", "mz-cap mz-pend", "end"));
     box.append(top);
     box.append(hintBlock(m, true));
     if (!f.timerOnly) box.append(chipsRow(m, false));
@@ -2543,7 +2553,8 @@
     if (!f.iv || (m.cards || []).length || m.phase !== "live") return null;
     const row = el("div", "mz-chips");
     if (!meet.adding) {
-      row.append(mbtn("메모 추가", "mz-cap", openAdd, { k: "add-card" }));
+      row.classList.add("mz-nudge");
+      row.append(el("span", "mz-sub", "준비한 메모가 없어요 ·"), mbtn("메모 추가", "mz-cap", openAdd, { k: "add-card" }));
       return row;
     }
     const text = input("text", meet.addText, "예: 결제 장애, 3일 만에 복구", (v) => { meet.addText = v; }, { max: 200, k: "add-text", aria: "내 메모 한 줄" });
@@ -3012,7 +3023,7 @@
     if (f.practice) rows.push(["열어 본 힌트", (m.rungs || 0) + "/3단계"]);
     else rows.push(["답·힌트", "꺼져 있었어요"]);
     if (f.code && f.practice) rows.push(["답 코드", (m.rungs || 0) >= 3 ? "봤어요" : "안 봤어요"]);
-    if (f.code && m.problem) rows.push(["요구사항 체크", (m.reqs_done || []).length + "/" + (m.problem.reqs || []).length]);
+    if (f.code && m.problem) rows.push(["요구사항 체크", (m.reqs_done || []).length + "/" + (m.problem.n_reqs || 0)]);
     for (const [k, v] of rows) {
       const li = el("li");
       li.append(el("span", "mz-sub", k), el("span", "", v));

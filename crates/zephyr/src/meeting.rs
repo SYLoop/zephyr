@@ -473,8 +473,9 @@ impl Meeting {
         // without the text and the requirements.
         let timer_only = self.play.as_deref() == Some("real") && !self.accom;
         let problem = self.problem.as_deref().and_then(problem).map(|p| {
+            // n_reqs always goes out, so the wrap can count checks against it.
             let mut v = json!({"id": p.id, "title": p.title, "level": p.level,
-                               "minutes": p.minutes});
+                               "minutes": p.minutes, "n_reqs": p.reqs.len()});
             if !timer_only {
                 v["text"] = json!(p.text);
                 v["reqs"] = json!(p.reqs);
