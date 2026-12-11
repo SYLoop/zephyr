@@ -4314,27 +4314,8 @@ async fn the_meeting_rules_are_kept_by_the_server() {
             .await,
         -32602
     );
-    // No rung while assist is off.
-    assert_eq!(
-        ws.meeting_err("ladder", json!({"id": id, "rung": 1})).await,
-        -32602
-    );
-    let m = ws.meeting("set", json!({"id": id, "assist": true})).await;
-    assert_eq!(m["assist"], true);
-    assert_eq!(
-        ws.meeting("ladder", json!({"id": id, "rung": 1})).await["rung"],
-        1
-    );
-    // Switching to real turns assist off, and the ladder closes with it.
-    let m = ws.meeting("set", json!({"id": id, "play": "real"})).await;
-    assert_eq!((&m["play"], &m["assist"]), (&json!("real"), &json!(false)));
-    assert_eq!(
-        ws.meeting_err("ladder", json!({"id": id, "rung": 2})).await,
-        -32602
-    );
     // The same by `meeting_save`; and a refused call changes nothing.
-    ws.meeting("set", json!({"id": id, "play": "practice", "assist": true}))
-        .await;
+    ws.meeting("set", json!({"id": id, "assist": true})).await;
     let m = ws.meeting("save", json!({"id": id, "play": "real"})).await;
     assert_eq!(m["assist"], false);
     assert_eq!(
@@ -4343,6 +4324,85 @@ async fn the_meeting_rules_are_kept_by_the_server() {
         -32602
     );
     assert_eq!(ws.meeting("get", json!({"id": id})).await["accom"], false);
+    // No rung while assist is off, nor before the start even with it on.
+    assert_eq!(
+        ws.meeting_err("ladder", json!({"id": id, "rung": 1})).await,
+        -32602
+    );
+    ws.meeting("set", json!({"id": id, "play": "practice", "assist": true}))
+        .await;
+    assert_eq!(
+        ws.meeting_err("ladder", json!({"id": id, "rung": 1})).await,
+        -32602,
+        "not live"
+    );
+    ws.meeting("start", json!({"id": id})).await;
+    assert_eq!(
+        ws.meeting("ladder", json!({"id": id, "rung": 1})).await["rung"],
+        1
+    );
+    // Rule 3: play is fixed once live, by either method, so practice can't be made real or
+    // back; the same play again is no change.
+    assert_eq!(
+        ws.meeting_err("set", json!({"id": id, "play": "real"}))
+            .await,
+        -32602
+    );
+    assert_eq!(
+        ws.meeting_err("save", json!({"id": id, "play": "real"}))
+            .await,
+        -32602
+    );
+    let m = ws
+        .meeting("set", json!({"id": id, "play": "practice"}))
+        .await;
+    assert_eq!(
+        (&m["play"], &m["assist"]),
+        (&json!("practice"), &json!(true))
+    );
+    let real = ws
+        .meeting(
+            "save",
+            json!({"title": "r", "kind": "interview", "play": "real"}),
+        )
+        .await["id"]
+        .clone();
+    ws.meeting("start", json!({"id": real})).await;
+    assert_eq!(
+        ws.meeting_err(
+            "set",
+            json!({"id": real, "play": "practice", "assist": true})
+        )
+        .await,
+        -32602,
+        "real stays real"
+    );
+    let m = ws.meeting("set", json!({"id": real, "accom": true})).await;
+    assert_eq!((&m["play"], &m["accom"]), (&json!("real"), &json!(true)));
+    // The end turns both switches off, closes the ladder and freezes `set`.
+    let ended = ws.meeting("end", json!({"id": id})).await;
+    assert_eq!(
+        (&ended["assist"], &ended["accom"]),
+        (&json!(false), &json!(false))
+    );
+    let ended = ws.meeting("end", json!({"id": real})).await;
+    assert_eq!(
+        (&ended["assist"], &ended["accom"]),
+        (&json!(false), &json!(false))
+    );
+    assert_eq!(
+        ws.meeting_err("ladder", json!({"id": id, "rung": 1})).await,
+        -32602
+    );
+    for p in [
+        json!({"id": id, "assist": true}),
+        json!({"id": real, "accom": false}),
+        json!({"id": id, "cur": 0}),
+    ] {
+        assert_eq!(ws.meeting_err("set", p.clone()).await, -32602, "{p}");
+    }
+    ws.meeting("note", json!({"id": id, "text": "끝난 뒤 메모"}))
+        .await;
     // A chat never takes a play, whatever is sent.
     let m = ws
         .meeting("save", json!({"id": chat, "play": "practice"}))
@@ -4364,6 +4424,7 @@ async fn a_meeting_ladder_gives_each_rung_and_records_the_highest() {
         .await;
     let id = iv["id"].clone();
     ws.meeting("set", json!({"id": id, "assist": true})).await;
+    ws.meeting("start", json!({"id": id})).await;
     let one = ws.meeting("ladder", json!({"id": id, "rung": 1})).await;
     assert_eq!(
         (&one["label"], &one["kw"]),
@@ -4408,6 +4469,7 @@ async fn a_meeting_ladder_gives_each_rung_and_records_the_highest() {
         .await;
     let cid = code["id"].clone();
     ws.meeting("set", json!({"id": cid, "assist": true})).await;
+    ws.meeting("start", json!({"id": cid})).await;
     assert_eq!(
         ws.meeting_err("ladder", json!({"id": cid, "rung": 1}))
             .await,
@@ -4503,6 +4565,51 @@ async fn meeting_limits_are_refused() {
     gw.shutdown().await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn single_line_meeting_fields_lose_their_line_breaks() {
+    let (gw, mut ws) = meeting_ws("meeting-lines").await;
+    let m = ws
+        .meeting(
+            "save",
+            json!({"title": "커피\r\n챗", "kind": "chat", "person": "김\nOO",
+                   "purpose": "근황\t나누기",
+                   "cards": [{"text": "링크\r\n보내기 약속", "kw": "링크\n보내기"}]}),
+        )
+        .await;
+    assert_eq!(
+        (&m["title"], &m["person"], &m["purpose"]),
+        (&json!("커피 챗"), &json!("김 OO"), &json!("근황 나누기"))
+    );
+    assert_eq!(
+        (&m["cards"][0]["text"], &m["cards"][0]["kw"]),
+        (&json!("링크 보내기 약속"), &json!("링크 보내기"))
+    );
+    let id = m["id"].clone();
+    ws.meeting("start", json!({"id": id})).await;
+    let note = ws
+        .meeting("note", json!({"id": id, "text": "첫 줄\n둘째 줄"}))
+        .await;
+    assert_eq!(
+        note["note"]["text"], "첫 줄\n둘째 줄",
+        "a note keeps its lines"
+    );
+    ws.meeting("end", json!({"id": id})).await;
+    let saved = ws
+        .meeting(
+            "wrap",
+            json!({"id": id, "actions": [{"text": "이력서\r\n보내기", "due": "내일"}],
+                   "draft": {"to": "kim@example.com\r\nBcc: x@example.com",
+                             "subject": "감사\n합니다", "body": "안녕하세요.\n\n감사합니다.\n"}}),
+        )
+        .await;
+    let wrap = &saved["wrap"];
+    assert_eq!(wrap["actions"][0]["text"], "이력서 보내기");
+    assert_eq!(wrap["draft"]["to"], "kim@example.com Bcc: x@example.com");
+    assert_eq!(wrap["draft"]["subject"], "감사 합니다");
+    assert_eq!(wrap["draft"]["body"], "안녕하세요.\n\n감사합니다.\n");
+    gw.shutdown().await;
+}
+
 /// Every file under `dir` but state.db (and its journal) and the backups of it, the one place
 /// meeting text is kept.
 fn files_but_the_db(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -4565,6 +4672,7 @@ async fn meeting_text_never_reaches_the_session_or_the_logs() {
         .await;
     ws.meeting("set", json!({"id": iv["id"], "assist": true}))
         .await;
+    ws.meeting("start", json!({"id": iv["id"]})).await;
     ws.meeting("ladder", json!({"id": iv["id"], "rung": 3}))
         .await;
     // Something after it in main, so a leak would have had its chance to be written.

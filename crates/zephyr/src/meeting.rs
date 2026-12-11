@@ -7,6 +7,8 @@
 //!   switched to real loses it, and no rung is given while it is off;
 //! - `accom` (the proctor-approved accommodation aids) only in real mode, off by default; a
 //!   meeting switched to practice loses it. It never gives a hint;
+//! - `play` and `kind` are fixed once the meeting starts, so real cannot be made practice
+//!   mid-meeting; the ladder answers only while live, and the end turns both switches off;
 //! - meeting text stays in the meeting tables: nothing here writes the inbox, a session, the
 //!   audit or a log line with it (a storage error is logged without it).
 //!
@@ -51,13 +53,20 @@ pub const NOTES_MAX: usize = 300;
 pub const MINUTES: std::ops::RangeInclusive<i64> = 5..=240;
 /// `meeting_list` gives at most this many, newest first.
 pub const LIST_MAX: i64 = 50;
-/// A meeting goes this long after it was made (`retention::sweep`).
+/// A meeting goes this long after it was last active: its end, else its start, else when it
+/// was made (`retention::sweep`).
 pub const KEEP_SECS: i64 = 90 * 86_400;
+/// A meeting live and started this recently is never swept.
+pub const LIVE_GRACE_SECS: i64 = 86_400;
 const SUMMARY_MAX: usize = 50;
+/// A summary line: a note and its `N분 · ` prefix.
+const LINE_MAX: usize = NOTE_MAX + 60;
+const ACTION_MAX: usize = NOTE_MAX;
 const ACTIONS_MAX: usize = 20;
 const DUE_MAX: usize = 40;
 const SUBJECT_MAX: usize = 200;
-const BODY_MAX: usize = 5000;
+/// Room for the thank-you template and 20 actions at their limit.
+const BODY_MAX: usize = 16_000;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Meeting {
@@ -334,7 +343,8 @@ pub fn prefill(m: &Meeting) -> Wrap {
         .collect();
     let mut actions: Vec<Action> = vec![];
     let mut add = |text: &str| {
-        let text = text.trim();
+        let text = one_line(text);
+        let text = text.as_str();
         if !text.is_empty() && !actions.iter().any(|a| a.text == text) {
             actions.push(Action {
                 text: text.into(),
@@ -500,8 +510,23 @@ fn id_of(p: &Value, key: &str) -> Result<i64, Refusal> {
         .ok_or_else(|| bad(format!("{key} is required")))
 }
 
-/// An optional string of at most `max` characters, trimmed; `null` or absent is `None`.
+/// `s` on one line: each run of control characters (CR, LF, tab, ...) and the spaces around
+/// it becomes one space, and the ends are trimmed.
+pub fn one_line(s: &str) -> String {
+    (s.split(char::is_control).map(str::trim))
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// An optional one-line string of at most `max` characters (`one_line`); `null` or absent is
+/// `None`.
 fn text(p: &Value, key: &str, max: usize) -> Result<Option<String>, Refusal> {
+    Ok(multiline(p, key, max)?.map(|s| one_line(&s)))
+}
+
+/// An optional string of at most `max` characters that keeps its line breaks, trimmed.
+fn multiline(p: &Value, key: &str, max: usize) -> Result<Option<String>, Refusal> {
     match &p[key] {
         Value::Null => Ok(None),
         Value::String(s) if s.trim().chars().count() > max => {
@@ -580,7 +605,7 @@ pub fn handle_at(store: &Store, method: &str, p: &Value, now: i64) -> Result<Val
             if m.phase == "prep" {
                 return Err(bad("notes start once the meeting is live"));
             }
-            let text = text(p, "text", NOTE_MAX)?.unwrap_or_default();
+            let text = multiline(p, "text", NOTE_MAX)?.unwrap_or_default();
             if m.notes.len() >= NOTES_MAX {
                 return Err(bad(format!("at most {NOTES_MAX} notes")));
             }
@@ -603,6 +628,8 @@ pub fn handle_at(store: &Store, method: &str, p: &Value, now: i64) -> Result<Val
             }
             m.phase = "wrap".into();
             m.ended = Some(now);
+            m.assist = false;
+            m.accom = false;
             m.wrap = Some(prefill(&m));
             save(store, m)
         }
@@ -672,6 +699,9 @@ fn meeting_save(store: &Store, p: &Value, now: i64) -> Result<Value, Refusal> {
         m.title = title;
     }
     if play.is_some() && m.kind != "chat" {
+        if play != m.play && m.phase != "prep" {
+            return Err(bad("play is fixed after start"));
+        }
         m.play = play;
     }
     if let Some(lang) = lang {
@@ -771,9 +801,15 @@ fn text_field(c: &Value, key: &str) -> Result<Option<String>, Refusal> {
 
 fn meeting_set(store: &Store, p: &Value) -> Result<Value, Refusal> {
     let mut m = load(store, id_of(p, "id")?)?;
+    if m.phase == "wrap" {
+        return Err(bad("the meeting has ended"));
+    }
     if let Some(play) = one_of(text(p, "play", 20)?, "play", &["practice", "real"])? {
         if m.kind == "chat" {
             return Err(bad("a chat has no practice or real mode"));
+        }
+        if m.play.as_deref() != Some(play.as_str()) && m.phase != "prep" {
+            return Err(bad("play is fixed after start"));
         }
         m.play = Some(play);
     }
@@ -828,6 +864,9 @@ fn meeting_set(store: &Store, p: &Value) -> Result<Value, Refusal> {
 
 fn meeting_ladder(store: &Store, p: &Value) -> Result<Value, Refusal> {
     let mut m = load(store, id_of(p, "id")?)?;
+    if m.phase != "live" {
+        return Err(bad("the ladder is only open while live"));
+    }
     if !(m.assist && m.practice()) {
         return Err(bad("assist is off"));
     }
@@ -869,7 +908,9 @@ fn meeting_wrap(store: &Store, p: &Value) -> Result<Value, Refusal> {
             return Err(bad(format!("at most {SUMMARY_MAX} summary lines")));
         }
         wrap.summary = (lines.iter())
-            .map(|l| text(&json!({"line": l}), "line", NOTE_MAX).map(Option::unwrap_or_default))
+            .map(|l| {
+                multiline(&json!({"line": l}), "line", LINE_MAX).map(Option::unwrap_or_default)
+            })
             .collect::<Result<_, _>>()?;
     }
     if !p["actions"].is_null() {
@@ -882,7 +923,7 @@ fn meeting_wrap(store: &Store, p: &Value) -> Result<Value, Refusal> {
         let mut actions = vec![];
         for a in list {
             actions.push(Action {
-                text: text(a, "text", CARD_MAX)?.unwrap_or_default(),
+                text: text(a, "text", ACTION_MAX)?.unwrap_or_default(),
                 due: text(a, "due", DUE_MAX)?.unwrap_or_default(),
                 on: flag(a, "on")?.unwrap_or(true),
             });
@@ -922,8 +963,13 @@ fn meeting_wrap(store: &Store, p: &Value) -> Result<Value, Refusal> {
 mod tests {
     use super::*;
 
+    /// A fresh store; `name` keeps tests started in the same millisecond apart.
+    fn store_named(name: &str) -> Store {
+        Store::open(&crate::test_dir(name).join("state.db")).unwrap()
+    }
+
     fn store() -> Store {
-        Store::open(&crate::test_dir("meeting").join("state.db")).unwrap()
+        store_named("meeting")
     }
 
     fn call(s: &Store, method: &str, p: Value) -> Result<Value, Refusal> {
@@ -1086,21 +1132,37 @@ mod tests {
             BAD
         );
         call(&s, "set", json!({"id": id, "assist": true})).unwrap();
+        assert_eq!(
+            refused(call(&s, "ladder", json!({"id": id, "rung": 1}))),
+            BAD,
+            "no rung before the start"
+        );
+        call(&s, "start", json!({"id": id})).unwrap();
         let r = call(&s, "ladder", json!({"id": id, "rung": 3})).unwrap();
         assert_eq!(r["label"], "답");
         assert!(r["code"].as_str().unwrap().contains("seen"));
-        let after = call(&s, "set", json!({"id": id, "play": "real", "accom": true})).unwrap();
-        assert_eq!(
-            (&after["assist"], &after["accom"], &after["rungs"]),
-            (&json!(false), &json!(true), &json!(3))
-        );
-        assert_eq!(
-            refused(call(&s, "set", json!({"id": id, "assist": true}))),
-            BAD
-        );
+        // Play is fixed once live, by either method; the same play is no change.
+        for (method, p) in [
+            ("set", json!({"id": id, "play": "real"})),
+            ("save", json!({"id": id, "play": "real"})),
+        ] {
+            assert_eq!(refused(call(&s, method, p)), BAD, "{method}");
+        }
+        call(&s, "set", json!({"id": id, "play": "practice"})).unwrap();
         // A failed call changes nothing.
         let m = call(&s, "get", json!({"id": id})).unwrap();
-        assert_eq!(m["accom"], true);
+        assert_eq!(
+            (&m["play"], &m["assist"], &m["rungs"]),
+            (&json!("practice"), &json!(true), &json!(3))
+        );
+        // The end turns the switches off and closes the ladder and `set`.
+        let m = call(&s, "end", json!({"id": id})).unwrap();
+        assert_eq!((&m["assist"], &m["accom"]), (&json!(false), &json!(false)));
+        assert_eq!(
+            refused(call(&s, "ladder", json!({"id": id, "rung": 1}))),
+            BAD
+        );
+        assert_eq!(refused(call(&s, "set", json!({"id": id, "cur": 0}))), BAD);
         assert_eq!(
             refused(call(
                 &s,
@@ -1116,5 +1178,71 @@ mod tests {
                 .0,
             -32601
         );
+    }
+
+    #[test]
+    fn whatever_prefill_gives_meeting_wrap_takes() {
+        let s = store_named("meeting-prefill");
+        let at = |method: &str, p: Value, now: i64| {
+            handle_at(&s, &format!("zephyr.meeting_{method}"), &p, now).unwrap()
+        };
+        let cards: Vec<Value> = (0..CARDS_MAX)
+            .map(|i| {
+                // Half of them name an action, so notes give the other half.
+                let head = format!("{i:02} {} ", if i % 2 == 0 { "연락" } else { "근황" });
+                json!({"text": format!("{head}{}", "가".repeat(CARD_MAX - head.chars().count()))})
+            })
+            .collect();
+        let m = at(
+            "save",
+            json!({"title": "t", "kind": "chat", "person": "가".repeat(PERSON_MAX), "cards": cards}),
+            0,
+        );
+        let id = m["id"].as_i64().unwrap();
+        at("start", json!({"id": id}), 0);
+        for i in 0..NOTES_MAX {
+            let head = format!("할 일: {i:03}\n");
+            let note = format!("{head}{}", "나".repeat(NOTE_MAX - head.chars().count()));
+            // Late notes, so the minutes in the prefix run to six digits.
+            at("note", json!({"id": id, "text": note}), 80 * 86_400);
+        }
+        let wrap = at("end", json!({"id": id}), 80 * 86_400)["wrap"].clone();
+        assert_eq!(wrap["summary"].as_array().unwrap().len(), SUMMARY_MAX);
+        assert_eq!(wrap["actions"].as_array().unwrap().len(), ACTIONS_MAX);
+        assert!(wrap["summary"][0].as_str().unwrap().chars().count() > NOTE_MAX);
+        let mut edits = wrap.clone();
+        edits["id"] = json!(id);
+        let saved = at("wrap", edits, 80 * 86_400);
+        assert_eq!(saved["wrap"], wrap, "taken as it was given");
+    }
+
+    #[test]
+    fn a_deleted_meetings_ids_are_never_used_again() {
+        let s = store_named("meeting-ids");
+        let made = || {
+            let p = json!({"title": "t", "kind": "chat", "cards": [{"text": "c"}]});
+            let m = call(&s, "save", p).unwrap();
+            let id = m["id"].as_i64().unwrap();
+            call(&s, "start", json!({"id": id})).unwrap();
+            let note = call(&s, "note", json!({"id": id, "text": "n"})).unwrap();
+            (
+                id,
+                m["cards"][0]["id"].as_i64().unwrap(),
+                note["note"]["id"].as_i64().unwrap(),
+            )
+        };
+        let first = made();
+        call(&s, "delete", json!({"id": first.0})).unwrap();
+        let second = made();
+        assert!(
+            second.0 > first.0 && second.1 > first.1 && second.2 > first.2,
+            "{first:?} {second:?}"
+        );
+    }
+
+    #[test]
+    fn one_line_drops_control_characters() {
+        assert_eq!(one_line(" a\r\nb \t c\u{7}d "), "a b c d");
+        assert_eq!(one_line("\n\n"), "");
     }
 }

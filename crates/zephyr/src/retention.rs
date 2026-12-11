@@ -139,9 +139,11 @@ pub fn sweep(cfg: &Config, store: &Store, age: Duration) -> rusqlite::Result<usi
         Err(e) => eprintln!("zephyr: pruning call transcripts failed: {e}"),
     }
     // The meeting helper's meetings, with their cards and notes (DESIGN §4.27).
-    match store.prune_meetings(crate::now() - crate::meeting::KEEP_SECS) {
+    let now = crate::now();
+    let live_since = now - crate::meeting::LIVE_GRACE_SECS;
+    match store.prune_meetings(now - crate::meeting::KEEP_SECS, live_since) {
         Ok(0) => {}
-        Ok(n) => eprintln!("zephyr: deleted {n} meetings older than 90 days"),
+        Ok(n) => eprintln!("zephyr: deleted {n} meetings idle over 90 days"),
         Err(e) => eprintln!("zephyr: deleting old meetings failed: {e}"),
     }
     match store.expire_web_sessions(crate::now()) {
@@ -561,25 +563,47 @@ mod tests {
     }
 
     #[test]
-    fn the_sweep_deletes_meetings_made_over_ninety_days_ago() {
+    fn the_sweep_deletes_meetings_idle_over_ninety_days() {
         let home = crate::test_dir("retention-meetings");
         let cfg: Config = toml::from_str(&format!("rpi = '/r'\nhome = {home:?}\n")).unwrap();
         std::fs::create_dir_all(cfg.state_dir()).unwrap();
         let store = Store::open(&cfg.db_path()).unwrap();
         let now = crate::now();
-        let made = |title: &str, at: i64| {
-            let p = serde_json::json!({"title": title, "kind": "chat", "cards": [{"text": "c"}]});
-            let m = crate::meeting::handle_at(&store, "zephyr.meeting_save", &p, at).unwrap();
-            let id = m["id"].as_i64().unwrap();
-            store.add_meeting_note(id, at, "n").unwrap();
+        let keep = crate::meeting::KEEP_SECS;
+        let call = |method: &str, p: serde_json::Value, at: i64| {
+            crate::meeting::handle_at(&store, &format!("zephyr.meeting_{method}"), &p, at).unwrap()
+        };
+        // A meeting made at `made`, started and ended when given, with a card and a note.
+        let meeting = |made: i64, started: Option<i64>, ended: Option<i64>| {
+            let p = serde_json::json!({"title": "t", "kind": "chat", "cards": [{"text": "c"}]});
+            let id = call("save", p, made)["id"].as_i64().unwrap();
+            store.add_meeting_note(id, made, "n").unwrap();
+            if let Some(at) = started {
+                call("start", serde_json::json!({"id": id}), at);
+            }
+            if let Some(at) = ended {
+                call("end", serde_json::json!({"id": id}), at);
+            }
             id
         };
-        let old = made("old", now - crate::meeting::KEEP_SECS - 60);
-        let new = made("new", now - crate::meeting::KEEP_SECS + 3600);
+        let old = now - keep - 60;
+        let recent = now - keep + 3600;
+        let idle_prep = meeting(old, None, None);
+        let ended_long_ago = meeting(old, Some(old), Some(old));
+        let fresh_prep = meeting(recent, None, None);
+        // Made long ago, but ended (or started) within 90 days: last activity counts.
+        let ended_lately = meeting(old, Some(old), Some(recent));
+        let started_lately = meeting(old, Some(recent), None);
+        // Live since a moment ago, whatever its other times: never swept.
+        let live_now = meeting(old, Some(now - 60), None);
         sweep(&cfg, &store, AGE).unwrap();
-        assert_eq!(store.meeting(old).unwrap(), None);
-        let kept = store.meeting(new).unwrap().expect("a newer meeting stays");
-        assert_eq!((kept.cards.len(), kept.notes.len()), (1, 1));
+        for id in [idle_prep, ended_long_ago] {
+            assert_eq!(store.meeting(id).unwrap(), None, "{id} goes");
+        }
+        for id in [fresh_prep, ended_lately, started_lately, live_now] {
+            let kept = store.meeting(id).unwrap().expect("a recent meeting stays");
+            assert_eq!((kept.cards.len(), kept.notes.len()), (1, 1));
+        }
         let db = rusqlite::Connection::open(cfg.db_path()).unwrap();
         let left: i64 = db
             .query_row(
@@ -588,7 +612,10 @@ mod tests {
                 |r| r.get(0),
             )
             .unwrap();
-        assert_eq!(left, 2, "the old meeting's card and note went with it");
+        assert_eq!(left, 8, "the old meetings' cards and notes went with them");
+        // The live guard alone: a meeting live since an hour ago is kept even past the cutoff.
+        assert_eq!(store.prune_meetings(now + 10, now - 86_400).unwrap(), 3);
+        assert!(store.meeting(live_now).unwrap().is_some());
     }
 
     #[test]

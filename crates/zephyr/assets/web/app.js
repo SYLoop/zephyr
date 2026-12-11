@@ -1384,6 +1384,8 @@
         if (error && error.code === -32000) meet.m = null;
       }
       if (meet.m && meet.m.phase === "prep" && !meet.d) startDraft(meet.m);
+      // A ladder hint stays only if the meeting read again still has assist on.
+      if (meet.hint && meet.hint.src === "ladder" && !(meet.m && meet.m.phase === "live" && meet.m.assist)) closeHint();
       mrender();
       if (meet.m) return;
     }
@@ -1768,6 +1770,7 @@
     const hadAssist = m.assist;
     const got = await mset({ play }, "바꾸지 못했어요.");
     if (!got) return;
+    closeHint();
     meet.chip = defaultChip(got);
     meet.rung = 0;
     if (hadAssist && !got.assist && play === "real") toast("실전으로 바꿔서 답·힌트를 껐어요.");
@@ -1943,16 +1946,27 @@
       const params = { id: m.id, rung };
       if (m.kind === "interview") params.q = m.cur;
       const got = await rpc("zephyr.meeting_ladder", params);
+      // The meeting may have changed, or lost assist, while the rung was on its way.
+      const cur = meet.m;
+      if (!cur || cur.id !== m.id || !cur.assist || cur.phase !== "live") return;
       meet.rung = got.rung || rung;
-      m.rungs = Math.max(m.rungs || 0, meet.rung);
+      cur.rungs = Math.max(cur.rungs || 0, meet.rung);
       // Rule 4: the answer rung opens like the others, with no second question.
-      const basis = m.kind === "coding" ? "연습 문제 전용 · 실전에서는 켤 수 없어요" : "내 이야기 카드로 만듦 · 실전에서는 켤 수 없어요";
+      const basis = cur.kind === "coding" ? "연습 문제 전용 · 실전에서는 켤 수 없어요" : "내 이야기 카드로 만듦 · 실전에서는 켤 수 없어요";
       showHint(hint("ladder", "연습 " + meet.rung + "/3 · " + (got.label || RUNG[meet.rung - 1]),
         { pre: got.pre || "", kw: got.kw || "", post: got.post || "" }, basis, got.code || ""), true);
       meet.chip = "next";
     } catch (error) {
-      failed(error, NO_ASSIST_IN_REAL);
+      failed(error, rungRefused(error, meet.m || m));
     }
+  }
+
+  // The daemon's reason for a refused rung, in the screen's Korean.
+  function rungRefused(error, m) {
+    const why = (error && error.message) || "";
+    if (why === "assist is off" && m.play === "real") return NO_ASSIST_IN_REAL;
+    if (why === "no story card there") return "이야기 카드를 먼저 써 주세요";
+    return "힌트를 못 불러왔어요";
   }
 
   async function chip(id) {
@@ -2498,6 +2512,7 @@
     sheet.setAttribute("aria-label", title);
     const head = el("div", "mz-row");
     head.append(el("h2", "mz-grow", title));
+    if (!f.chat) head.append(badge(m)); // 연습 or 실전, with no switch: they are off from the end
     head.append(mbtn("", "mz-icon", later, { icon: "close", aria: "닫기 · 나중에", k: "wrap-close" }));
     sheet.append(head);
     if (f.chat) {
@@ -2527,7 +2542,7 @@
     const list = el("ul", "mz-rows");
     w.summary.forEach((line, i) => {
       const li = el("li", "mz-cardrow");
-      const text = input("text", line, "", (v) => { w.summary[i] = v; saveWrapSoon(); }, { max: 500, k: "sum-" + i, aria: "요약 " + (i + 1) });
+      const text = input("text", line, "", (v) => { w.summary[i] = v; saveWrapSoon(); }, { max: 560, k: "sum-" + i, aria: "요약 " + (i + 1) });
       text.classList.add("mz-text-in");
       li.append(text, mbtn("", "mz-icon", () => { w.summary.splice(i, 1); saveWrapSoon(); mrender(); }, { icon: "trash", aria: "요약 " + (i + 1) + " 지우기", k: "sum-rm-" + i }));
       list.append(li);
@@ -2557,7 +2572,7 @@
       box.dataset.k = "act-on-" + i;
       box.setAttribute("aria-label", "할 일 " + (i + 1) + " 넣기");
       box.addEventListener("change", () => { a.on = box.checked; saveWrapSoon(); });
-      const text = input("text", a.text, "할 일", (v) => { a.text = v; saveWrapSoon(); }, { max: 200, k: "act-" + i, aria: "할 일 " + (i + 1) });
+      const text = input("text", a.text, "할 일", (v) => { a.text = v; saveWrapSoon(); }, { max: 500, k: "act-" + i, aria: "할 일 " + (i + 1) });
       text.classList.add("mz-text-in");
       const due = input("text", a.due, "언제 · 미정", (v) => { a.due = v; saveWrapSoon(); }, { max: 40, k: "due-" + i, aria: "할 일 " + (i + 1) + " 언제" });
       due.classList.add("mz-kw-in");
@@ -2589,7 +2604,7 @@
     const refresh = () => { link.href = mailto(d); };
     sheet.append(field("받는 사람", input("email", d.to, "메일 주소 (안 써도 돼요)", (v) => { d.to = v; refresh(); saveWrapSoon(); }, { max: 200, k: "to" })));
     sheet.append(field("제목", input("text", d.subject, "", (v) => { d.subject = v; refresh(); saveWrapSoon(); }, { max: 200, k: "subject" })));
-    sheet.append(field("초안", input("textarea", d.body, "", (v) => { d.body = v; refresh(); saveWrapSoon(); }, { rows: 8, max: 5000, k: "body" })));
+    sheet.append(field("초안", input("textarea", d.body, "", (v) => { d.body = v; refresh(); saveWrapSoon(); }, { rows: 8, max: 16000, k: "body" })));
     refresh();
     link.dataset.k = "mail";
     link.addEventListener("click", () => saveWrap());
@@ -2633,7 +2648,7 @@
       w.actions.push({ text: f.code && f.practice && (m.rungs || 0) >= 3 ? "내일 답 없이 다시 풀기" : "", due: "", on: true });
     }
     const next = w.actions[0];
-    sheet.append(field("다음에 할 것 하나", input("text", next.text, "예: 내일 답 없이 다시 풀기", (v) => { next.text = v; saveWrapSoon(); }, { max: 200, k: "next-one" })));
+    sheet.append(field("다음에 할 것 하나", input("text", next.text, "예: 내일 답 없이 다시 풀기", (v) => { next.text = v; saveWrapSoon(); }, { max: 500, k: "next-one" })));
     const foot = el("div", "mz-foot");
     foot.append(mbtn("나중에", "", later, { k: "later" }), mbtn("저장", "mz-primary", async () => {
       if (await saveWrap()) toast("돌아보기를 저장했어요.");

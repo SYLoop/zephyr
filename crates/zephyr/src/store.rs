@@ -1334,9 +1334,10 @@ impl Store {
         }
         if version < 24 {
             // The meeting helper (DESIGN §4.27): the owner's own cards and notes, kept 90 days
-            // from `created` (`retention::sweep`) and deleted with their meeting.
+            // from the meeting's last activity (`retention::sweep`) and deleted with it.
+            // AUTOINCREMENT, so a deleted meeting's, card's or note's id is never used again.
             db.execute_batch(
-                "CREATE TABLE meetings(id INTEGER PRIMARY KEY, title TEXT NOT NULL,
+                "CREATE TABLE meetings(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL,
                     kind TEXT NOT NULL, -- chat|interview|coding
                     play TEXT, -- practice|real; NULL for chat
                     person TEXT NOT NULL, lang TEXT NOT NULL, purpose TEXT NOT NULL,
@@ -1347,11 +1348,11 @@ impl Store {
                     problem TEXT, reqs_done TEXT NOT NULL, -- JSON list of indices
                     rungs INTEGER NOT NULL,
                     wrap TEXT); -- JSON, from the end on
-                 CREATE TABLE meeting_cards(id INTEGER PRIMARY KEY, meeting INTEGER NOT NULL,
+                 CREATE TABLE meeting_cards(id INTEGER PRIMARY KEY AUTOINCREMENT, meeting INTEGER NOT NULL,
                     pos INTEGER NOT NULL, text TEXT NOT NULL, who TEXT NOT NULL,
                     done INTEGER NOT NULL, kw TEXT NOT NULL);
                  CREATE INDEX meeting_cards_meeting ON meeting_cards(meeting);
-                 CREATE TABLE meeting_notes(id INTEGER PRIMARY KEY, meeting INTEGER NOT NULL,
+                 CREATE TABLE meeting_notes(id INTEGER PRIMARY KEY AUTOINCREMENT, meeting INTEGER NOT NULL,
                     at INTEGER NOT NULL, text TEXT NOT NULL);
                  CREATE INDEX meeting_notes_meeting ON meeting_notes(meeting);
                  PRAGMA user_version = 24;",
@@ -3369,19 +3370,25 @@ impl Store {
         Ok(n > 0)
     }
 
-    /// Deletes the meetings made before `before`, with their cards and notes; how many.
-    pub fn prune_meetings(&self, before: i64) -> rusqlite::Result<usize> {
+    /// Deletes the meetings last active (ended, else started, else made) before `before`, with
+    /// their cards and notes, but none live since `live_since`; how many.
+    pub fn prune_meetings(&self, before: i64, live_since: i64) -> rusqlite::Result<usize> {
         let tx = self.db.unchecked_transaction()?;
-        let old = "SELECT id FROM meetings WHERE created < ?1";
+        // Last active before `before`, and not a meeting live since `live_since`.
+        let old = "SELECT id FROM meetings WHERE COALESCE(ended, started, created) < ?1
+                   AND NOT (phase = 'live' AND started >= ?2)";
         tx.execute(
             &format!("DELETE FROM meeting_cards WHERE meeting IN ({old})"),
-            params![before],
+            params![before, live_since],
         )?;
         tx.execute(
             &format!("DELETE FROM meeting_notes WHERE meeting IN ({old})"),
-            params![before],
+            params![before, live_since],
         )?;
-        let n = tx.execute("DELETE FROM meetings WHERE created < ?1", params![before])?;
+        let n = tx.execute(
+            &format!("DELETE FROM meetings WHERE id IN ({old})"),
+            params![before, live_since],
+        )?;
         tx.commit()?;
         Ok(n)
     }
