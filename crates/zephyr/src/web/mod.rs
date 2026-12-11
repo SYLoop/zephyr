@@ -68,6 +68,21 @@ pub(crate) const FILES: &[(&str, &str, &[u8])] = &[
         include_bytes!("../../assets/web/app.css"),
     ),
     (
+        "/meeting.css",
+        "text/css; charset=utf-8",
+        include_bytes!("../../assets/web/meeting.css"),
+    ),
+    (
+        "/fonts/PretendardVariable.woff2",
+        "font/woff2",
+        include_bytes!("../../assets/web/fonts/PretendardVariable.woff2"),
+    ),
+    (
+        "/fonts/LICENSE.txt",
+        "text/plain; charset=utf-8",
+        include_bytes!("../../assets/web/fonts/LICENSE.txt"),
+    ),
+    (
         "/sw.js",
         "text/javascript; charset=utf-8",
         include_bytes!("../../assets/web/sw.js"),
@@ -825,7 +840,7 @@ where
 /// The headers every response carries. Nothing in the app is inline, so the CSP needs no nonce.
 fn secure(h: &mut HeaderMap, host: &str, api: bool) {
     let csp = format!(
-        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; \
+        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; \
          connect-src 'self' wss://{host}; manifest-src 'self'; worker-src 'self'; \
          frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
     );

@@ -154,7 +154,7 @@ impl Gateway {
     }
 }
 
-const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' wss://zephyr.test; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self' wss://zephyr.test; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_files_carry_the_security_headers() {
@@ -3990,4 +3990,632 @@ fn the_android_apps_registration_and_assertion_pass_the_daemons_checks() {
         &again
     )
     .is_err());
+}
+
+// ---- the meeting helper (DESIGN §4.27) ----
+
+impl Ws {
+    /// A meeting method's result; panics on an error.
+    async fn meeting(&mut self, method: &str, params: Value) -> Value {
+        let answer = self.rpc(&format!("zephyr.meeting_{method}"), params).await;
+        assert!(answer["error"].is_null(), "{method}: {answer}");
+        answer["result"].clone()
+    }
+
+    /// A meeting method's error code, which it must give.
+    async fn meeting_err(&mut self, method: &str, params: Value) -> i64 {
+        let answer = self.rpc(&format!("zephyr.meeting_{method}"), params).await;
+        assert!(answer["result"].is_null(), "{method} should fail: {answer}");
+        answer["error"]["code"].as_i64().unwrap()
+    }
+}
+
+async fn meeting_ws(name: &str) -> (Gateway, Ws) {
+    let gw = start(name);
+    gw.up().await;
+    let ws = gw.ws(&gw.cookie("phone")).await;
+    (gw, ws)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn meetings_are_made_read_changed_listed_and_deleted() {
+    let (gw, mut ws) = meeting_ws("meeting-crud").await;
+    assert_eq!(ws.meeting("list", json!({})).await, json!({"meetings": []}));
+    let cards = json!([
+        {"text": "근황: 이직 후 팀 분위기", "kw": "팀 분위기"},
+        {"text": "지난번 약속: 포트폴리오 링크 보내기", "who": "ai"},
+    ]);
+    let m = ws
+        .meeting(
+            "save",
+            json!({"title": "김OO 커피챗", "kind": "chat", "play": "real", "person": "김OO",
+                   "purpose": "추천 부탁", "cards": cards}),
+        )
+        .await;
+    let id = m["id"].as_i64().unwrap();
+    assert_eq!(
+        (&m["phase"], &m["play"], &m["minutes"], &m["lang"]),
+        (&json!("prep"), &Value::Null, &json!(30), &json!("ko")),
+        "chat forces play null: {m}"
+    );
+    assert_eq!(
+        (&m["assist"], &m["accom"], &m["cur"]),
+        (&json!(false), &json!(false), &json!(0))
+    );
+    assert_eq!(m["cards"][0]["kw"], "팀 분위기");
+    assert_eq!(m["cards"][1]["who"], "ai");
+    assert_eq!(
+        (&m["notes"], &m["wrap"], &m["problem"]),
+        (&json!([]), &Value::Null, &Value::Null)
+    );
+    assert_eq!(ws.meeting("get", json!({"id": id})).await, m);
+
+    // Editing: a card with an id keeps it; one without is new; one left out goes (prep).
+    let first = m["cards"][0]["id"].clone();
+    let edit = json!({"id": id, "title": "커피챗", "minutes": 20,
+        "cards": [{"id": first, "text": "근황: 팀 분위기", "kw": "팀 분위기"}, {"text": "물어볼 것: 채용 일정"}]});
+    let m = ws.meeting("save", edit).await;
+    assert_eq!(
+        (&m["title"], &m["minutes"], &m["person"]),
+        (&json!("커피챗"), &json!(20), &json!("김OO"))
+    );
+    let texts: Vec<&str> = (m["cards"].as_array().unwrap().iter())
+        .map(|c| c["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(texts, ["근황: 팀 분위기", "물어볼 것: 채용 일정"]);
+    assert_eq!(m["cards"][0]["id"], first);
+
+    // A coding meeting takes a built-in problem, and its length.
+    let problems = ws.meeting("problems", json!({})).await;
+    let list = problems["problems"].as_array().unwrap();
+    assert!(list.len() >= 3, "{problems}");
+    assert!(list
+        .iter()
+        .all(|p| p["reqs"].as_array().unwrap().len() >= 3 && p["ladder"].is_null()));
+    let pid = list[0]["id"].clone();
+    let code = ws
+        .meeting(
+            "save",
+            json!({"title": "연습", "kind": "coding", "problem_id": pid}),
+        )
+        .await;
+    assert_eq!(
+        (&code["play"], &code["problem"]["id"]),
+        (&json!("practice"), &pid)
+    );
+    assert_eq!(code["minutes"], list[0]["minutes"]);
+    assert_eq!(code["problem"]["reqs"], list[0]["reqs"]);
+
+    let listed = ws.meeting("list", json!({})).await;
+    let ids: Vec<i64> = (listed["meetings"].as_array().unwrap().iter())
+        .map(|m| m["id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(ids, [code["id"].as_i64().unwrap(), id], "newest first");
+    assert!(
+        listed["meetings"][0]["cards"].is_null(),
+        "the list is brief"
+    );
+
+    assert_eq!(ws.meeting("delete", json!({"id": id})).await, json!({}));
+    assert_eq!(ws.meeting_err("get", json!({"id": id})).await, -32000);
+    assert_eq!(ws.meeting_err("delete", json!({"id": id})).await, -32000);
+    let db = rusqlite::Connection::open(gw.home.join("state.db")).unwrap();
+    let cards: i64 = db
+        .query_row(
+            "SELECT count(*) FROM meeting_cards WHERE meeting = ?1",
+            [id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(cards, 0, "its cards went with it");
+    gw.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_meeting_runs_from_start_to_wrap_up() {
+    let (gw, mut ws) = meeting_ws("meeting-flow").await;
+    let m = ws
+        .meeting(
+            "save",
+            json!({"title": "커피챗", "kind": "chat", "person": "김OO",
+                   "cards": [{"text": "근황"}, {"text": "포트폴리오 링크 보내기"}]}),
+        )
+        .await;
+    let id = m["id"].as_i64().unwrap();
+    assert_eq!(
+        ws.meeting_err("note", json!({"id": id, "text": "x"})).await,
+        -32602,
+        "not live yet"
+    );
+    assert_eq!(
+        ws.meeting_err("wrap", json!({"id": id, "step": 2})).await,
+        -32602,
+        "not ended"
+    );
+    let live = ws.meeting("start", json!({"id": id})).await;
+    assert_eq!(live["phase"], "live");
+    let started = live["started"].as_i64().unwrap();
+    assert!(started >= m["created"].as_i64().unwrap());
+    assert_eq!(
+        ws.meeting("start", json!({"id": id})).await["started"],
+        started,
+        "idempotent"
+    );
+
+    // Cards may be added and moved through while live, not removed.
+    let two = live["cards"][1]["id"].clone();
+    let one = live["cards"][0]["id"].clone();
+    let keep_one = json!({"id": id, "cards": [{"id": two, "text": "포트폴리오 링크 보내기"}]});
+    assert_eq!(ws.meeting_err("save", keep_one).await, -32602);
+    let set = ws
+        .meeting(
+            "set",
+            json!({"id": id, "cur": 1, "done": {"card_id": one, "on": true}}),
+        )
+        .await;
+    assert_eq!(
+        (&set["cur"], &set["cards"][0]["done"]),
+        (&json!(1), &json!(true))
+    );
+    let added = json!({"id": id, "cards": [{"id": one, "text": "근황"},
+        {"id": two, "text": "포트폴리오 링크 보내기"}, {"text": "다음 만남 잡기"}]});
+    let m = ws.meeting("save", added).await;
+    assert_eq!(m["cards"].as_array().unwrap().len(), 3);
+    assert_eq!(
+        m["cards"][0]["done"], true,
+        "an edited card keeps its check"
+    );
+
+    let note = ws
+        .meeting("note", json!({"id": id, "text": "채용 공고 다음 달"}))
+        .await;
+    assert_eq!(note["note"]["text"], "채용 공고 다음 달");
+    assert!(note["note"]["at"].as_i64().unwrap() >= started);
+    let mark = ws.meeting("note", json!({"id": id})).await["note"].clone();
+    assert_eq!(mark["text"], "", "a one-tap mark");
+    let wrong = ws
+        .meeting("note", json!({"id": id, "text": "잘못 누름"}))
+        .await["note"]
+        .clone();
+    assert_eq!(
+        ws.meeting("note_rm", json!({"id": id, "note_id": wrong["id"]}))
+            .await,
+        json!({})
+    );
+    assert_eq!(
+        ws.meeting_err("note_rm", json!({"id": id, "note_id": wrong["id"]}))
+            .await,
+        -32000
+    );
+    ws.meeting("note", json!({"id": id, "text": "할 일: 이력서 보내기"}))
+        .await;
+    let notes = ws.meeting("get", json!({"id": id})).await["notes"].clone();
+    assert_eq!(notes.as_array().unwrap().len(), 3, "{notes}");
+
+    let ended = ws.meeting("end", json!({"id": id})).await;
+    assert_eq!(ended["phase"], "wrap");
+    assert!(ended["ended"].as_i64().unwrap() >= started);
+    let wrap = &ended["wrap"];
+    let summary = wrap["summary"].as_array().unwrap();
+    assert_eq!(summary.len(), 2, "the marks are left out: {wrap}");
+    assert!(
+        summary[0].as_str().unwrap().ends_with("채용 공고 다음 달"),
+        "{wrap}"
+    );
+    let actions: Vec<&str> = (wrap["actions"].as_array().unwrap().iter())
+        .map(|a| a["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(actions, ["포트폴리오 링크 보내기", "이력서 보내기"]);
+    assert_eq!(wrap["draft"]["to"], "");
+    assert_eq!(wrap["draft"]["subject"], "김OO님, 오늘 감사했습니다");
+    assert!(wrap["draft"]["body"]
+        .as_str()
+        .unwrap()
+        .contains("- 이력서 보내기"));
+    assert_eq!(wrap["step"], 1);
+    // Ending again keeps the edits; notes still go in after the end.
+    let edits = json!({"id": id, "step": 2, "summary": ["고친 요약"],
+        "actions": [{"text": "링크 보내기", "due": "내일", "on": false}],
+        "draft": {"to": "kim@example.com"}});
+    let saved = ws.meeting("wrap", edits).await;
+    assert_eq!(saved["wrap"]["summary"], json!(["고친 요약"]));
+    assert_eq!(
+        saved["wrap"]["actions"],
+        json!([{"text": "링크 보내기", "due": "내일", "on": false}])
+    );
+    assert_eq!(saved["wrap"]["draft"]["to"], "kim@example.com");
+    assert_eq!(
+        saved["wrap"]["draft"]["subject"], "김OO님, 오늘 감사했습니다",
+        "kept"
+    );
+    assert_eq!(
+        ws.meeting("end", json!({"id": id})).await["wrap"],
+        saved["wrap"]
+    );
+    ws.meeting("note", json!({"id": id, "text": "나중에 생각난 것"}))
+        .await;
+    assert_eq!(ws.meeting_err("start", json!({"id": id})).await, -32602);
+    assert_eq!(
+        ws.meeting_err("save", json!({"id": id, "cards": []})).await,
+        -32602
+    );
+    assert_eq!(
+        ws.meeting_err("wrap", json!({"id": id, "step": 4})).await,
+        -32602
+    );
+
+    // An interview or coding meeting gets no draft.
+    let iv = ws
+        .meeting("save", json!({"title": "면접", "kind": "interview"}))
+        .await;
+    ws.meeting("start", json!({"id": iv["id"]})).await;
+    let ended = ws.meeting("end", json!({"id": iv["id"]})).await;
+    assert_eq!(
+        ended["wrap"]["draft"],
+        json!({"to": "", "subject": "", "body": ""})
+    );
+    assert_eq!(
+        ws.meeting("delete", json!({"id": iv["id"]})).await,
+        json!({})
+    );
+    gw.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_meeting_rules_are_kept_by_the_server() {
+    let (gw, mut ws) = meeting_ws("meeting-rules").await;
+    let chat = ws
+        .meeting("save", json!({"title": "c", "kind": "chat"}))
+        .await["id"]
+        .clone();
+    let iv = ws
+        .meeting(
+            "save",
+            json!({"title": "i", "kind": "interview", "play": "real",
+        "cards": [{"text": "결제 장애, 3일 만에 복구"}]}),
+        )
+        .await;
+    let id = iv["id"].clone();
+    assert_eq!(iv["play"], "real");
+    // Rule 1: no assist in real mode, nor in a chat.
+    assert_eq!(
+        ws.meeting_err("set", json!({"id": id, "assist": true}))
+            .await,
+        -32602
+    );
+    assert_eq!(
+        ws.meeting_err("set", json!({"id": chat, "assist": true}))
+            .await,
+        -32602
+    );
+    assert_eq!(
+        ws.meeting_err("set", json!({"id": chat, "accom": true}))
+            .await,
+        -32602
+    );
+    assert_eq!(
+        ws.meeting_err("set", json!({"id": chat, "play": "practice"}))
+            .await,
+        -32602
+    );
+    // Rule 2: accom in real only.
+    let m = ws.meeting("set", json!({"id": id, "accom": true})).await;
+    assert_eq!((&m["accom"], &m["assist"]), (&json!(true), &json!(false)));
+    let m = ws
+        .meeting("set", json!({"id": id, "play": "practice"}))
+        .await;
+    assert_eq!(
+        (&m["play"], &m["accom"]),
+        (&json!("practice"), &json!(false)),
+        "practice turns accom off"
+    );
+    assert_eq!(
+        ws.meeting_err("set", json!({"id": id, "accom": true}))
+            .await,
+        -32602
+    );
+    // No rung while assist is off.
+    assert_eq!(
+        ws.meeting_err("ladder", json!({"id": id, "rung": 1})).await,
+        -32602
+    );
+    let m = ws.meeting("set", json!({"id": id, "assist": true})).await;
+    assert_eq!(m["assist"], true);
+    assert_eq!(
+        ws.meeting("ladder", json!({"id": id, "rung": 1})).await["rung"],
+        1
+    );
+    // Switching to real turns assist off, and the ladder closes with it.
+    let m = ws.meeting("set", json!({"id": id, "play": "real"})).await;
+    assert_eq!((&m["play"], &m["assist"]), (&json!("real"), &json!(false)));
+    assert_eq!(
+        ws.meeting_err("ladder", json!({"id": id, "rung": 2})).await,
+        -32602
+    );
+    // The same by `meeting_save`; and a refused call changes nothing.
+    ws.meeting("set", json!({"id": id, "play": "practice", "assist": true}))
+        .await;
+    let m = ws.meeting("save", json!({"id": id, "play": "real"})).await;
+    assert_eq!(m["assist"], false);
+    assert_eq!(
+        ws.meeting_err("set", json!({"id": id, "accom": true, "cur": 9}))
+            .await,
+        -32602
+    );
+    assert_eq!(ws.meeting("get", json!({"id": id})).await["accom"], false);
+    // A chat never takes a play, whatever is sent.
+    let m = ws
+        .meeting("save", json!({"id": chat, "play": "practice"}))
+        .await;
+    assert_eq!(m["play"], Value::Null);
+    gw.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_meeting_ladder_gives_each_rung_and_records_the_highest() {
+    let (gw, mut ws) = meeting_ws("meeting-ladder").await;
+    let iv = ws
+        .meeting(
+            "save",
+            json!({"title": "면접 연습", "kind": "interview", "cards": [
+        {"text": "자기소개: 결제팀 4년, 장애 대응 담당", "kw": "결제팀 4년"},
+        {"text": "어려웠던 프로젝트: 결제 장애, 3일 만에 복구", "kw": "3일 만에 복구"}]}),
+        )
+        .await;
+    let id = iv["id"].clone();
+    ws.meeting("set", json!({"id": id, "assist": true})).await;
+    let one = ws.meeting("ladder", json!({"id": id, "rung": 1})).await;
+    assert_eq!(
+        (&one["label"], &one["kw"]),
+        (&json!("살짝"), &json!("결과부터"))
+    );
+    let two = ws
+        .meeting("ladder", json!({"id": id, "rung": 2, "q": 0}))
+        .await;
+    assert_eq!(
+        (&two["label"], &two["pre"], &two["kw"]),
+        (&json!("힌트"), &json!("자기소개: "), &json!("결제팀 4년"))
+    );
+    let three = ws
+        .meeting("ladder", json!({"id": id, "rung": 3, "q": 1}))
+        .await;
+    assert_eq!(three["label"], "답");
+    assert_eq!(three["pre"], "예시 답: 어려웠던 프로젝트: 결제 장애, ");
+    assert_eq!(
+        (&three["kw"], &three["code"]),
+        (&json!("3일 만에 복구"), &json!(""))
+    );
+    assert_eq!(ws.meeting("get", json!({"id": id})).await["rungs"], 3);
+    ws.meeting("ladder", json!({"id": id, "rung": 1})).await;
+    assert_eq!(
+        ws.meeting("get", json!({"id": id})).await["rungs"],
+        3,
+        "the highest stays"
+    );
+    assert_eq!(
+        ws.meeting_err("ladder", json!({"id": id, "rung": 4})).await,
+        -32602
+    );
+    assert_eq!(
+        ws.meeting_err("ladder", json!({"id": id, "rung": 1, "q": 5}))
+            .await,
+        -32602
+    );
+
+    // Coding: the built-in problem's ladder, with the code on the answer.
+    let code = ws
+        .meeting("save", json!({"title": "코딩", "kind": "coding"}))
+        .await;
+    let cid = code["id"].clone();
+    ws.meeting("set", json!({"id": cid, "assist": true})).await;
+    assert_eq!(
+        ws.meeting_err("ladder", json!({"id": cid, "rung": 1}))
+            .await,
+        -32602,
+        "no problem"
+    );
+    ws.meeting("save", json!({"id": cid, "problem_id": "brackets"}))
+        .await;
+    let r2 = ws.meeting("ladder", json!({"id": cid, "rung": 2})).await;
+    assert_eq!((&r2["kw"], &r2["code"]), (&json!("스택"), &json!("")));
+    let r3 = ws.meeting("ladder", json!({"id": cid, "rung": 3})).await;
+    assert!(
+        r3["code"].as_str().unwrap().contains("def balanced"),
+        "{r3}"
+    );
+    let m = ws
+        .meeting("set", json!({"id": cid, "req": {"index": 2, "on": true}}))
+        .await;
+    let m2 = ws
+        .meeting("set", json!({"id": cid, "req": {"index": 0}}))
+        .await;
+    assert_eq!(
+        (&m["reqs_done"], &m2["reqs_done"]),
+        (&json!([2]), &json!([0, 2]))
+    );
+    let m = ws
+        .meeting("set", json!({"id": cid, "req": {"index": 2, "on": false}}))
+        .await;
+    assert_eq!((&m["reqs_done"], &m["rungs"]), (&json!([0]), &json!(3)));
+    assert_eq!(
+        ws.meeting_err("set", json!({"id": cid, "req": {"index": 9}}))
+            .await,
+        -32602
+    );
+    gw.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn meeting_limits_are_refused() {
+    let (gw, mut ws) = meeting_ws("meeting-limits").await;
+    let card = |n: usize| json!({"text": format!("카드 {n}")});
+    for bad in [
+        json!({"title": "x".repeat(81), "kind": "chat"}),
+        json!({"title": "", "kind": "chat"}),
+        json!({"kind": "chat"}),
+        json!({"title": "t"}),
+        json!({"title": "t", "kind": "party"}),
+        json!({"title": "t", "kind": "interview", "play": "live"}),
+        json!({"title": "t", "kind": "chat", "lang": "fr"}),
+        json!({"title": "t", "kind": "chat", "minutes": 4}),
+        json!({"title": "t", "kind": "chat", "minutes": 241}),
+        json!({"title": "t", "kind": "chat", "cards": [{"text": "가".repeat(201)}]}),
+        json!({"title": "t", "kind": "chat", "cards": [{"text": ""}]}),
+        json!({"title": "t", "kind": "chat", "cards": [{"text": "a", "kw": "b"}]}),
+        json!({"title": "t", "kind": "chat", "cards": [{"text": "a", "who": "them"}]}),
+        json!({"title": "t", "kind": "chat", "cards": (0..21).map(card).collect::<Vec<_>>()}),
+        json!({"title": "t", "kind": "interview", "cards": (0..9).map(card).collect::<Vec<_>>()}),
+        json!({"title": "t", "kind": "coding", "problem_id": "nope"}),
+        json!({"title": "t", "kind": "chat", "problem_id": "pair"}),
+    ] {
+        assert_eq!(ws.meeting_err("save", bad.clone()).await, -32602, "{bad}");
+    }
+    assert_eq!(
+        ws.meeting("list", json!({})).await["meetings"],
+        json!([]),
+        "none was made"
+    );
+    // At the limits, it is taken.
+    let m = ws
+        .meeting(
+            "save",
+            json!({"title": "가".repeat(80), "kind": "chat", "minutes": 240,
+            "cards": (0..20).map(|_| json!({"text": "나".repeat(200)})).collect::<Vec<_>>()}),
+        )
+        .await;
+    let id = m["id"].clone();
+    assert_eq!(m["cards"].as_array().unwrap().len(), 20);
+    ws.meeting("start", json!({"id": id})).await;
+    assert_eq!(
+        ws.meeting_err("note", json!({"id": id, "text": "x".repeat(501)}))
+            .await,
+        -32602
+    );
+    ws.meeting("note", json!({"id": id, "text": "x".repeat(500)}))
+        .await;
+    assert_eq!(
+        ws.meeting_err("note", json!({"id": id, "text": 5})).await,
+        -32602
+    );
+    assert_eq!(ws.meeting_err("get", json!({})).await, -32602);
+    assert_eq!(ws.meeting_err("get", json!({"id": 999})).await, -32000);
+    assert_eq!(ws.meeting_err("start", json!({"id": 999})).await, -32000);
+    gw.shutdown().await;
+}
+
+/// Every file under `dir` but state.db (and its journal) and the backups of it, the one place
+/// meeting text is kept.
+fn files_but_the_db(dir: &Path, out: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with("state.db") || name == "backups" {
+            continue;
+        }
+        if path.is_dir() {
+            files_but_the_db(&path, out);
+        } else {
+            out.push(path);
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn meeting_text_never_reaches_the_session_or_the_logs() {
+    let (gw, mut ws) = meeting_ws("meeting-private").await;
+    ws.rpc("zephyr.subscribe", json!({})).await;
+    // The main session exists and holds what was said to it.
+    ws.say("plain hello before the meeting").await;
+    ws.event(|e| e["type"] == "agent_settled").await;
+    const SECRET: [&str; 6] = [
+        "회의제목QX7",
+        "상대이름QX7",
+        "목적QX7",
+        "카드내용QX7",
+        "메모내용QX7",
+        "약속 보내기QX7",
+    ];
+    let m = ws
+        .meeting(
+            "save",
+            json!({"title": SECRET[0], "kind": "chat", "person": SECRET[1],
+            "purpose": SECRET[2], "cards": [{"text": SECRET[3]}, {"text": SECRET[5]}]}),
+        )
+        .await;
+    let id = m["id"].clone();
+    ws.meeting("start", json!({"id": id})).await;
+    ws.meeting("note", json!({"id": id, "text": SECRET[4]}))
+        .await;
+    ws.meeting("note", json!({"id": id, "text": "→ 할일QX7"}))
+        .await;
+    ws.meeting("set", json!({"id": id, "cur": 1})).await;
+    let ended = ws.meeting("end", json!({"id": id})).await;
+    assert!(ended["wrap"]["draft"]["body"]
+        .as_str()
+        .unwrap()
+        .contains("QX7"));
+    ws.meeting("wrap", json!({"id": id, "step": 3, "summary": ["요약QX7"]}))
+        .await;
+    let iv = ws
+        .meeting(
+            "save",
+            json!({"title": "면접QX7", "kind": "interview",
+        "cards": [{"text": "이야기QX7", "kw": "이야기QX7"}]}),
+        )
+        .await;
+    ws.meeting("set", json!({"id": iv["id"], "assist": true}))
+        .await;
+    ws.meeting("ladder", json!({"id": iv["id"], "rung": 3}))
+        .await;
+    // Something after it in main, so a leak would have had its chance to be written.
+    ws.say("plain hello after the meeting").await;
+    ws.event(|e| e["type"] == "agent_settled").await;
+    let log = std::fs::read_to_string(gw.home.join("log.jsonl")).unwrap();
+    assert!(
+        log.contains("plain hello after the meeting"),
+        "fake-rpi logged the prompts"
+    );
+    let mut files = vec![];
+    files_but_the_db(&gw.home, &mut files);
+    let sessions: Vec<&PathBuf> = (files.iter())
+        .filter(|p| {
+            p.to_string_lossy().ends_with(".jsonl") && p.to_string_lossy().contains("sessions")
+        })
+        .collect();
+    assert!(
+        sessions.iter().any(|p| std::fs::read_to_string(p)
+            .unwrap_or_default()
+            .contains("plain hello before the meeting")),
+        "the main session file is there: {files:?}"
+    );
+    for file in &files {
+        let bytes = std::fs::read(file).unwrap_or_default();
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(!text.contains("QX7"), "meeting text in {}", file.display());
+    }
+    // It is in the meeting tables, and nowhere else in state.db.
+    let db = rusqlite::Connection::open(gw.home.join("state.db")).unwrap();
+    let tables: Vec<String> = {
+        let mut stmt = db
+            .prepare(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'meeting%'",
+            )
+            .unwrap();
+        let rows = stmt.query_map([], |r| r.get(0)).unwrap();
+        rows.map(Result::unwrap).collect()
+    };
+    for table in tables {
+        let mut stmt = db.prepare(&format!("SELECT * FROM {table}")).unwrap();
+        let columns = stmt.column_count();
+        let mut rows = stmt.query([]).unwrap();
+        while let Some(row) = rows.next().unwrap() {
+            for i in 0..columns {
+                if let Ok(rusqlite::types::ValueRef::Text(t)) = row.get_ref(i) {
+                    let t = String::from_utf8_lossy(t);
+                    assert!(!t.contains("QX7"), "meeting text in table {table}");
+                }
+            }
+        }
+    }
+    gw.shutdown().await;
 }

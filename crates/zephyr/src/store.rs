@@ -5,7 +5,42 @@ use crate::config::Budget;
 use rusqlite::{params, Connection, OptionalExtension};
 use std::path::Path;
 
-const SCHEMA_VERSION: i64 = 23;
+use crate::meeting::{Card as MeetingCard, Meeting, Note as MeetingNote};
+
+/// The columns `meeting_row` reads, in its order.
+const MEETING_COLS: &str = "id, title, kind, play, person, lang, purpose, phase, minutes, \
+    created, started, ended, assist, accom, cur, problem, reqs_done, rungs, wrap";
+
+/// A `meetings` row read with `MEETING_COLS`, its cards and notes not yet.
+fn meeting_row(r: &rusqlite::Row) -> rusqlite::Result<Meeting> {
+    let reqs: String = r.get(16)?;
+    let wrap: Option<String> = r.get(18)?;
+    Ok(Meeting {
+        id: r.get(0)?,
+        title: r.get(1)?,
+        kind: r.get(2)?,
+        play: r.get(3)?,
+        person: r.get(4)?,
+        lang: r.get(5)?,
+        purpose: r.get(6)?,
+        phase: r.get(7)?,
+        minutes: r.get(8)?,
+        created: r.get(9)?,
+        started: r.get(10)?,
+        ended: r.get(11)?,
+        assist: r.get(12)?,
+        accom: r.get(13)?,
+        cur: r.get(14)?,
+        problem: r.get(15)?,
+        cards: vec![],
+        notes: vec![],
+        reqs_done: serde_json::from_str(&reqs).unwrap_or_default(),
+        rungs: r.get(17)?,
+        wrap: wrap.and_then(|w| serde_json::from_str(&w).ok()),
+    })
+}
+
+const SCHEMA_VERSION: i64 = 24;
 
 /// Queued and running tasks allowed at once (DESIGN §4.12); a start past this is refused.
 pub const MAX_OPEN_TASKS: i64 = 64;
@@ -1295,6 +1330,31 @@ impl Store {
                 "ALTER TABLE jobs ADD COLUMN check_cmd TEXT;
                  ALTER TABLE jobs ADD COLUMN check_hash TEXT;
                  PRAGMA user_version = 23;",
+            )?;
+        }
+        if version < 24 {
+            // The meeting helper (DESIGN §4.27): the owner's own cards and notes, kept 90 days
+            // from `created` (`retention::sweep`) and deleted with their meeting.
+            db.execute_batch(
+                "CREATE TABLE meetings(id INTEGER PRIMARY KEY, title TEXT NOT NULL,
+                    kind TEXT NOT NULL, -- chat|interview|coding
+                    play TEXT, -- practice|real; NULL for chat
+                    person TEXT NOT NULL, lang TEXT NOT NULL, purpose TEXT NOT NULL,
+                    phase TEXT NOT NULL, -- prep|live|wrap
+                    minutes INTEGER NOT NULL, created INTEGER NOT NULL,
+                    started INTEGER, ended INTEGER,
+                    assist INTEGER NOT NULL, accom INTEGER NOT NULL, cur INTEGER NOT NULL,
+                    problem TEXT, reqs_done TEXT NOT NULL, -- JSON list of indices
+                    rungs INTEGER NOT NULL,
+                    wrap TEXT); -- JSON, from the end on
+                 CREATE TABLE meeting_cards(id INTEGER PRIMARY KEY, meeting INTEGER NOT NULL,
+                    pos INTEGER NOT NULL, text TEXT NOT NULL, who TEXT NOT NULL,
+                    done INTEGER NOT NULL, kw TEXT NOT NULL);
+                 CREATE INDEX meeting_cards_meeting ON meeting_cards(meeting);
+                 CREATE TABLE meeting_notes(id INTEGER PRIMARY KEY, meeting INTEGER NOT NULL,
+                    at INTEGER NOT NULL, text TEXT NOT NULL);
+                 CREATE INDEX meeting_notes_meeting ON meeting_notes(meeting);
+                 PRAGMA user_version = 24;",
             )?;
         }
         // The messages, posts and payments a run let go, by digest alone, so a second one the
@@ -3176,6 +3236,154 @@ impl Store {
             ],
         )?;
         Ok(())
+    }
+
+    /// Meeting `id` with its cards and notes (DESIGN §4.27).
+    pub fn meeting(&self, id: i64) -> rusqlite::Result<Option<Meeting>> {
+        let sql = format!("SELECT {MEETING_COLS} FROM meetings WHERE id = ?1");
+        let Some(mut m) = self
+            .db
+            .query_row(&sql, params![id], meeting_row)
+            .optional()?
+        else {
+            return Ok(None);
+        };
+        let mut stmt = self.db.prepare(
+            "SELECT id, text, who, done, kw FROM meeting_cards WHERE meeting = ?1 ORDER BY pos, id",
+        )?;
+        let cards = stmt.query_map(params![id], |r| {
+            Ok(MeetingCard {
+                id: r.get(0)?,
+                text: r.get(1)?,
+                who: r.get(2)?,
+                done: r.get(3)?,
+                kw: r.get(4)?,
+            })
+        })?;
+        m.cards = cards.collect::<rusqlite::Result<_>>()?;
+        let mut stmt = self
+            .db
+            .prepare("SELECT id, at, text FROM meeting_notes WHERE meeting = ?1 ORDER BY at, id")?;
+        let notes = stmt.query_map(params![id], |r| {
+            Ok(MeetingNote {
+                id: r.get(0)?,
+                at: r.get(1)?,
+                text: r.get(2)?,
+            })
+        })?;
+        m.notes = notes.collect::<rusqlite::Result<_>>()?;
+        Ok(Some(m))
+    }
+
+    /// The newest `limit` meetings, without their cards and notes.
+    pub fn meetings(&self, limit: i64) -> rusqlite::Result<Vec<Meeting>> {
+        let sql =
+            format!("SELECT {MEETING_COLS} FROM meetings ORDER BY created DESC, id DESC LIMIT ?1");
+        let mut stmt = self.db.prepare(&sql)?;
+        let rows = stmt.query_map(params![limit], meeting_row)?;
+        rows.collect()
+    }
+
+    /// Writes a meeting and its cards in one transaction: a new one (id 0) gets its id, a new
+    /// card (id 0) its id, and a card no longer listed is deleted. Notes are written apart.
+    pub fn save_meeting(&self, m: &mut Meeting) -> rusqlite::Result<()> {
+        let tx = self.db.unchecked_transaction()?;
+        let reqs = serde_json::to_string(&m.reqs_done).unwrap_or_else(|_| "[]".into());
+        let wrap = m.wrap.as_ref().and_then(|w| serde_json::to_string(w).ok());
+        let values = params![
+            m.title, m.kind, m.play, m.person, m.lang, m.purpose, m.phase, m.minutes, m.created,
+            m.started, m.ended, m.assist, m.accom, m.cur, m.problem, reqs, m.rungs, wrap, m.id
+        ];
+        if m.id == 0 {
+            tx.execute(
+                "INSERT INTO meetings(title, kind, play, person, lang, purpose, phase, minutes,
+                    created, started, ended, assist, accom, cur, problem, reqs_done, rungs, wrap)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
+                    ?17, ?18)",
+                &values[..18],
+            )?;
+            m.id = tx.last_insert_rowid();
+        } else {
+            tx.execute(
+                "UPDATE meetings SET title = ?1, kind = ?2, play = ?3, person = ?4, lang = ?5,
+                    purpose = ?6, phase = ?7, minutes = ?8, created = ?9, started = ?10,
+                    ended = ?11, assist = ?12, accom = ?13, cur = ?14, problem = ?15,
+                    reqs_done = ?16, rungs = ?17, wrap = ?18
+                 WHERE id = ?19",
+                values,
+            )?;
+        }
+        let kept: Vec<i64> = m.cards.iter().map(|c| c.id).filter(|&id| id > 0).collect();
+        let old: Vec<i64> = {
+            let mut stmt = tx.prepare("SELECT id FROM meeting_cards WHERE meeting = ?1")?;
+            let ids = stmt.query_map(params![m.id], |r| r.get(0))?;
+            ids.collect::<rusqlite::Result<_>>()?
+        };
+        for id in old.iter().filter(|id| !kept.contains(id)) {
+            tx.execute("DELETE FROM meeting_cards WHERE id = ?1", params![id])?;
+        }
+        for (pos, c) in m.cards.iter_mut().enumerate() {
+            if c.id > 0 {
+                tx.execute(
+                    "UPDATE meeting_cards SET pos = ?1, text = ?2, who = ?3, done = ?4, kw = ?5
+                     WHERE id = ?6 AND meeting = ?7",
+                    params![pos as i64, c.text, c.who, c.done, c.kw, c.id, m.id],
+                )?;
+            } else {
+                tx.execute(
+                    "INSERT INTO meeting_cards(meeting, pos, text, who, done, kw)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![m.id, pos as i64, c.text, c.who, c.done, c.kw],
+                )?;
+                c.id = tx.last_insert_rowid();
+            }
+        }
+        tx.commit()
+    }
+
+    /// Adds a note (`""` is a mark) to meeting `meeting`; its id.
+    pub fn add_meeting_note(&self, meeting: i64, at: i64, text: &str) -> rusqlite::Result<i64> {
+        self.db.execute(
+            "INSERT INTO meeting_notes(meeting, at, text) VALUES (?1, ?2, ?3)",
+            params![meeting, at, text],
+        )?;
+        Ok(self.db.last_insert_rowid())
+    }
+
+    /// Removes note `note` of meeting `meeting`; whether there was one.
+    pub fn remove_meeting_note(&self, meeting: i64, note: i64) -> rusqlite::Result<bool> {
+        let n = self.db.execute(
+            "DELETE FROM meeting_notes WHERE id = ?1 AND meeting = ?2",
+            params![note, meeting],
+        )?;
+        Ok(n > 0)
+    }
+
+    /// Deletes meeting `id` with its cards and notes; whether there was one.
+    pub fn remove_meeting(&self, id: i64) -> rusqlite::Result<bool> {
+        let tx = self.db.unchecked_transaction()?;
+        tx.execute("DELETE FROM meeting_cards WHERE meeting = ?1", params![id])?;
+        tx.execute("DELETE FROM meeting_notes WHERE meeting = ?1", params![id])?;
+        let n = tx.execute("DELETE FROM meetings WHERE id = ?1", params![id])?;
+        tx.commit()?;
+        Ok(n > 0)
+    }
+
+    /// Deletes the meetings made before `before`, with their cards and notes; how many.
+    pub fn prune_meetings(&self, before: i64) -> rusqlite::Result<usize> {
+        let tx = self.db.unchecked_transaction()?;
+        let old = "SELECT id FROM meetings WHERE created < ?1";
+        tx.execute(
+            &format!("DELETE FROM meeting_cards WHERE meeting IN ({old})"),
+            params![before],
+        )?;
+        tx.execute(
+            &format!("DELETE FROM meeting_notes WHERE meeting IN ({old})"),
+            params![before],
+        )?;
+        let n = tx.execute("DELETE FROM meetings WHERE created < ?1", params![before])?;
+        tx.commit()?;
+        Ok(n)
     }
 
     /// Deletes transcript lines older than `before` (`calls.keep_days`).
@@ -5469,6 +5677,8 @@ mod tests {
         // v14's first, while the tables its indexes are on still exist.
         // Made at any version: every case drops it.
         const LET_THROUGH: &str = "DROP TABLE let_through;";
+        const V24: &str =
+            "DROP TABLE meetings; DROP TABLE meeting_cards; DROP TABLE meeting_notes;";
         const V23: &str =
             "ALTER TABLE jobs DROP COLUMN check_cmd; ALTER TABLE jobs DROP COLUMN check_hash;";
         const V22: &str = "ALTER TABLE setting_reverts DROP COLUMN set_to;";
@@ -5506,6 +5716,7 @@ mod tests {
             (20, ""),
             (21, ""),
             (22, ""),
+            (23, ""),
         ] {
             let dir = crate::test_dir(&format!("store-v{version}"));
             let path = dir.join("state.db");
@@ -5520,8 +5731,9 @@ mod tests {
             let v20 = if version < 20 { V20 } else { "" };
             let v21 = if version < 21 { V21 } else { "" };
             let v22 = if version < 22 { V22 } else { "" };
+            let v23 = if version < 23 { V23 } else { "" };
             db.execute_batch(&format!(
-                "{LET_THROUGH} {V23} {v22} {v21} {v20} {v19} {v18} {v17} {v16} {v15} {v14} {undo} PRAGMA user_version = {version};"
+                "{LET_THROUGH} {V24} {v23} {v22} {v21} {v20} {v19} {v18} {v17} {v16} {v15} {v14} {undo} PRAGMA user_version = {version};"
             ))
             .unwrap();
             drop(db);
@@ -5635,6 +5847,20 @@ mod tests {
             let job = store.job(j).unwrap().unwrap();
             assert_eq!((job.check.as_deref(), job.check_hash.as_deref()), (Some("ls"), Some("h")));
             assert_eq!(store.job(1).unwrap().unwrap().check, None, "a job from before v23");
+            // v24: a meeting with a card and a note, gone with it.
+            let mut m = crate::meeting::handle_at(
+                &store,
+                "zephyr.meeting_save",
+                &serde_json::json!({"title": "t", "kind": "chat", "cards": [{"text": "c"}]}),
+                5,
+            )
+            .unwrap();
+            let id = m["id"].take().as_i64().unwrap();
+            store.add_meeting_note(id, 6, "n").unwrap();
+            let got = store.meeting(id).unwrap().unwrap();
+            assert_eq!((got.cards.len(), got.notes.len()), (1, 1));
+            assert!(store.remove_meeting(id).unwrap());
+            assert_eq!(store.meeting(id).unwrap(), None);
             let now: i64 = store
                 .db
                 .pragma_query_value(None, "user_version", |r| r.get(0))

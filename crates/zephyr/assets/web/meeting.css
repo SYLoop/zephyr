@@ -1,0 +1,183 @@
+/* The meeting helper (DESIGN §4.27), M0: a browser window beside the call, and the phone remote.
+   Tokens from the v4 design spec. No motion: things change at once. */
+@font-face {
+  font-family: "Pretendard Variable";
+  font-weight: 45 920;
+  font-style: normal;
+  font-display: swap;
+  src: url("/fonts/PretendardVariable.woff2") format("woff2");
+}
+
+#meeting {
+  --m-bg: #0b0b0c;
+  --m-text: #f5f5f7;
+  --m-sub: #a1a1a6;
+  --m-hint: #d1d1d6;
+  --m-primary: #0071e3;
+  --m-focus: #2997ff;
+  --m-consent: #ff9230;
+  --m-practice: #6d7cff;
+  --m-practice-text: #c9cbff;
+  --m-accom: #30d158;
+  --m-accom-text: #a6f0bc;
+  --m-fill: rgba(118, 118, 128, 0.24);
+  --m-fill-hi: rgba(118, 118, 128, 0.4);
+  background: var(--m-bg);
+  color: var(--m-text);
+  font-family: "Pretendard Variable", Pretendard, "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+  padding: 12px;
+}
+#meeting * { transition: none !important; animation: none !important; }
+#meeting :focus-visible, #mz-toast :focus-visible { outline: 3px solid var(--m-focus); outline-offset: 2px; }
+
+.mz-root { max-width: 640px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+#meeting h2 { font-size: 17px; font-weight: 600; margin: 0; }
+#meeting h3 { font-size: 15px; font-weight: 600; margin: 0; color: var(--m-text); text-transform: none; letter-spacing: 0; }
+.mz-sub { font-size: 13px; color: var(--m-sub); margin: 0; }
+.mz-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.mz-grow { flex: 1; }
+.mz-col { display: flex; flex-direction: column; gap: 2px; text-align: left; }
+.mz-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* Controls */
+#meeting button, #meeting .mz-link {
+  min-height: 44px; border: 0; border-radius: 12px; padding: 0 14px;
+  background: var(--m-fill); color: var(--m-text); font: inherit; font-size: 14px; font-weight: 500;
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; text-decoration: none;
+}
+#meeting button:hover:not(:disabled), #meeting .mz-link:hover { background: var(--m-fill-hi); }
+#meeting button:disabled { opacity: 0.45; cursor: not-allowed; }
+#meeting button[aria-pressed="true"], #meeting button[aria-pressed="true"]:hover:not(:disabled) { background: var(--m-text); color: #000; }
+#meeting .mz-primary { background: var(--m-primary); color: #fff; font-size: 15px; font-weight: 600; border-radius: 22px; padding: 0 20px; }
+#meeting .mz-primary:hover:not(:disabled) { background: #0077ed; }
+#meeting .mz-primary:active { background: #0062c4; }
+#meeting .mz-cap { border-radius: 22px; padding: 0 16px; font-weight: 600; background: rgba(118, 118, 128, 0.28); }
+#meeting .mz-quiet { background: transparent; }
+#meeting .mz-icon { width: 44px; padding: 0; border-radius: 14px; background: transparent; flex: none; }
+#meeting .mz-icon[aria-pressed="true"] { background: var(--m-fill-hi); color: var(--m-text); }
+#meeting .mz-danger { color: #ff6961; }
+#meeting .mz-card {
+  min-height: 64px; padding: 10px 16px; text-align: left; flex-direction: column; align-items: flex-start;
+  gap: 2px; width: 100%; background: rgba(118, 118, 128, 0.2);
+}
+#meeting .mz-card[aria-pressed="true"] { background: rgba(0, 113, 227, 0.24); color: var(--m-text); box-shadow: inset 0 0 0 2px var(--m-primary); }
+.mz-card-title { font-size: 15px; font-weight: 600; }
+#meeting input[type="text"], #meeting input[type="email"], #meeting input[type="number"], #meeting textarea {
+  min-height: 44px; border: 0; border-radius: 12px; padding: 10px 12px; width: 100%;
+  background: rgba(118, 118, 128, 0.2); color: var(--m-text); font: inherit; font-size: 14px;
+}
+#meeting textarea { resize: vertical; line-height: 1.55; }
+#meeting input::placeholder, #meeting textarea::placeholder { color: var(--m-sub); }
+#meeting input[type="checkbox"] { width: 22px; height: 22px; min-height: 0; margin: 11px; accent-color: var(--m-primary); flex: none; }
+.mz-field { display: flex; flex-direction: column; gap: 4px; color: var(--m-sub); font-size: 13px; }
+
+/* Switch: knob position and the label say the state, not the colour alone. */
+#meeting .mz-switch { border-radius: 22px; padding: 0 12px 0 8px; font-size: 13px; font-weight: 600; background: rgba(118, 118, 128, 0.28); flex: none; }
+#meeting .mz-switch[aria-checked="true"] { background: rgba(118, 118, 128, 0.28); color: var(--m-text); }
+.mz-track { width: 36px; height: 22px; border-radius: 11px; padding: 2px; background: rgba(120, 120, 128, 0.5); display: flex; flex: none; }
+.mz-knob { width: 18px; height: 18px; border-radius: 50%; background: #fff; }
+[aria-checked="true"] > .mz-track { justify-content: flex-end; background: var(--m-practice); }
+.mz-switch.accom[aria-checked="true"] > .mz-track { background: var(--m-accom); }
+#meeting .mz-switch.wide { width: 100%; justify-content: space-between; text-align: left; min-height: 64px; padding: 10px 16px; border-radius: 12px; }
+.mz-switch.wide .mz-sub { font-weight: 400; }
+
+/* Persistent labels: on until switched off, seen by anyone who sees the screen. */
+.mz-labels { display: flex; flex-wrap: wrap; gap: 6px; }
+.mz-pill { font-size: 13px; font-weight: 600; border-radius: 999px; padding: 6px 12px; border: 1px solid; }
+.mz-pill.assist { color: #d6d8ff; background: rgba(40, 44, 110, 0.9); border-color: var(--m-practice); }
+.mz-pill.accom { color: var(--m-accom-text); background: rgba(10, 56, 26, 0.92); border-color: var(--m-accom); }
+.mz-pill.consent, .mz-badge.consent { color: var(--m-consent); border-color: var(--m-consent); background: transparent; }
+
+/* The island */
+.mz-island { background: rgba(0, 0, 0, 0.92); border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 30px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45); }
+.mz-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px; min-height: 60px; }
+.mz-badge { flex: none; margin-left: 6px; font-size: 12px; font-weight: 600; padding: 4px 10px; border: 1px solid; border-radius: 999px; }
+.mz-badge.practice { color: var(--m-practice-text); border-color: var(--m-practice); }
+.mz-badge.real { color: #e5e5ea; border-color: #8e8e93; }
+.mz-badge.real.accom { border-color: var(--m-accom); }
+.mz-now { flex: 1 1 140px; min-width: 0; font-size: 15px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mz-time { flex: none; font-size: 13px; font-weight: 500; color: var(--m-sub); font-variant-numeric: tabular-nums; }
+.mz-controls { display: flex; gap: 8px; align-items: center; margin-left: auto; }
+.mz-hintbox { margin: 0 8px; border-top: 1px solid rgba(84, 84, 88, 0.65); padding: 12px 10px 8px; display: flex; flex-direction: column; gap: 6px; }
+.mz-hintlabel { font-size: 12px; font-weight: 500; color: var(--m-sub); display: flex; gap: 8px; align-items: center; }
+.mz-dots { display: flex; gap: 4px; }
+.mz-dot { width: 18px; height: 4px; border-radius: 2px; background: rgba(118, 118, 128, 0.5); }
+.mz-dot.on { background: var(--m-practice-text); }
+.mz-line { margin: 0; font-size: 19px; line-height: 1.35; font-weight: 500; color: var(--m-hint); overflow-wrap: anywhere; }
+.mz-line strong { font-weight: 700; color: #fff; }
+.mz-code { margin: 0; padding: 12px 14px; border-radius: 12px; background: rgba(118, 118, 128, 0.2); font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 14px; line-height: 1.5; white-space: pre; overflow-x: auto; }
+.mz-basis { font-size: 13px; color: var(--m-sub); }
+.faded .mz-line, .faded .mz-hintlabel, .faded .mz-code { opacity: 0.55; }
+.mz-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 8px 8px; align-items: center; }
+.mz-chips .mz-close { margin-left: auto; }
+.mz-quick { display: flex; gap: 8px; align-items: center; }
+
+/* Panels */
+.mz-panel { background: rgba(30, 30, 32, 0.9); -webkit-backdrop-filter: blur(24px) saturate(1.6); backdrop-filter: blur(24px) saturate(1.6); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 20px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4); overflow: hidden; }
+.mz-panel.pinned { border-color: rgba(100, 170, 255, 0.6); }
+.mz-head { display: flex; align-items: center; gap: 4px; min-height: 56px; padding: 6px 6px 6px 16px; }
+.mz-head h3 { flex: 1; }
+.mz-body { padding: 0 12px 12px; display: flex; flex-direction: column; gap: 8px; }
+.mz-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.mz-list li { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 12px; }
+.mz-list li[aria-current="step"] { background: rgba(0, 113, 227, 0.28); }
+.mz-list li.done { color: #8e8e93; }
+.mz-mark { flex: none; min-width: 22px; text-align: center; font-weight: 600; font-variant-numeric: tabular-nums; }
+.mz-list .mz-at { flex: none; color: var(--m-sub); font-variant-numeric: tabular-nums; }
+.mz-list .mz-text { flex: 1; overflow-wrap: anywhere; }
+.mz-check { display: flex; align-items: center; gap: 4px; border-radius: 12px; }
+.mz-problem { margin: 0; font-size: 15px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.mz-problem.aid { font-size: 18px; line-height: 1.9; letter-spacing: 0.01em; word-spacing: 0.12em; }
+.mz-who { flex: none; font-size: 12px; font-weight: 600; border: 1px solid var(--m-sub); border-radius: 6px; padding: 2px 6px; color: var(--m-sub); }
+.mz-who.ai { border-style: dashed; }
+
+/* The widget overlay: the page behind is dimmed 35%. */
+.mz-dim { position: fixed; inset: 0; z-index: 3; background: rgba(0, 0, 0, 0.35); overflow-y: auto; padding: 12px; }
+.mz-layer { max-width: 560px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+.mz-wbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px; border-radius: 30px;
+  background: rgba(44, 44, 48, 0.62); -webkit-backdrop-filter: blur(30px) saturate(1.8); backdrop-filter: blur(30px) saturate(1.8);
+  border: 1px solid rgba(255, 255, 255, 0.14); }
+.mz-wbar .mz-sep { flex: 1; }
+
+/* Prep and wrap */
+.mz-sheet { background: rgba(30, 30, 32, 0.9); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 20px; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+.mz-q { font-size: 21px; font-weight: 600; margin: 0; line-height: 1.35; }
+.mz-steps { display: flex; gap: 6px; list-style: none; margin: 0; padding: 0; }
+.mz-steps li { font-size: 13px; font-weight: 600; padding: 4px 10px; border-radius: 999px; background: rgba(118, 118, 128, 0.24); }
+.mz-steps li[aria-current="step"] { background: var(--m-text); color: #000; }
+.mz-cardrow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px; border-radius: 12px; background: rgba(118, 118, 128, 0.12); }
+.mz-cardrow .mz-text-in { flex: 1 1 200px; }
+.mz-cardrow .mz-kw-in { flex: 1 1 120px; }
+.mz-foot { display: flex; gap: 8px; justify-content: space-between; align-items: center; }
+.mz-facts { list-style: none; margin: 0; padding: 0; }
+.mz-facts li { display: flex; justify-content: space-between; padding: 10px 0; border-top: 1px solid rgba(84, 84, 88, 0.65); }
+.mz-saved { font-size: 13px; color: var(--m-sub); min-height: 1.2em; }
+.mz-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+#meeting .mz-rowbtn { width: 100%; justify-content: flex-start; text-align: left; min-height: 56px; flex-wrap: wrap; }
+
+/* Toast */
+#mz-toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: 24px; z-index: 4; max-width: min(420px, calc(100vw - 24px));
+  background: rgba(29, 29, 31, 0.94); color: #f5f5f7; font-size: 14px; font-weight: 500; padding: 8px 8px 8px 18px; border-radius: 22px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3); display: flex; align-items: center; gap: 8px;
+  font-family: "Pretendard Variable", Pretendard, "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif; }
+#mz-toast:empty { display: none; }
+#mz-toast span { padding: 4px 10px 4px 0; }
+#mz-toast button { min-height: 44px; border: 0; border-radius: 22px; background: rgba(118, 118, 128, 0.4); color: #f5f5f7; font-weight: 600; padding: 0 14px; }
+
+/* The phone remote: the hint in the top third, 막혔어 in the thumb zone. */
+.mz-root.phone { max-width: none; min-height: calc(100vh - 140px); gap: 10px; }
+.phone .mz-ptop { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.phone .mz-ptop .mz-time { margin-left: auto; }
+.phone .mz-phint { min-height: 34vh; display: flex; flex-direction: column; justify-content: center; gap: 10px; padding: 8px 6px; }
+.phone .mz-pnow { font-size: 26px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+.phone .mz-line { font-size: 26px; }
+.phone .mz-basis { font-size: 14px; }
+.phone .mz-code { font-size: 12px; }
+.phone .mz-chips { padding: 0; gap: 8px; }
+#meeting .phone .mz-chips button, #meeting .phone .mz-pfoot button { min-height: 48px; font-size: 15px; }
+.phone .mz-spacer { flex: 1; }
+#meeting .phone .mz-big { min-height: 160px; border-radius: 40px; font-size: 32px; font-weight: 700; width: 100%; }
+.phone .mz-pfoot { display: flex; gap: 8px; padding-bottom: 12px; }
+.phone .mz-pfoot .mz-end { margin-left: auto; }

@@ -1710,6 +1710,13 @@ impl<'a> Router<'a> {
             AttachRequest::Goals(tx) => {
                 let _ = tx.send(self.goals_json());
             }
+            AttachRequest::Meeting {
+                method,
+                params,
+                reply,
+            } => {
+                let _ = reply.send(crate::meeting::handle(&self.store, &method, &params));
+            }
             AttachRequest::SettingsSet {
                 key,
                 value,

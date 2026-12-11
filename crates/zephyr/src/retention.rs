@@ -138,6 +138,12 @@ pub fn sweep(cfg: &Config, store: &Store, age: Duration) -> rusqlite::Result<usi
         Ok(n) => eprintln!("zephyr: pruned {n} lines of old call transcripts"),
         Err(e) => eprintln!("zephyr: pruning call transcripts failed: {e}"),
     }
+    // The meeting helper's meetings, with their cards and notes (DESIGN §4.27).
+    match store.prune_meetings(crate::now() - crate::meeting::KEEP_SECS) {
+        Ok(0) => {}
+        Ok(n) => eprintln!("zephyr: deleted {n} meetings older than 90 days"),
+        Err(e) => eprintln!("zephyr: deleting old meetings failed: {e}"),
+    }
     match store.expire_web_sessions(crate::now()) {
         Ok(0) => {}
         Ok(n) => eprintln!("zephyr: ended {n} expired web sessions"),
@@ -552,6 +558,37 @@ mod tests {
             .map(|t| t.goal)
             .collect();
         assert_eq!(goals, ["new"], "an old finished task goes");
+    }
+
+    #[test]
+    fn the_sweep_deletes_meetings_made_over_ninety_days_ago() {
+        let home = crate::test_dir("retention-meetings");
+        let cfg: Config = toml::from_str(&format!("rpi = '/r'\nhome = {home:?}\n")).unwrap();
+        std::fs::create_dir_all(cfg.state_dir()).unwrap();
+        let store = Store::open(&cfg.db_path()).unwrap();
+        let now = crate::now();
+        let made = |title: &str, at: i64| {
+            let p = serde_json::json!({"title": title, "kind": "chat", "cards": [{"text": "c"}]});
+            let m = crate::meeting::handle_at(&store, "zephyr.meeting_save", &p, at).unwrap();
+            let id = m["id"].as_i64().unwrap();
+            store.add_meeting_note(id, at, "n").unwrap();
+            id
+        };
+        let old = made("old", now - crate::meeting::KEEP_SECS - 60);
+        let new = made("new", now - crate::meeting::KEEP_SECS + 3600);
+        sweep(&cfg, &store, AGE).unwrap();
+        assert_eq!(store.meeting(old).unwrap(), None);
+        let kept = store.meeting(new).unwrap().expect("a newer meeting stays");
+        assert_eq!((kept.cards.len(), kept.notes.len()), (1, 1));
+        let db = rusqlite::Connection::open(cfg.db_path()).unwrap();
+        let left: i64 = db
+            .query_row(
+                "SELECT (SELECT count(*) FROM meeting_cards) + (SELECT count(*) FROM meeting_notes)",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(left, 2, "the old meeting's card and note went with it");
     }
 
     #[test]

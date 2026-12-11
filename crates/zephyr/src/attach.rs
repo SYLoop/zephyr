@@ -71,6 +71,19 @@ pub const WEB_METHODS: &[&str] = &[
     "zephyr.web_challenge",
     "zephyr.web_devices",
     "zephyr.desktop",
+    // The meeting helper (DESIGN §4.27), `crate::meeting::METHODS`.
+    "zephyr.meeting_list",
+    "zephyr.meeting_get",
+    "zephyr.meeting_save",
+    "zephyr.meeting_problems",
+    "zephyr.meeting_start",
+    "zephyr.meeting_set",
+    "zephyr.meeting_note",
+    "zephyr.meeting_note_rm",
+    "zephyr.meeting_ladder",
+    "zephyr.meeting_end",
+    "zephyr.meeting_wrap",
+    "zephyr.meeting_delete",
 ];
 /// One subscription per connection, so the id is fixed.
 const SUB_ID: u64 = 1;
@@ -161,6 +174,13 @@ pub enum AttachRequest {
     },
     /// `zephyr.goals`: the open goals, then those done since the last review (read-only).
     Goals(oneshot::Sender<Result<Value, String>>),
+    /// `zephyr.meeting_*` (DESIGN §4.27), answered by `crate::meeting::handle` on the router's
+    /// store: the result, or a JSON-RPC error code and reason.
+    Meeting {
+        method: String,
+        params: Value,
+        reply: oneshot::Sender<Result<Value, crate::meeting::Refusal>>,
+    },
     /// A waiting proposal's card as `zephyr.proposals` gives it now, and its digest
     /// (`Store::proposal_digest`): what a passkey is about to sign. `None` when none waits.
     Card {
@@ -626,6 +646,19 @@ impl Conn {
                 match (self.router.send(AttachRequest::Goals(tx)).await, rx.await) {
                     (Ok(()), Ok(Ok(value))) => (vec![ok(id, value)], false),
                     (Ok(()), Ok(Err(why))) => (vec![error(id, -32000, &why)], false),
+                    _ => (vec![error(id, -32000, "gateway is shutting down")], true),
+                }
+            }
+            m if crate::meeting::METHODS.contains(&m) => {
+                let (tx, rx) = oneshot::channel();
+                let req = AttachRequest::Meeting {
+                    method: m.to_string(),
+                    params: params.clone(),
+                    reply: tx,
+                };
+                match (self.router.send(req).await, rx.await) {
+                    (Ok(()), Ok(Ok(value))) => (vec![ok(id, value)], false),
+                    (Ok(()), Ok(Err((code, why)))) => (vec![error(id, code, &why)], false),
                     _ => (vec![error(id, -32000, "gateway is shutting down")], true),
                 }
             }
