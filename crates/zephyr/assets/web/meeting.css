@@ -58,6 +58,12 @@
 #meeting .mz-icon { width: 44px; padding: 0; border-radius: 14px; background: transparent; flex: none; }
 #meeting .mz-icon[aria-pressed="true"] { background: var(--m-fill-hi); color: var(--m-text); }
 #meeting .mz-danger { color: #ff6961; }
+/* A destructive confirm (지우기, 끝내기): red text and icon on a dark red, 5:1 or more. */
+#meeting .mz-destroy { color: #ff453a; background: #2a0d0b; box-shadow: inset 0 0 0 1px #ff453a; }
+#meeting .mz-destroy:hover:not(:disabled) { background: #3a1210; }
+.mz-confirm { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.mz-confirm-q { font-size: 14px; font-weight: 600; padding: 0 4px; }
+#meeting .mz-small { min-height: 36px; padding: 0 12px; font-size: 13px; font-weight: 500; color: var(--m-sub); }
 #meeting .mz-card {
   min-height: 64px; padding: 10px 16px; text-align: left; flex-direction: column; align-items: flex-start;
   gap: 2px; width: 100%; background: rgba(118, 118, 128, 0.2);
@@ -138,10 +144,11 @@
 .mz-who { flex: none; font-size: 12px; font-weight: 600; border: 1px solid var(--m-sub); border-radius: 6px; padding: 2px 6px; color: var(--m-sub); }
 .mz-who.ai { border-style: dashed; }
 
-/* The widget overlay: the page behind is dimmed 35%. */
-/* The overlay's surfaces are opaque, so nothing behind them reads through at a narrow width. */
-.mz-dim { position: fixed; inset: 0; z-index: 3; background: rgba(0, 0, 0, 0.72); overflow-y: auto; padding: 12px 12px 96px; }
-.mz-layer { max-width: 560px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+/* The widget overlay: one fully opaque column where the text sits (gaps included, so nothing
+   behind reads through between the bar and the panels); only around it is the page dimmed 35%. */
+.mz-dim { position: fixed; inset: 0; z-index: 3; background: rgba(0, 0, 0, 0.35); overflow-y: auto; padding: 12px 12px 96px; }
+.mz-layer { max-width: 560px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px;
+  background: var(--m-bg); border-radius: 24px; padding: 10px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5); }
 .mz-wbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px; border-radius: 30px;
   background: #2c2c30; border: 1px solid rgba(255, 255, 255, 0.14); }
 .mz-layer .mz-panel { background: #1e1e20; }
@@ -175,7 +182,7 @@
 
 /* The phone remote: the hint in the top third, 막혔어 in the thumb zone. */
 .mz-root.phone { max-width: none; min-height: calc(100vh - 140px); gap: 10px; }
-.phone .mz-ptop { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.phone .mz-ptop { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; }
 .phone .mz-ptop .mz-time { margin-left: auto; }
 .phone .mz-phint { min-height: 34vh; display: flex; flex-direction: column; justify-content: center; gap: 10px; padding: 8px 6px; }
 .phone .mz-pnow { font-size: 26px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
@@ -188,3 +195,16 @@
 #meeting .phone .mz-big { min-height: 160px; border-radius: 40px; font-size: 32px; font-weight: 700; width: 100%; }
 .phone .mz-pfoot { display: flex; gap: 8px; padding-bottom: 12px; }
 .phone .mz-pfoot .mz-end { margin-left: auto; }
+
+/* A live meeting, on every screen but its own (N1). Outside #meeting, so it sets its own type. */
+#mz-live { background: #0b0b0c; padding: 6px 12px; border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+  font-family: "Pretendard Variable", Pretendard, "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif; }
+#mz-live[hidden] { display: none; }
+#mz-live button { width: 100%; min-height: 44px; display: flex; align-items: center; gap: 10px; border: 0; border-radius: 12px;
+  padding: 0 14px; background: rgba(0, 113, 227, 0.24); box-shadow: inset 0 0 0 1px #0071e3; color: #f5f5f7;
+  font: inherit; font-size: 14px; font-weight: 600; text-align: left; cursor: pointer; }
+#mz-live button:hover { background: rgba(0, 113, 227, 0.36); }
+#mz-live button:focus-visible { outline: 3px solid #2997ff; outline-offset: 2px; }
+.mz-live-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #30d158; }
+.mz-live-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mz-live-open { flex: none; padding: 4px 12px; border-radius: 999px; background: #0071e3; color: #fff; }

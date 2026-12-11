@@ -469,9 +469,17 @@ impl Meeting {
 
     /// The `Meeting` object of the methods.
     pub fn json(&self) -> Value {
+        // Rule 5: a real coding meeting without accom is timer only, so its problem goes out
+        // without the text and the requirements.
+        let timer_only = self.play.as_deref() == Some("real") && !self.accom;
         let problem = self.problem.as_deref().and_then(problem).map(|p| {
-            json!({"id": p.id, "title": p.title, "level": p.level, "minutes": p.minutes,
-                   "text": p.text, "reqs": p.reqs})
+            let mut v = json!({"id": p.id, "title": p.title, "level": p.level,
+                               "minutes": p.minutes});
+            if !timer_only {
+                v["text"] = json!(p.text);
+                v["reqs"] = json!(p.reqs);
+            }
+            v
         });
         let cards: Vec<Value> = (self.cards.iter())
             .map(|c| {
@@ -591,7 +599,15 @@ pub fn handle_at(store: &Store, method: &str, p: &Value, now: i64) -> Result<Val
     match method {
         "zephyr.meeting_list" => {
             let list = store.meetings(LIST_MAX).map_err(db)?;
-            Ok(json!({"meetings": list.iter().map(Meeting::brief).collect::<Vec<_>>()}))
+            let counts = store.meeting_card_counts().map_err(db)?;
+            let rows: Vec<Value> = (list.iter())
+                .map(|m| {
+                    let mut row = m.brief();
+                    row["n_cards"] = json!(counts.get(&m.id).copied().unwrap_or(0));
+                    row
+                })
+                .collect();
+            Ok(json!({"meetings": rows}))
         }
         "zephyr.meeting_problems" => {
             let list: Vec<Value> = (PROBLEMS.iter())

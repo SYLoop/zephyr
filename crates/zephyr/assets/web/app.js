@@ -1217,6 +1217,8 @@
     phone: matchMedia("(pointer: coarse)").matches,
     breaks: 0,
     confirmDel: false,
+    confirmEnd: null, // the data-k of the end button asking "회의를 끝낼까요?"
+    live: null, // a live meeting's list row, for the banner on every screen
     saved: "",
     fadeT: null,
     toastT: null,
@@ -1312,6 +1314,7 @@
     trash: [["path", { d: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" }]],
     clock: [["circle", { cx: 12, cy: 12, r: 8 }], ["path", { d: "M12 8v4l3 2" }]],
     check: [["path", { d: "M5 12l5 5 9-10" }]],
+    stop: [["rect", { x: 6, y: 6, width: 12, height: 12, rx: 2 }]],
   };
 
   // A button: `k` keeps keyboard focus on it across a redraw.
@@ -1408,6 +1411,52 @@
       const again = root.querySelector('[data-k="' + key + '"]');
       if (again) again.focus();
     }
+    liveBar();
+  }
+
+  // The banner on every screen while a meeting is live and not the one open (N1).
+  function liveBar() {
+    const bar = $("mz-live");
+    if (!bar) return;
+    const it = meet.live;
+    const open = it && meet.m && meet.m.id === it.id && !$("meeting").hidden;
+    if (!it || open) {
+      bar.hidden = true;
+      bar.replaceChildren();
+      return;
+    }
+    const b = el("button", "");
+    b.type = "button";
+    b.append(el("span", "mz-live-dot"), el("span", "mz-live-text", "진행 중인 회의 · " + (it.title || KIND[it.kind])), el("span", "mz-live-open", "열기"));
+    b.setAttribute("aria-label", "진행 중인 회의 " + (it.title || KIND[it.kind]) + " 열기");
+    b.addEventListener("click", () => {
+      meet.m = null;
+      meet.d = null;
+      showScreen("meeting");
+      openMeeting(it.id);
+    });
+    bar.replaceChildren(b);
+    bar.hidden = false;
+  }
+
+  // Keeps the banner's meeting in step with a meeting read or entered here.
+  function trackLive(m) {
+    if (m.phase === "live") meet.live = { id: m.id, title: m.title, kind: m.kind, phase: m.phase };
+    else if (meet.live && meet.live.id === m.id) meet.live = null;
+  }
+
+  // The newest live meeting in a list, if any.
+  function noteLive(list) {
+    meet.live = (list || []).find((it) => it.phase === "live") || null;
+    liveBar();
+  }
+
+  async function checkLive() {
+    try {
+      noteLive((await rpc("zephyr.meeting_list", {})).meetings);
+    } catch (_) {
+      // the banner waits for the next connect
+    }
   }
 
   // Rules 3 and 6: shown whatever else is on screen, until switched off.
@@ -1432,6 +1481,7 @@
     if (meet.m) {
       try {
         meet.m = await rpc("zephyr.meeting_get", { id: meet.m.id });
+        trackLive(meet.m);
       } catch (error) {
         if (error && error.code === -32000) meet.m = null;
       }
@@ -1444,6 +1494,7 @@
     mrender();
     try {
       meet.list = (await rpc("zephyr.meeting_list", {})).meetings || [];
+      noteLive(meet.list);
     } catch (error) {
       failed(error, "회의 목록을 못 읽었어요.");
       meet.list = meet.list || [];
@@ -1456,7 +1507,7 @@
     head.append(el("h2", "mz-grow", "회의"), mbtn("새로 준비", "mz-primary", newMeeting, { k: "new" }));
     box.append(head);
     box.append(el("p", "mz-sub", "소리를 듣지 않고, 아무것도 보내지 않아요. 내가 쓴 카드와 메모만 써요."));
-    box.append(mswitch("폰 리모컨 화면", meet.phone, "", () => {
+    box.append(mswitch("폰 리모컨 화면", meet.phone, "wide", () => {
       meet.phone = !meet.phone;
       mrender();
     }, "phone", "큰 막혔어 버튼을 아래에 둬요. 폰에서는 저절로 켜져요."));
@@ -1469,16 +1520,42 @@
       return;
     }
     const rows = el("ul", "mz-rows");
-    for (const it of meet.list) {
+    const empty = meet.list.filter(emptyPrep);
+    for (const it of meet.list.filter((x) => !emptyPrep(x)).concat(empty)) {
       const li = el("li");
       const b = mbtn("", "mz-rowbtn", () => openMeeting(it.id), { k: "m" + it.id });
       b.append(el("span", "mz-card-title mz-grow", it.title || KIND[it.kind]));
       const play = it.play === "real" ? " · 실전" : it.play === "practice" ? " · 연습" : "";
-      b.append(el("span", "mz-sub", KIND[it.kind] + play + " · " + PHASE[it.phase] + " · " + kdate(it.started || it.created)));
+      const phase = emptyPrep(it) ? "빈 준비" : PHASE[it.phase];
+      b.append(el("span", "mz-sub", KIND[it.kind] + play + " · " + phase + " · " + kdate(it.started || it.created)));
       li.append(b);
       rows.append(li);
     }
     box.append(rows);
+    if (empty.length) {
+      box.append(mbtn("빈 준비 지우기 · " + empty.length + "개", "mz-quiet mz-danger", () => clearEmpty(empty), { icon: "trash", k: "clear-empty" }));
+    }
+  }
+
+  // A prep with no cards, untouched for a day: left behind, not being prepared.
+  const emptyPrep = (it) => it.phase === "prep" && !it.n_cards && now() - it.created > 86400;
+
+  async function clearEmpty(list) {
+    let n = 0;
+    for (const it of list) {
+      try {
+        await rpc("zephyr.meeting_delete", { id: it.id });
+        n += 1;
+      } catch (error) {
+        if (error && error.code === -32000) n += 1; // already gone
+        else {
+          failed(error, "빈 준비를 다 지우지 못했어요.");
+          break;
+        }
+      }
+    }
+    if (n) toast("빈 준비 " + n + "개를 지웠어요.");
+    loadMeeting();
   }
 
   async function openMeeting(id) {
@@ -1493,11 +1570,13 @@
   // Shows a meeting fresh: no hint, chips and ladder for its mode.
   function enter(m) {
     meet.m = m;
+    trackLive(m);
     meet.hint = null;
     meet.basis = false;
     meet.faded = false;
     meet.overlay = false;
     meet.confirmDel = false;
+    meet.confirmEnd = null;
     meet.saved = "";
     meet.readAid = false;
     meet.rung = m.kind === "coding" ? m.rungs || 0 : 0;
@@ -1529,6 +1608,7 @@
     meet.nameHint = false;
     meet.confirmDel = false;
     drawPrepAlone();
+    focusStep();
   }
 
   // ---- meeting: prep, one question a screen ----
@@ -1573,11 +1653,23 @@
   // Before the meeting has a row, the prep draws without one.
   function drawPrepAlone() {
     const root = $("meeting");
+    const active = document.activeElement;
+    const key = active && active.dataset ? active.dataset.k : null;
     const box = el("div", "mz-root");
     drawPrep(box, null);
     root.replaceChildren(box);
-    const first = box.querySelector("button, input");
-    if (first) first.focus();
+    if (key) {
+      const again = root.querySelector('[data-k="' + key + '"]');
+      if (again) again.focus();
+    }
+    liveBar();
+  }
+
+  // A new prep step starts at its first field, or else its question (N3).
+  function focusStep() {
+    const root = $("meeting");
+    const target = root.querySelector('.mz-sheet [data-k="person"]') || root.querySelector(".mz-sheet .mz-q");
+    if (target) target.focus();
   }
 
   function redrawPrep() {
@@ -1598,6 +1690,7 @@
     head.append(mbtn("", "mz-icon", toList, { icon: "close", aria: "준비 닫기 · 목록으로", k: "prep-close" }));
     sheet.append(head);
     const q = el("h3", "mz-q");
+    q.tabIndex = -1;
     sheet.append(q);
 
     if (at === "kind") {
@@ -1610,11 +1703,11 @@
     } else if (at === "who") {
       q.textContent = d.kind === "chat" ? "누구와, 무엇 때문에 만나나요?" : "어디 면접인가요?";
       sheet.append(field(d.kind === "chat" ? "상대 이름" : "회사 · 면접관",
-        input("text", d.person, d.kind === "chat" ? "예: 김OO" : "예: OO회사 1차", (v) => { d.person = v; }, { max: 80, k: "person" })));
+        input("text", d.person, d.kind === "chat" ? "예: 김OO" : "예: OO회사 1차", (v) => { d.person = v; dropNameHint(v); }, { max: 80, k: "person" })));
       sheet.append(field(d.kind === "chat" ? "이번 목적 한 줄" : "지원한 자리 한 줄",
         input("text", d.purpose, d.kind === "chat" ? "예: 추천 부탁하기" : "예: 백엔드 개발자", (v) => { d.purpose = v; }, { max: 200, k: "purpose" })));
       if (meet.nameHint) {
-        const note = el("p", "mz-hint-inline", "이름이 비어 있어요. 이대로면 제목이 「" + autoTitle(d) + "」이 돼요. 괜찮으면 다음을 한 번 더 눌러요.");
+        const note = el("p", "mz-hint-inline mz-namehint", "이름이 비어 있어요. 이대로면 제목이 「" + autoTitle(d) + "」이 돼요. 괜찮으면 다음을 한 번 더 눌러요.");
         note.setAttribute("role", "alert");
         sheet.append(note);
       }
@@ -1680,7 +1773,7 @@
 
     const foot = el("div", "mz-foot");
     foot.append(meet.step > 0
-      ? mbtn("이전", "", () => { meet.step -= 1; redrawPrep(); }, { icon: "back", k: "prev" })
+      ? mbtn("이전", "", () => { meet.step -= 1; redrawPrep(); focusStep(); }, { icon: "back", k: "prev" })
       : mbtn("목록", "", toList, { icon: "back", k: "prev" }));
     const last = meet.step === steps.length - 1 && at !== "kind";
     if (at !== "kind") {
@@ -1694,7 +1787,15 @@
 
   // Empty means the made title, shown as the placeholder.
   function titleField(d) {
-    return field("제목 (비우면 「" + autoTitle(d) + "」)", input("text", d.title, autoTitle(d), (v) => { d.title = v; }, { max: 80, k: "title" }));
+    return field("제목 (비우면 「" + autoTitle(d) + "」)", input("text", d.title, autoTitle(d), (v) => { d.title = v; dropNameHint(v); }, { max: 80, k: "title" }));
+  }
+
+  // The empty-name note goes as soon as a name or a title is typed.
+  function dropNameHint(v) {
+    if (!meet.nameHint || !v.trim()) return;
+    meet.nameHint = false;
+    const note = $("meeting").querySelector(".mz-namehint");
+    if (note) note.remove();
   }
 
   function drawCardsStep(sheet, q, d) {
@@ -1818,14 +1919,19 @@
       return;
     }
     meet.nameHint = false;
-    try {
-      await savePrep();
-    } catch (error) {
-      failed(error, "저장하지 못했어요. 다시 눌러 주세요.");
-      return;
+    // No row for a kind alone, nor for an empty first step: an empty draft never reaches the list.
+    const typed = at === "who" ? !!(d.person.trim() || d.purpose.trim()) : at === "problem" ? !!d.problem_id : at !== "kind";
+    if (d.id || typed) {
+      try {
+        await savePrep();
+      } catch (error) {
+        failed(error, "저장하지 못했어요. 다시 눌러 주세요.");
+        return;
+      }
     }
     meet.step = Math.min(meet.step + 1, prepSteps(d.kind).length - 1);
-    mrender();
+    redrawPrep();
+    focusStep();
   }
 
   async function startMeeting() {
@@ -2210,6 +2316,39 @@
     return m.kind === "chat" ? "회의 끝 · 정리" : "끝 · 돌아보기";
   }
 
+  // An end button that asks first, in its own place: "회의를 끝낼까요? [끝내기] [계속하기]",
+  // with 계속하기 focused (N2). An ended meeting cannot go back to live.
+  function endControl(label, cls, k) {
+    if (meet.confirmEnd !== k) {
+      return mbtn(label, cls, () => askEnd(k), { k });
+    }
+    const box = el("span", "mz-confirm");
+    box.setAttribute("role", "group");
+    box.setAttribute("aria-label", "회의 끝내기 확인");
+    box.append(el("span", "mz-confirm-q", "회의를 끝낼까요?"),
+      mbtn("끝내기", "mz-cap mz-destroy", endMeeting, { icon: "stop", k: k + "-yes" }),
+      mbtn("계속하기", "mz-cap", () => keepGoing(k), { k: k + "-no" }));
+    return box;
+  }
+
+  function askEnd(k) {
+    meet.confirmEnd = k;
+    mrender();
+    const stay = $("meeting").querySelector('[data-k="' + k + '-no"]');
+    if (stay) stay.focus();
+  }
+
+  function keepGoing(k) {
+    meet.confirmEnd = null;
+    mrender();
+    const back = $("meeting").querySelector('[data-k="' + k + '"]');
+    if (back) back.focus();
+  }
+
+  const markButton = () => mbtn("★ 지금 표시", "mz-cap", markNow, { aria: "지금 시간에 표시 남기기", k: "mark" });
+  const widgetButton = () => mbtn("위젯", "mz-cap mz-wbtn", toggleOverlay,
+    { icon: "grid", aria: "위젯 열기 (⌥⇧G)", pressed: meet.overlay, keys: "Alt+Shift+G", k: "widgets" });
+
   function drawLive(box, m) {
     const f = flags(m);
     box.append(labels(m));
@@ -2226,9 +2365,9 @@
     if (f.practice) controls.append(mswitch(m.assist ? "답·힌트 켜짐" : ASSIST_OFF, m.assist, "", () => setAssist(!m.assist), "assist"));
     if (f.real) controls.append(mswitch(m.accom ? "편의 지원 켜짐" : "편의 지원 꺼짐", m.accom, "accom", () => setAccom(!m.accom), "accom"));
     if (widgetItems(m).length) {
-      controls.append(mbtn("", "mz-icon", toggleOverlay, { icon: "grid", aria: "위젯 열기 (Alt+Shift+G)", pressed: meet.overlay, keys: "Alt+Shift+G", k: "widgets" }));
+      controls.append(widgetButton());
     }
-    controls.append(f.timerOnly ? mbtn("끝났어요", "mz-cap", endMeeting, { k: "end" }) : stuckButton());
+    controls.append(f.timerOnly ? endControl("끝났어요", "mz-cap", "end") : stuckButton());
     bar.append(controls);
     island.append(bar, hintBlock(m, false));
     if (meet.hint) island.append(chipsRow(m, true));
@@ -2241,11 +2380,11 @@
 
     if (!f.timerOnly) {
       const quick = el("div", "mz-quick");
-      quick.append(mbtn("지금 표시", "mz-cap", markNow, { icon: "clock", k: "mark" }));
+      quick.append(markButton());
       const next = meet.hint ? null : nextItemButton(m);
       if (next) quick.append(next);
       quick.append(el("span", "mz-grow"));
-      quick.append(mbtn(endLabel(m), "mz-cap mz-quiet", endMeeting, { k: "end2" }));
+      quick.append(endControl(endLabel(m), "mz-cap mz-quiet", "end2"));
       box.append(quick);
       box.append(el("p", "mz-sub", "Space 막혔어 · ⌥⇧G 위젯 · 화면 공유에도 그대로 보여요."));
     }
@@ -2257,6 +2396,8 @@
     if (f.practice) top.append(mswitch(m.assist ? "답·힌트 켜짐" : ASSIST_OFF, m.assist, "", () => setAssist(!m.assist), "assist"));
     if (f.real) top.append(mswitch(m.accom ? "편의 지원 켜짐" : "편의 지원 꺼짐", m.accom, "accom", () => setAccom(!m.accom), "accom"));
     top.append(timeNode(m));
+    // 종료 sits up here, small, away from the thumb row; timer only keeps 끝났어요 below.
+    if (!f.timerOnly) top.append(endControl("종료", "mz-cap mz-quiet mz-small", "end"));
     box.append(top);
     box.append(hintBlock(m, true));
     if (!f.timerOnly) box.append(chipsRow(m, false));
@@ -2266,13 +2407,14 @@
     if (!f.timerOnly) box.append(stuckButton("mz-big"));
     const foot = el("div", "mz-pfoot");
     if (!f.timerOnly) {
-      foot.append(mbtn("지금 표시", "mz-cap", markNow, { k: "mark" }));
+      foot.append(markButton());
       if (widgetItems(m).some((it) => it[0] === "memo")) {
         foot.append(mbtn("메모", "mz-cap", () => { meet.open.memo = true; meet.overlay = true; mrender(); }, { k: "memo-open" }));
       }
-      if (widgetItems(m).length) foot.append(mbtn("", "mz-icon", toggleOverlay, { icon: "grid", aria: "위젯 열기", pressed: meet.overlay, k: "widgets" }));
+      if (widgetItems(m).length) foot.append(widgetButton());
+    } else {
+      foot.append(endControl("끝났어요", "mz-cap mz-end", "end"));
     }
-    foot.append(mbtn(f.timerOnly ? "끝났어요" : "종료", "mz-cap mz-quiet mz-end", endMeeting, { k: "end" }));
     box.append(foot);
   }
 
@@ -2301,7 +2443,7 @@
       bar.append(mbtn(label, "mz-cap", () => { meet.open[k] = !meet.open[k]; mrender(); }, { pressed: !!meet.open[k], k: "w-" + k }));
     }
     bar.append(el("span", "mz-sep"));
-    bar.append(mbtn(endLabel(m), "mz-cap mz-quiet", endMeeting, { k: "w-end" }));
+    bar.append(endControl(endLabel(m), "mz-cap mz-quiet", "w-end"));
     bar.append(mbtn("", "mz-icon", toggleOverlay, { icon: "close", aria: "위젯 닫기 (Alt+Shift+G)", keys: "Alt+Shift+G", k: "w-close" }));
     layer.append(bar);
     for (const [k] of items) if (meet.open[k]) layer.append(panel(m, k, false));
@@ -2903,7 +3045,7 @@
     row.setAttribute("aria-label", "지우기 확인");
     row.append(el("span", "mz-grow", "카드, 메모, 정리까지 모두 바로 지워요. 되돌릴 수 없어요."));
     row.append(mbtn("취소", "", () => { meet.confirmDel = false; mrender(); }, { k: "del-no" }));
-    row.append(mbtn("지우기", "mz-primary", deleteMeeting, { k: "del-yes" }));
+    row.append(mbtn("지우기", "mz-cap mz-destroy", deleteMeeting, { icon: "trash", k: "del-yes" }));
     return row;
   }
 
@@ -2912,6 +3054,7 @@
     if (!id) return toList();
     try {
       await rpc("zephyr.meeting_delete", { id });
+      if (meet.live && meet.live.id === id) meet.live = null;
       clearTimeout(meet.saveT);
       toast("회의 기록을 지웠어요.");
       toList();
@@ -2945,6 +3088,9 @@
       if (event.altKey && event.shiftKey && event.code === "KeyG") {
         event.preventDefault();
         toggleOverlay();
+      } else if (event.key === "Escape" && meet.confirmEnd) {
+        event.preventDefault();
+        keepGoing(meet.confirmEnd);
       } else if (event.key === "Escape" && meet.overlay) {
         event.preventDefault();
         toggleOverlay();
@@ -2968,6 +3114,7 @@
       return;
     }
     if (meet.m && !$("meeting").hidden) loadMeeting();
+    else checkLive(); // no meeting view open: is one live somewhere (another device)?
   }
 
   const loaders = {
@@ -2985,6 +3132,7 @@
     if (name !== "meeting") meet.want = null;
     syncHash();
     if (loaders[name]) loaders[name]();
+    liveBar();
   }
 
   function wire() {

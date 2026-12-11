@@ -3290,6 +3290,15 @@ impl Store {
         rows.collect()
     }
 
+    /// How many cards each meeting has (meetings with none are left out).
+    pub fn meeting_card_counts(&self) -> rusqlite::Result<std::collections::HashMap<i64, i64>> {
+        let mut stmt = self
+            .db
+            .prepare("SELECT meeting, count(*) FROM meeting_cards GROUP BY meeting")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.collect()
+    }
+
     /// Writes a meeting and its cards in one transaction: a new one (id 0) gets its id, a new
     /// card (id 0) its id, and a card no longer listed is deleted. Notes are written apart.
     pub fn save_meeting(&self, m: &mut Meeting) -> rusqlite::Result<()> {

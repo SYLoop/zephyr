@@ -4448,6 +4448,85 @@ async fn the_meeting_rules_are_kept_by_the_server() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_real_coding_meeting_without_accom_sends_no_problem_text() {
+    let (gw, mut ws) = meeting_ws("meeting-timer-only").await;
+    let m = ws
+        .meeting(
+            "save",
+            json!({"title": "c", "kind": "coding", "play": "real", "problem_id": "pair"}),
+        )
+        .await;
+    let id = m["id"].clone();
+    let keys = |m: &Value| {
+        let mut k: Vec<String> = m["problem"].as_object().unwrap().keys().cloned().collect();
+        k.sort();
+        k
+    };
+    // Rule 5: timer only, so the problem keeps its name and length but not its text.
+    assert_eq!(keys(&m), ["id", "level", "minutes", "title"]);
+    ws.meeting("start", json!({"id": id})).await;
+    assert_eq!(
+        keys(&ws.meeting("get", json!({"id": id})).await),
+        ["id", "level", "minutes", "title"]
+    );
+    // 편의 지원 brings the text and the requirements back; switching it off takes them away.
+    let on = ws.meeting("set", json!({"id": id, "accom": true})).await;
+    assert!(
+        on["problem"]["text"].is_string() && on["problem"]["reqs"].is_array(),
+        "{on}"
+    );
+    let off = ws.meeting("set", json!({"id": id, "accom": false})).await;
+    assert!(
+        off["problem"]["text"].is_null() && off["problem"]["reqs"].is_null(),
+        "{off}"
+    );
+    let ended = ws.meeting("end", json!({"id": id})).await;
+    assert!(ended["problem"]["text"].is_null(), "{ended}");
+    // Practice keeps the whole problem.
+    let p = ws
+        .meeting(
+            "save",
+            json!({"title": "p", "kind": "coding", "problem_id": "pair"}),
+        )
+        .await;
+    assert!(p["problem"]["text"].is_string() && p["problem"]["reqs"].is_array());
+    gw.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_real_interview_with_no_cards_takes_one_while_live() {
+    let (gw, mut ws) = meeting_ws("meeting-add-live").await;
+    let m = ws
+        .meeting(
+            "save",
+            json!({"title": "i", "kind": "interview", "play": "real"}),
+        )
+        .await;
+    let id = m["id"].clone();
+    ws.meeting("start", json!({"id": id})).await;
+    let listed = ws.meeting("list", json!({})).await;
+    assert_eq!(listed["meetings"][0]["n_cards"], 0);
+    // What the app's "메모 추가" sends.
+    let got = ws
+        .meeting(
+            "save",
+            json!({"id": id, "cards": [{"text": "결제 장애, 3일 만에 복구", "who": "me"}]}),
+        )
+        .await;
+    assert_eq!(
+        (&got["phase"], &got["cards"][0]["text"], &got["cur"]),
+        (
+            &json!("live"),
+            &json!("결제 장애, 3일 만에 복구"),
+            &json!(0)
+        )
+    );
+    let listed = ws.meeting("list", json!({})).await;
+    assert_eq!(listed["meetings"][0]["n_cards"], 1);
+    gw.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_meeting_ladder_gives_each_rung_and_records_the_highest() {
     let (gw, mut ws) = meeting_ws("meeting-ladder").await;
     let iv = ws
