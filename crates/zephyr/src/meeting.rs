@@ -32,6 +32,7 @@ pub const METHODS: &[&str] = &[
     "zephyr.meeting_end",
     "zephyr.meeting_wrap",
     "zephyr.meeting_delete",
+    "zephyr.meeting_resume",
 ];
 
 /// Bad params and rule refusals.
@@ -67,6 +68,13 @@ const DUE_MAX: usize = 40;
 const SUBJECT_MAX: usize = 200;
 /// Room for the thank-you template and 20 actions at their limit.
 const BODY_MAX: usize = 16_000;
+/// A coding meeting's own requirement lines, in place of a built-in problem's.
+pub const REQS_MAX: usize = 12;
+pub const REQ_MAX: usize = 200;
+/// `meeting_resume` takes a meeting back to live this long after its end.
+pub const RESUME_SECS: i64 = 30 * 60;
+/// A card's tags: a question they may ask (with the owner's short answer), or the owner's own.
+pub const TAGS: &[&str] = &["they_ask", "my_q"];
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Meeting {
@@ -87,6 +95,8 @@ pub struct Meeting {
     pub created: i64,
     pub started: Option<i64>,
     pub ended: Option<i64>,
+    /// When the owner pressed "call started"; the clock counts from it, else from `started`.
+    pub call_at: Option<i64>,
     pub assist: bool,
     pub accom: bool,
     pub cur: i64,
@@ -96,8 +106,13 @@ pub struct Meeting {
     /// Oldest first.
     pub notes: Vec<Note>,
     pub reqs_done: Vec<i64>,
+    /// Coding: the owner's own requirement lines, used when there is no built-in problem.
+    pub reqs_custom: Vec<String>,
     pub rungs: i64,
     pub wrap: Option<Wrap>,
+    /// The highest note id the wrap-up was filled from, so an end after `meeting_resume` adds
+    /// only the notes taken since. Not in the JSON.
+    pub wrap_note: i64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -112,6 +127,8 @@ pub struct Card {
     pub kw: String,
     /// A promise (약속): the wrap-up lists it as an action.
     pub todo: bool,
+    /// `they_ask` | `my_q` (`TAGS`), or none.
+    pub tag: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -157,6 +174,35 @@ pub struct Problem {
     pub reqs: &'static [&'static str],
     pub ladder: [(&'static str, &'static str, &'static str); 3],
     pub code: &'static str,
+    /// The same problem in English (original wording), for a meeting whose `lang` is not `ko`.
+    pub en: Words,
+}
+
+/// A problem's words in one language.
+#[derive(Clone, Copy)]
+pub struct Words {
+    pub title: &'static str,
+    pub level: &'static str,
+    pub text: &'static str,
+    pub reqs: &'static [&'static str],
+    pub ladder: [(&'static str, &'static str, &'static str); 3],
+}
+
+impl Problem {
+    /// Its words: English when `en`, else the Korean.
+    pub fn words(&self, en: bool) -> Words {
+        if en {
+            self.en
+        } else {
+            Words {
+                title: self.title,
+                level: self.level,
+                text: self.text,
+                reqs: self.reqs,
+                ladder: self.ladder,
+            }
+        }
+    }
 }
 
 pub const PROBLEMS: &[Problem] = &[
@@ -181,6 +227,25 @@ pub const PROBLEMS: &[Problem] = &[
         ],
         code: "def pair(nums, goal):\n    seen = {}\n    for i, x in enumerate(nums):\n        \
                if goal - x in seen:\n            return [seen[goal - x], i]\n        seen[x] = i\n",
+        en: Words {
+            title: "Two places that add up",
+            level: "Easy",
+            text: "You get a list of integers nums and a target goal. Return the two places \
+                   (indices) whose values add up to goal, smaller one first. Exactly one such \
+                   pair exists, and a place cannot be used twice.",
+            reqs: &[
+                "Take a list of integers nums and a target goal",
+                "Return the two places whose values add up to goal",
+                "Return the smaller place first",
+                "Exactly one pair exists",
+                "Never use one place twice",
+            ],
+            ladder: [
+                ("Work out a four-number example ", "by hand", " first"),
+                ("Write each value you pass into a ", "value → place map", ", and one pass is enough"),
+                ("", "Answer code", " · one pass, O(n)"),
+            ],
+        },
     },
     Problem {
         id: "brackets",
@@ -203,6 +268,24 @@ pub const PROBLEMS: &[Problem] = &[
         code: "def balanced(s):\n    match = {')': '(', ']': '[', '}': '{'}\n    stack = []\n    \
                for c in s:\n        if c in match:\n            if not stack or stack.pop() != match[c]:\n                \
                return False\n        else:\n            stack.append(c)\n    return not stack\n",
+        en: Words {
+            title: "Matching brackets",
+            level: "Easy",
+            text: "A string s holds only the six characters ( ) [ ] { }. Return true if every \
+                   opening bracket is closed by one of the same kind in the right order, else \
+                   false. An empty string is true.",
+            reqs: &[
+                "Take a string s made of the six bracket characters",
+                "Brackets must pair with their own kind",
+                "The last bracket opened must close first",
+                "An empty string is true",
+            ],
+            ladder: [
+                ("Explain out loud why ", "([)]", " is wrong"),
+                ("The last one opened closes first, so keep them on a ", "stack", ""),
+                ("", "Answer code", " · one stack, O(n)"),
+            ],
+        },
     },
     Problem {
         id: "window",
@@ -226,6 +309,24 @@ pub const PROBLEMS: &[Problem] = &[
         code: "def longest(s):\n    last = {}\n    left = best = 0\n    for right, c in enumerate(s):\n        \
                if last.get(c, -1) >= left:\n            left = last[c] + 1\n        last[c] = right\n        \
                best = max(best, right - left + 1)\n    return best\n",
+        en: Words {
+            title: "Longest stretch without a repeated character",
+            level: "Medium",
+            text: "You get a string s. Among its unbroken stretches with no character in them \
+                   twice, return the length of the longest. s has at most 100,000 characters.",
+            reqs: &[
+                "Take a string s",
+                "A stretch must be unbroken",
+                "No character appears twice in a stretch",
+                "Return the length of the longest stretch",
+                "s has at most 100,000 characters",
+            ],
+            ladder: [
+                ("In \"abcabcbb\", ", "grow and shrink a stretch", " by hand"),
+                ("Use ", "two pointers", ", left and right, with each character's last place"),
+                ("", "Answer code", " · sliding window, O(n)"),
+            ],
+        },
     },
     Problem {
         id: "rooms",
@@ -249,6 +350,24 @@ pub const PROBLEMS: &[Problem] = &[
         code: "import heapq\n\ndef rooms(meetings):\n    ends = []\n    for start, end in sorted(meetings):\n        \
                if ends and ends[0] <= start:\n            heapq.heapreplace(ends, end)\n        else:\n            \
                heapq.heappush(ends, end)\n    return len(ends)\n",
+        en: Words {
+            title: "How many rooms",
+            level: "Medium",
+            text: "You get a list of meetings as [start, end] pairs. Return the fewest rooms \
+                   needed to hold every meeting without overlap. A meeting that starts exactly \
+                   when another ends may use the same room.",
+            reqs: &[
+                "Take a list of [start, end] pairs",
+                "Meetings that overlap in time use different rooms",
+                "A meeting starting when another ends may share its room",
+                "Return the fewest rooms needed",
+            ],
+            ladder: [
+                ("Draw three meetings ", "on a timeline", ""),
+                ("Go in start order and take the room that frees first from a ", "min-heap", ""),
+                ("", "Answer code", " · sort and heap, O(n log n)"),
+            ],
+        },
     },
 ];
 
@@ -267,20 +386,27 @@ pub struct Rung {
 }
 
 const RUNG_LABELS: [&str; 3] = ["살짝", "힌트", "답"];
+const RUNG_LABELS_EN: [&str; 3] = ["Nudge", "Hint", "Answer"];
+
+/// Whether a meeting in `lang` speaks English: every language but `ko` (`mix` included).
+pub fn english(lang: &str) -> bool {
+    lang != "ko"
+}
 
 impl Rung {
-    fn json(&self) -> Value {
+    fn json(&self, en: bool) -> Value {
+        let labels = if en { RUNG_LABELS_EN } else { RUNG_LABELS };
         json!({
             "rung": self.rung,
-            "label": RUNG_LABELS[(self.rung - 1) as usize],
+            "label": labels[(self.rung - 1) as usize],
             "pre": self.pre, "kw": self.kw, "post": self.post, "code": self.code,
         })
     }
 }
 
-/// A coding problem's rung `n` (1..=3).
-pub fn problem_rung(p: &Problem, n: i64) -> Rung {
-    let (pre, kw, post) = p.ladder[(n - 1) as usize];
+/// A coding problem's rung `n` (1..=3), in English when `en`.
+pub fn problem_rung(p: &Problem, n: i64, en: bool) -> Rung {
+    let (pre, kw, post) = p.words(en).ladder[(n - 1) as usize];
     Rung {
         rung: n,
         pre: pre.into(),
@@ -305,9 +431,15 @@ fn first_clause(text: &str) -> &str {
 }
 
 /// An interview rung from the owner's story card: 1 a structure nudge, 2 the card's keyword
-/// (or its first clause), 3 the whole card as an example answer.
-pub fn story_rung(card: &Card, n: i64) -> Rung {
+/// (or its first clause), 3 the whole card as an example answer. `en`: the daemon's words in
+/// English.
+pub fn story_rung(card: &Card, n: i64, en: bool) -> Rung {
     let (pre, kw, post) = match n {
+        1 if en => (
+            "Start with ".to_string(),
+            "the result".into(),
+            ", in one sentence".into(),
+        ),
         1 => (
             String::new(),
             "결과부터".into(),
@@ -324,7 +456,12 @@ pub fn story_rung(card: &Card, n: i64) -> Rung {
         }
         _ => {
             let (before, kw, after) = around(&card.text, &card.kw);
-            (format!("예시 답: {before}"), kw, after)
+            let label = if en {
+                "Example answer: "
+            } else {
+                "예시 답: "
+            };
+            (format!("{label}{before}"), kw, after)
         }
     };
     Rung {
@@ -336,76 +473,68 @@ pub fn story_rung(card: &Card, n: i64) -> Rung {
     }
 }
 
-/// What `meeting_end` fills the wrap-up with, without a model: the owner's notes, the actions
-/// their cards and notes name, and for a chat a Korean thank-you draft.
-pub fn prefill(m: &Meeting) -> Wrap {
-    let base = m.started.unwrap_or(m.created);
-    // Minutes are the floor of the seconds since the start, as the app's timer shows them. A
-    // mark says which card was on screen, so it keeps its context.
-    let summary = (m.notes.iter())
-        .map(|n| {
-            let min = ((n.at - base) / 60).max(0);
-            let text = n.text.trim();
-            if !text.is_empty() {
-                return format!("{min}분 · {text}");
-            }
-            let card = (n.card)
-                .and_then(|i| usize::try_from(i).ok())
-                .and_then(|i| m.cards.get(i));
-            match card {
-                Some(c) => format!("{min}분 · ★ 표시 · {}", c.text),
-                None => format!("{min}분 · ★ 표시"),
-            }
-        })
-        .take(SUMMARY_MAX)
-        .collect();
-    let mut actions: Vec<Action> = vec![];
-    let mut add = |text: &str| {
-        let text = one_line(text);
-        let text = text.as_str();
-        if !text.is_empty() && !actions.iter().any(|a| a.text == text) {
-            actions.push(Action {
-                text: text.into(),
-                due: String::new(),
-                on: true,
-            });
-        }
-    };
-    for c in m.cards.iter().filter(|c| c.todo) {
-        add(&c.text);
+/// Adds `text` (made one line) to `actions` unless it is empty or already there.
+fn add_action(actions: &mut Vec<Action>, text: &str) {
+    let text = one_line(text);
+    if !text.is_empty() && !actions.iter().any(|a| a.text == text) {
+        actions.push(Action {
+            text,
+            due: String::new(),
+            on: true,
+        });
     }
-    for n in &m.notes {
-        let t = n.text.trim();
+}
+
+/// The summary lines and the action texts of the notes after note id `after`.
+fn from_notes(m: &Meeting, after: i64) -> (Vec<String>, Vec<String>) {
+    let base = m.clock();
+    let en = english(&m.lang);
+    let mut lines = vec![];
+    let mut actions = vec![];
+    for n in m.notes.iter().filter(|n| n.id > after) {
+        // Minutes are the floor of the seconds since the clock's start, as the app's timer
+        // shows them. A mark on a card keeps its context.
+        let min = ((n.at - base) / 60).max(0);
+        let head = if en {
+            format!("{min} min · ")
+        } else {
+            format!("{min}분 · ")
+        };
+        let text = n.text.trim();
+        let mark = if en { "★ mark" } else { "★ 표시" };
+        let card = (n.card)
+            .and_then(|i| usize::try_from(i).ok())
+            .and_then(|i| m.cards.get(i));
+        lines.push(match (text, card) {
+            ("", Some(c)) => format!("{head}{mark} · {}", c.text),
+            ("", None) => format!("{head}{mark}"),
+            (text, _) => format!("{head}{text}"),
+        });
         let rest = ["할 일", "TODO", "todo", "→"]
             .iter()
-            .find_map(|p| t.strip_prefix(p));
+            .find_map(|p| text.strip_prefix(p));
         if let Some(rest) = rest {
-            add(rest.trim_start_matches([':', ' ', '-']));
+            actions.push(rest.trim_start_matches([':', ' ', '-']).to_string());
         }
+    }
+    lines.truncate(SUMMARY_MAX);
+    (lines, actions)
+}
+
+/// What `meeting_end` fills the wrap-up with, without a model: the owner's notes, the actions
+/// their cards and notes name, and for a chat a thank-you draft in the meeting's language.
+pub fn prefill(m: &Meeting) -> Wrap {
+    let (summary, from) = from_notes(m, 0);
+    let mut actions: Vec<Action> = vec![];
+    for c in m.cards.iter().filter(|c| c.todo) {
+        add_action(&mut actions, &c.text);
+    }
+    for a in &from {
+        add_action(&mut actions, a);
     }
     actions.truncate(ACTIONS_MAX);
     let draft = if m.kind == "chat" {
-        let person = m.person.trim();
-        let (hello, subject) = match person {
-            "" => ("안녕하세요.".to_string(), "오늘 감사했습니다".to_string()),
-            p => (
-                format!("{p}님, 안녕하세요."),
-                format!("{p}님, 오늘 감사했습니다"),
-            ),
-        };
-        let mut body = format!("{hello}\n\n오늘 시간 내 주셔서 감사했습니다.\n");
-        if !actions.is_empty() {
-            body.push_str("\n이야기 나눈 대로 아래 일을 챙기겠습니다.\n");
-            for a in &actions {
-                body.push_str(&format!("- {}\n", a.text));
-            }
-        }
-        body.push_str("\n다시 한번 감사드립니다.\n");
-        Draft {
-            to: String::new(),
-            subject,
-            body,
-        }
+        draft(m.person.trim(), &actions, english(&m.lang))
     } else {
         Draft::default()
     };
@@ -414,6 +543,65 @@ pub fn prefill(m: &Meeting) -> Wrap {
         actions,
         draft,
         step: 1,
+    }
+}
+
+/// The wrap-up of a meeting ended again after `meeting_resume`: the owner's edits kept, and
+/// the notes taken since the last fill added to the summary and the actions.
+pub fn refill(m: &Meeting, mut w: Wrap) -> Wrap {
+    let (lines, from) = from_notes(m, m.wrap_note);
+    w.summary.extend(lines);
+    w.summary.truncate(SUMMARY_MAX);
+    for a in &from {
+        add_action(&mut w.actions, a);
+    }
+    w.actions.truncate(ACTIONS_MAX);
+    w
+}
+
+/// A chat's follow-up: thanks and the actions, to nobody yet.
+fn draft(person: &str, actions: &[Action], en: bool) -> Draft {
+    let (hello, subject, thanks, list, bye) = if en {
+        (
+            match person {
+                "" => "Hi,".to_string(),
+                p => format!("Hi {p},"),
+            },
+            match person {
+                "" => "Thank you for your time".to_string(),
+                p => format!("Thank you for your time, {p}"),
+            },
+            "Thank you for taking the time to talk with me today.",
+            "As we discussed, I will follow up on:",
+            "Thanks again,",
+        )
+    } else {
+        (
+            match person {
+                "" => "안녕하세요.".to_string(),
+                p => format!("{p}님, 안녕하세요."),
+            },
+            match person {
+                "" => "오늘 감사했습니다".to_string(),
+                p => format!("{p}님, 오늘 감사했습니다"),
+            },
+            "오늘 시간 내 주셔서 감사했습니다.",
+            "이야기 나눈 대로 아래 일을 챙기겠습니다.",
+            "다시 한번 감사드립니다.",
+        )
+    };
+    let mut body = format!("{hello}\n\n{thanks}\n");
+    if !actions.is_empty() {
+        body.push_str(&format!("\n{list}\n"));
+        for a in actions {
+            body.push_str(&format!("- {}\n", a.text));
+        }
+    }
+    body.push_str(&format!("\n{bye}\n"));
+    Draft {
+        to: String::new(),
+        subject,
+        body,
     }
 }
 
@@ -432,8 +620,9 @@ pub fn normalize(m: &mut Meeting) {
     if m.play.as_deref() != Some("real") {
         m.accom = false;
     }
-    if m.kind != "coding" && m.problem.is_some() {
+    if m.kind != "coding" && (m.problem.is_some() || !m.reqs_custom.is_empty()) {
         m.problem = None;
+        m.reqs_custom.clear();
         m.reqs_done.clear();
     }
     let last = (m.cards.len() as i64 - 1).max(0);
@@ -448,13 +637,15 @@ impl Meeting {
             kind: kind.into(),
             play: None,
             person: String::new(),
-            lang: "ko".into(),
+            // All sessions are in English unless the owner picks Korean.
+            lang: "en".into(),
             purpose: String::new(),
             phase: "prep".into(),
             minutes: if kind == "chat" { 30 } else { 45 },
             created: now,
             started: None,
             ended: None,
+            call_at: None,
             assist: false,
             accom: false,
             cur: 0,
@@ -462,8 +653,24 @@ impl Meeting {
             cards: vec![],
             notes: vec![],
             reqs_done: vec![],
+            reqs_custom: vec![],
             rungs: 0,
             wrap: None,
+            wrap_note: 0,
+        }
+    }
+
+    /// When the meeting's clock starts: the call, else the meeting's start, else its making.
+    pub fn clock(&self) -> i64 {
+        self.call_at.or(self.started).unwrap_or(self.created)
+    }
+
+    /// The requirements checked off with `meeting_set {req}`: the built-in problem's, else the
+    /// owner's own lines (coding).
+    pub fn reqs(&self) -> Vec<&str> {
+        match self.problem.as_deref().and_then(problem) {
+            Some(p) => p.words(english(&self.lang)).reqs.to_vec(),
+            None => self.reqs_custom.iter().map(String::as_str).collect(),
         }
     }
 
@@ -471,21 +678,40 @@ impl Meeting {
     pub fn json(&self) -> Value {
         // Rule 5: a real coding meeting without accom is timer only, so its problem goes out
         // without the text and the requirements.
+        // The owner's own requirement lines are hidden the same way.
         let timer_only = self.play.as_deref() == Some("real") && !self.accom;
-        let problem = self.problem.as_deref().and_then(problem).map(|p| {
-            // n_reqs always goes out, so the wrap can count checks against it.
-            let mut v = json!({"id": p.id, "title": p.title, "level": p.level,
-                               "minutes": p.minutes, "n_reqs": p.reqs.len()});
-            if !timer_only {
-                v["text"] = json!(p.text);
-                v["reqs"] = json!(p.reqs);
+        let problem = match self.problem.as_deref().and_then(problem) {
+            Some(p) => {
+                let w = p.words(english(&self.lang));
+                // n_reqs always goes out, so the wrap can count checks against it.
+                let mut v = json!({"id": p.id, "title": w.title, "level": w.level,
+                                   "minutes": p.minutes, "n_reqs": w.reqs.len()});
+                if !timer_only {
+                    v["text"] = json!(w.text);
+                    v["reqs"] = json!(w.reqs);
+                }
+                Some(v)
             }
-            v
-        });
+            // No built-in problem: the owner's lines, with no title or text of their own.
+            None if !self.reqs_custom.is_empty() => {
+                let mut v = json!({"id": null, "title": null, "level": null, "minutes": null,
+                                   "n_reqs": self.reqs_custom.len()});
+                if !timer_only {
+                    v["reqs"] = json!(self.reqs_custom);
+                }
+                Some(v)
+            }
+            None => None,
+        };
+        let reqs_custom = if timer_only {
+            Value::Null
+        } else {
+            json!(self.reqs_custom)
+        };
         let cards: Vec<Value> = (self.cards.iter())
             .map(|c| {
                 json!({"id": c.id, "text": c.text, "who": c.who, "done": c.done, "kw": c.kw,
-                       "todo": c.todo})
+                       "todo": c.todo, "tag": c.tag})
             })
             .collect();
         let notes: Vec<Value> = (self.notes.iter())
@@ -495,9 +721,10 @@ impl Meeting {
             "id": self.id, "title": self.title, "kind": self.kind, "play": self.play,
             "person": self.person, "lang": self.lang, "purpose": self.purpose,
             "phase": self.phase, "minutes": self.minutes, "created": self.created,
-            "started": self.started, "ended": self.ended, "assist": self.assist,
-            "accom": self.accom, "cur": self.cur, "problem": problem, "cards": cards,
-            "notes": notes, "reqs_done": self.reqs_done, "rungs": self.rungs, "wrap": self.wrap,
+            "started": self.started, "ended": self.ended, "call_at": self.call_at,
+            "assist": self.assist, "accom": self.accom, "cur": self.cur, "problem": problem,
+            "cards": cards, "notes": notes, "reqs_done": self.reqs_done,
+            "reqs_custom": reqs_custom, "rungs": self.rungs, "wrap": self.wrap,
         })
     }
 
@@ -611,10 +838,14 @@ pub fn handle_at(store: &Store, method: &str, p: &Value, now: i64) -> Result<Val
             Ok(json!({"meetings": rows}))
         }
         "zephyr.meeting_problems" => {
+            // In the language asked for, English by default as a new meeting is.
+            let lang = one_of(text(p, "lang", 10)?, "lang", &["ko", "en", "mix"])?;
+            let en = english(lang.as_deref().unwrap_or("en"));
             let list: Vec<Value> = (PROBLEMS.iter())
                 .map(|p| {
-                    json!({"id": p.id, "title": p.title, "level": p.level,
-                           "minutes": p.minutes, "text": p.text, "reqs": p.reqs})
+                    let w = p.words(en);
+                    json!({"id": p.id, "title": w.title, "level": w.level,
+                           "minutes": p.minutes, "text": w.text, "reqs": w.reqs})
                 })
                 .collect();
             Ok(json!({"problems": list}))
@@ -632,19 +863,34 @@ pub fn handle_at(store: &Store, method: &str, p: &Value, now: i64) -> Result<Val
             m.started = Some(now);
             save(store, m)
         }
-        "zephyr.meeting_set" => meeting_set(store, p),
+        "zephyr.meeting_set" => meeting_set(store, p, now),
         "zephyr.meeting_note" => {
             let m = load(store, id_of(p, "id")?)?;
             if m.phase == "prep" {
                 return Err(bad("notes start once the meeting is live"));
             }
             let text = multiline(p, "text", NOTE_MAX)?.unwrap_or_default();
+            // With `note_id`: that note's text changed (a mark given a label), its time and
+            // card kept.
+            if !p["note_id"].is_null() {
+                let id = id_of(p, "note_id")?;
+                let mut note =
+                    (m.notes.into_iter().find(|n| n.id == id)).ok_or_else(|| gone("note"))?;
+                store.set_meeting_note(m.id, id, &text).map_err(db)?;
+                note.text = text;
+                return Ok(
+                    json!({"note": {"id": note.id, "at": note.at, "text": note.text,
+                                          "card": note.card}}),
+                );
+            }
             if m.notes.len() >= NOTES_MAX {
                 return Err(bad(format!("at most {NOTES_MAX} notes")));
             }
-            // The card on screen: the one the app names, else `cur`, while live and with cards.
+            // The card on screen: the one the app names, else `cur` for a typed note, while
+            // live and with cards. A mark is the time alone unless the app names a card.
             let card = match &p["card"] {
                 _ if m.phase != "live" || m.cards.is_empty() => None,
+                Value::Null if text.is_empty() => None,
                 Value::Null => Some(m.cur),
                 v => match v.as_i64() {
                     Some(i) if (0..m.cards.len() as i64).contains(&i) => Some(i),
@@ -672,7 +918,27 @@ pub fn handle_at(store: &Store, method: &str, p: &Value, now: i64) -> Result<Val
             m.ended = Some(now);
             m.assist = false;
             m.accom = false;
-            m.wrap = Some(prefill(&m));
+            m.wrap = Some(match m.wrap.take() {
+                Some(w) => refill(&m, w),
+                None => prefill(&m),
+            });
+            m.wrap_note = m.notes.iter().map(|n| n.id).max().unwrap_or(m.wrap_note);
+            save(store, m)
+        }
+        "zephyr.meeting_resume" => {
+            let mut m = load(store, id_of(p, "id")?)?;
+            if m.phase != "wrap" {
+                return Err(bad("the meeting has not ended"));
+            }
+            if m.ended.is_none_or(|e| now - e > RESUME_SECS) {
+                return Err(bad("the meeting ended over 30 minutes ago"));
+            }
+            // Notes, cards and the wrap-up's edits stay; the switches stay off until the owner
+            // turns them on again.
+            m.phase = "live".into();
+            m.ended = None;
+            m.assist = false;
+            m.accom = false;
             save(store, m)
         }
         "zephyr.meeting_wrap" => meeting_wrap(store, p),
@@ -703,9 +969,10 @@ fn meeting_save(store: &Store, p: &Value, now: i64) -> Result<Value, Refusal> {
         },
     };
     let problem_id = text(p, "problem_id", 40)?;
+    // `""` takes the problem away: a coding meeting needs none.
     if problem_id
         .as_deref()
-        .is_some_and(|id| problem(id).is_none())
+        .is_some_and(|id| !id.is_empty() && problem(id).is_none())
     {
         return Err(bad("no such problem"));
     }
@@ -759,7 +1026,12 @@ fn meeting_save(store: &Store, p: &Value, now: i64) -> Result<Value, Refusal> {
         if m.kind != "coding" {
             return Err(bad("only a coding meeting has a problem"));
         }
-        if m.problem.as_deref() != Some(id.as_str()) {
+        if id.is_empty() {
+            if m.problem.take().is_some() {
+                m.reqs_done.clear();
+                m.rungs = 0;
+            }
+        } else if m.problem.as_deref() != Some(id.as_str()) {
             m.problem = Some(id.clone());
             m.reqs_done.clear();
             m.rungs = 0;
@@ -774,6 +1046,21 @@ fn meeting_save(store: &Store, p: &Value, now: i64) -> Result<Value, Refusal> {
     if !p["cards"].is_null() {
         apply_cards(&mut m, &p["cards"])?;
     }
+    if !p["reqs_custom"].is_null() {
+        let lines = reqs_custom(&p["reqs_custom"])?;
+        if m.kind != "coding" {
+            return Err(bad("only a coding meeting has requirements"));
+        }
+        if m.phase == "wrap" {
+            return Err(bad("requirements cannot change after the meeting ended"));
+        }
+        if lines != m.reqs_custom {
+            if m.problem.is_none() {
+                m.reqs_done.clear();
+            }
+            m.reqs_custom = lines;
+        }
+    }
     let max = if m.kind == "interview" {
         STORIES_MAX
     } else {
@@ -784,6 +1071,24 @@ fn meeting_save(store: &Store, p: &Value, now: i64) -> Result<Value, Refusal> {
     }
     normalize(&mut m);
     save(store, m)
+}
+
+/// The owner's requirement lines: a list of at most `REQS_MAX` one-line strings of at most
+/// `REQ_MAX` characters; empty lines are dropped.
+fn reqs_custom(v: &Value) -> Result<Vec<String>, Refusal> {
+    let list = v
+        .as_array()
+        .ok_or_else(|| bad("reqs_custom must be a list"))?;
+    let mut lines = vec![];
+    for l in list {
+        if let Some(l) = text(&json!({"req": l}), "req", REQ_MAX)?.filter(|l| !l.is_empty()) {
+            lines.push(l);
+        }
+    }
+    if lines.len() > REQS_MAX {
+        return Err(bad(format!("at most {REQS_MAX} requirements")));
+    }
+    Ok(lines)
 }
 
 /// Replaces the cards with `given`: a card with an `id` is that card edited (its `done`
@@ -810,8 +1115,20 @@ fn apply_cards(m: &mut Meeting, given: &Value) -> Result<(), Refusal> {
             return Err(bad("kw must be part of the card's text"));
         }
         let todo = flag(c, "todo")?;
-        let (id, done, was) = match &c["id"] {
-            Value::Null => (0, false, false),
+        // `tag` left out keeps the card's; `null` clears it.
+        let tag = match c.get("tag") {
+            None => None,
+            Some(Value::Null) => Some(None),
+            Some(Value::String(t)) if TAGS.contains(&t.as_str()) => Some(Some(t.clone())),
+            Some(_) => {
+                return Err(bad(format!(
+                    "tag must be null or one of {}",
+                    TAGS.join(", ")
+                )))
+            }
+        };
+        let (id, done, was, was_tag) = match &c["id"] {
+            Value::Null => (0, false, false, None),
             v => {
                 let id = v
                     .as_i64()
@@ -820,7 +1137,7 @@ fn apply_cards(m: &mut Meeting, given: &Value) -> Result<(), Refusal> {
                 if cards.iter().any(|c: &Card| c.id == id) {
                     return Err(bad("a card is listed twice"));
                 }
-                (id, old.done, old.todo)
+                (id, old.done, old.todo, old.tag.clone())
             }
         };
         cards.push(Card {
@@ -830,6 +1147,7 @@ fn apply_cards(m: &mut Meeting, given: &Value) -> Result<(), Refusal> {
             done,
             kw,
             todo: todo.unwrap_or(was),
+            tag: tag.unwrap_or(was_tag),
         });
     }
     if m.phase == "live" && !(m.cards.iter()).all(|o| cards.iter().any(|c| c.id == o.id)) {
@@ -843,7 +1161,7 @@ fn text_field(c: &Value, key: &str) -> Result<Option<String>, Refusal> {
     text(c, key, 20)
 }
 
-fn meeting_set(store: &Store, p: &Value) -> Result<Value, Refusal> {
+fn meeting_set(store: &Store, p: &Value, now: i64) -> Result<Value, Refusal> {
     let mut m = load(store, id_of(p, "id")?)?;
     if m.phase == "wrap" {
         return Err(bad("the meeting has ended"));
@@ -871,6 +1189,12 @@ fn meeting_set(store: &Store, p: &Value) -> Result<Value, Refusal> {
         }
         m.accom = on;
     }
+    match flag(p, "call_start")? {
+        None => {}
+        Some(true) if m.phase == "live" => m.call_at = Some(now),
+        Some(true) => return Err(bad("the call clock starts once the meeting is live")),
+        Some(false) => return Err(bad("call_start must be true")),
+    }
     if !p["cur"].is_null() {
         let cur = p["cur"]
             .as_i64()
@@ -889,12 +1213,7 @@ fn meeting_set(store: &Store, p: &Value) -> Result<Value, Refusal> {
     if !p["req"].is_null() {
         let index = id_of(&p["req"], "index")?;
         let on = flag(&p["req"], "on")?.unwrap_or(true);
-        let reqs = m
-            .problem
-            .as_deref()
-            .and_then(problem)
-            .map_or(0, |p| p.reqs.len());
-        if index < 0 || index as usize >= reqs {
+        if index < 0 || index as usize >= m.reqs().len() {
             return Err(bad("no such requirement"));
         }
         m.reqs_done.retain(|&i| i != index);
@@ -921,7 +1240,7 @@ fn meeting_ladder(store: &Store, p: &Value) -> Result<Value, Refusal> {
     let rung = if m.kind == "coding" {
         let pr =
             (m.problem.as_deref().and_then(problem)).ok_or_else(|| bad("no problem chosen"))?;
-        problem_rung(pr, n)
+        problem_rung(pr, n, english(&m.lang))
     } else {
         let q = match &p["q"] {
             Value::Null => m.cur,
@@ -929,13 +1248,13 @@ fn meeting_ladder(store: &Store, p: &Value) -> Result<Value, Refusal> {
         };
         let card = (usize::try_from(q).ok().and_then(|q| m.cards.get(q)))
             .ok_or_else(|| bad("no story card there"))?;
-        story_rung(card, n)
+        story_rung(card, n, english(&m.lang))
     };
     if n > m.rungs {
         m.rungs = n;
         store.save_meeting(&mut m).map_err(db)?;
     }
-    Ok(rung.json())
+    Ok(rung.json(english(&m.lang)))
 }
 
 fn meeting_wrap(store: &Store, p: &Value) -> Result<Value, Refusal> {
@@ -1028,6 +1347,7 @@ mod tests {
             done: false,
             kw: kw.into(),
             todo: false,
+            tag: None,
         }
     }
 
@@ -1042,42 +1362,79 @@ mod tests {
     fn the_problems_are_complete() {
         assert!(PROBLEMS.len() >= 3);
         for p in PROBLEMS {
-            assert!(!p.title.is_empty() && !p.text.is_empty() && p.reqs.len() >= 3);
             assert!(MINUTES.contains(&p.minutes));
-            for (pre, kw, post) in p.ladder {
-                assert!(!kw.is_empty(), "{}", p.id);
-                assert!(!(pre.is_empty() && post.is_empty()), "{}", p.id);
+            for en in [false, true] {
+                let w = p.words(en);
+                assert!(!w.title.is_empty() && !w.text.is_empty() && w.reqs.len() >= 3);
+                assert_eq!(w.reqs.len(), p.reqs.len(), "{}", p.id);
+                for (pre, kw, post) in w.ladder {
+                    assert!(!kw.is_empty(), "{}", p.id);
+                    assert!(!(pre.is_empty() && post.is_empty()), "{}", p.id);
+                }
+                assert!(problem_rung(p, 2, en).code.is_empty());
+                assert!(problem_rung(p, 3, en).code.contains("def "), "{}", p.id);
             }
-            assert!(problem_rung(p, 2).code.is_empty());
-            assert!(problem_rung(p, 3).code.contains("def "), "{}", p.id);
         }
+    }
+
+    #[test]
+    fn an_english_meetings_problem_and_ladder_have_no_hangul() {
+        let hangul = |v: &Value| {
+            v.to_string().chars().any(|c| {
+                ('\u{AC00}'..='\u{D7A3}').contains(&c) || ('\u{3130}'..='\u{318F}').contains(&c)
+            })
+        };
+        let s = store_named("meeting-en");
+        for lang in ["en", "mix"] {
+            let list = call(&s, "problems", json!({"lang": lang})).unwrap();
+            assert!(!hangul(&list), "{list}");
+            for p in PROBLEMS {
+                let m = call(
+                    &s,
+                    "save",
+                    json!({"title": "t", "kind": "coding", "lang": lang, "problem_id": p.id}),
+                )
+                .unwrap();
+                assert!(!hangul(&m["problem"]), "{}", m["problem"]);
+                let id = m["id"].clone();
+                call(&s, "set", json!({"id": id, "assist": true})).unwrap();
+                call(&s, "start", json!({"id": id})).unwrap();
+                for rung in 1..=3 {
+                    let r = call(&s, "ladder", json!({"id": id, "rung": rung})).unwrap();
+                    assert!(!hangul(&r), "{r}");
+                }
+            }
+        }
+        // Korean stays Korean.
+        let ko = call(&s, "problems", json!({"lang": "ko"})).unwrap();
+        assert_eq!(ko["problems"][0]["title"], PROBLEMS[0].title);
     }
 
     #[test]
     fn story_rungs_come_from_the_card() {
         let c = card("어려웠던 프로젝트: 결제 장애, 3일 만에 복구", "결제 장애");
-        let one = story_rung(&c, 1);
+        let one = story_rung(&c, 1, false);
         assert_eq!(one.kw, "결과부터");
-        let two = story_rung(&c, 2);
+        let two = story_rung(&c, 2, false);
         assert_eq!(
             (two.pre.as_str(), two.kw.as_str(), two.post.as_str()),
             ("어려웠던 프로젝트: ", "결제 장애", "")
         );
-        let three = story_rung(&c, 3);
+        let three = story_rung(&c, 3, false);
         assert_eq!(three.pre, "예시 답: 어려웠던 프로젝트: ");
         assert_eq!(three.kw, "결제 장애");
         assert_eq!(three.post, ", 3일 만에 복구");
         // No keyword: the first clause, then the whole card.
         let plain = card("팀 리드 경험, 다섯 명", "");
-        assert_eq!(story_rung(&plain, 2).kw, "팀 리드 경험");
-        let three = story_rung(&plain, 3);
+        assert_eq!(story_rung(&plain, 2, false).kw, "팀 리드 경험");
+        let three = story_rung(&plain, 3, false);
         assert_eq!(
             (three.kw.as_str(), three.post.as_str()),
             ("", "팀 리드 경험, 다섯 명")
         );
         // A keyword past the first clause is shown alone.
         let late = card("갈등: 배포 일정, 먼저 듣기", "먼저 듣기");
-        assert_eq!(story_rung(&late, 2).kw, "먼저 듣기");
+        assert_eq!(story_rung(&late, 2, false).kw, "먼저 듣기");
     }
 
     #[test]
@@ -1107,6 +1464,7 @@ mod tests {
     #[test]
     fn prefill_uses_notes_and_cards_only() {
         let mut m = Meeting::new("chat", 0);
+        m.lang = "ko".into();
         m.person = "김OO".into();
         m.started = Some(600);
         let promise = Card {
@@ -1159,6 +1517,56 @@ mod tests {
     }
 
     #[test]
+    fn an_english_meeting_is_wrapped_up_in_english_from_the_call_clock() {
+        let mut m = Meeting::new("chat", 0);
+        assert_eq!(m.lang, "en", "English by default");
+        m.person = "Kim".into();
+        m.started = Some(0);
+        m.call_at = Some(300);
+        m.cards = vec![card("Topic", "")];
+        let note = |id, at, text: &str, card| Note {
+            id,
+            at,
+            text: text.into(),
+            card,
+        };
+        m.notes = vec![
+            note(1, 420, "hiring next month", None),
+            note(2, 480, "", None),
+            note(3, 540, "", Some(0)),
+            note(4, 600, "todo: send the link", None),
+        ];
+        let w = prefill(&m);
+        assert_eq!(
+            w.summary,
+            [
+                "2 min · hiring next month",
+                "3 min · ★ mark",
+                "4 min · ★ mark · Topic",
+                "5 min · todo: send the link"
+            ]
+        );
+        assert_eq!(w.draft.subject, "Thank you for your time, Kim");
+        assert!(w.draft.body.starts_with("Hi Kim,\n\nThank you"));
+        assert!(w.draft.body.contains("- send the link\n"));
+        assert_eq!(
+            story_rung(&card("a, b", ""), 3, true).pre,
+            "Example answer: "
+        );
+        // After a resume, the owner's edits stay and only the later notes are added.
+        let mut edited = w.clone();
+        edited.summary = vec!["mine".into()];
+        edited.actions.clear();
+        m.wrap_note = 4;
+        m.notes.push(note(5, 660, "→ call back", None));
+        let again = refill(&m, edited);
+        assert_eq!(again.summary, ["mine", "6 min · → call back"]);
+        let acts: Vec<&str> = again.actions.iter().map(|a| a.text.as_str()).collect();
+        assert_eq!(acts, ["call back"]);
+        assert_eq!(again.draft, w.draft);
+    }
+
+    #[test]
     fn the_handle_applies_rules_and_limits() {
         let s = store();
         let m = call(
@@ -1190,7 +1598,7 @@ mod tests {
         );
         call(&s, "start", json!({"id": id})).unwrap();
         let r = call(&s, "ladder", json!({"id": id, "rung": 3})).unwrap();
-        assert_eq!(r["label"], "답");
+        assert_eq!(r["label"], "Answer");
         assert!(r["code"].as_str().unwrap().contains("seen"));
         // Play is fixed once live, by either method; the same play is no change.
         for (method, p) in [

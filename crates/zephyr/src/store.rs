@@ -9,12 +9,14 @@ use crate::meeting::{Card as MeetingCard, Meeting, Note as MeetingNote};
 
 /// The columns `meeting_row` reads, in its order.
 const MEETING_COLS: &str = "id, title, kind, play, person, lang, purpose, phase, minutes, \
-    created, started, ended, assist, accom, cur, problem, reqs_done, rungs, wrap";
+    created, started, ended, assist, accom, cur, problem, reqs_done, rungs, wrap, call_at, \
+    reqs_custom, wrap_note";
 
 /// A `meetings` row read with `MEETING_COLS`, its cards and notes not yet.
 fn meeting_row(r: &rusqlite::Row) -> rusqlite::Result<Meeting> {
     let reqs: String = r.get(16)?;
     let wrap: Option<String> = r.get(18)?;
+    let reqs_custom: String = r.get(20)?;
     Ok(Meeting {
         id: r.get(0)?,
         title: r.get(1)?,
@@ -37,10 +39,13 @@ fn meeting_row(r: &rusqlite::Row) -> rusqlite::Result<Meeting> {
         reqs_done: serde_json::from_str(&reqs).unwrap_or_default(),
         rungs: r.get(17)?,
         wrap: wrap.and_then(|w| serde_json::from_str(&w).ok()),
+        call_at: r.get(19)?,
+        reqs_custom: serde_json::from_str(&reqs_custom).unwrap_or_default(),
+        wrap_note: r.get(21)?,
     })
 }
 
-const SCHEMA_VERSION: i64 = 24;
+const SCHEMA_VERSION: i64 = 25;
 
 /// Queued and running tasks allowed at once (DESIGN §4.12); a start past this is refused.
 pub const MAX_OPEN_TASKS: i64 = 64;
@@ -1358,6 +1363,17 @@ impl Store {
                     card INTEGER); -- the index of the card on screen
                  CREATE INDEX meeting_notes_meeting ON meeting_notes(meeting);
                  PRAGMA user_version = 24;",
+            )?;
+        }
+        if version < 25 {
+            // The meeting helper's call clock, a coding meeting's own requirement lines, the
+            // last note its wrap-up was filled from (for `meeting_resume`), and a card's tag.
+            db.execute_batch(
+                "ALTER TABLE meetings ADD COLUMN call_at INTEGER;
+                 ALTER TABLE meetings ADD COLUMN reqs_custom TEXT NOT NULL DEFAULT '[]';
+                 ALTER TABLE meetings ADD COLUMN wrap_note INTEGER NOT NULL DEFAULT 0;
+                 ALTER TABLE meeting_cards ADD COLUMN tag TEXT; -- they_ask|my_q
+                 PRAGMA user_version = 25;",
             )?;
         }
         // The messages, posts and payments a run let go, by digest alone, so a second one the
@@ -3252,7 +3268,7 @@ impl Store {
             return Ok(None);
         };
         let mut stmt = self.db.prepare(
-            "SELECT id, text, who, done, kw, todo FROM meeting_cards WHERE meeting = ?1
+            "SELECT id, text, who, done, kw, todo, tag FROM meeting_cards WHERE meeting = ?1
              ORDER BY pos, id",
         )?;
         let cards = stmt.query_map(params![id], |r| {
@@ -3263,6 +3279,7 @@ impl Store {
                 done: r.get(3)?,
                 kw: r.get(4)?,
                 todo: r.get(5)?,
+                tag: r.get(6)?,
             })
         })?;
         m.cards = cards.collect::<rusqlite::Result<_>>()?;
@@ -3305,17 +3322,39 @@ impl Store {
         let tx = self.db.unchecked_transaction()?;
         let reqs = serde_json::to_string(&m.reqs_done).unwrap_or_else(|_| "[]".into());
         let wrap = m.wrap.as_ref().and_then(|w| serde_json::to_string(w).ok());
+        let custom = serde_json::to_string(&m.reqs_custom).unwrap_or_else(|_| "[]".into());
         let values = params![
-            m.title, m.kind, m.play, m.person, m.lang, m.purpose, m.phase, m.minutes, m.created,
-            m.started, m.ended, m.assist, m.accom, m.cur, m.problem, reqs, m.rungs, wrap, m.id
+            m.title,
+            m.kind,
+            m.play,
+            m.person,
+            m.lang,
+            m.purpose,
+            m.phase,
+            m.minutes,
+            m.created,
+            m.started,
+            m.ended,
+            m.assist,
+            m.accom,
+            m.cur,
+            m.problem,
+            reqs,
+            m.rungs,
+            wrap,
+            m.call_at,
+            custom,
+            m.wrap_note,
+            m.id
         ];
         if m.id == 0 {
             tx.execute(
                 "INSERT INTO meetings(title, kind, play, person, lang, purpose, phase, minutes,
-                    created, started, ended, assist, accom, cur, problem, reqs_done, rungs, wrap)
+                    created, started, ended, assist, accom, cur, problem, reqs_done, rungs, wrap,
+                    call_at, reqs_custom, wrap_note)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-                    ?17, ?18)",
-                &values[..18],
+                    ?17, ?18, ?19, ?20, ?21)",
+                &values[..21],
             )?;
             m.id = tx.last_insert_rowid();
         } else {
@@ -3323,8 +3362,9 @@ impl Store {
                 "UPDATE meetings SET title = ?1, kind = ?2, play = ?3, person = ?4, lang = ?5,
                     purpose = ?6, phase = ?7, minutes = ?8, created = ?9, started = ?10,
                     ended = ?11, assist = ?12, accom = ?13, cur = ?14, problem = ?15,
-                    reqs_done = ?16, rungs = ?17, wrap = ?18
-                 WHERE id = ?19",
+                    reqs_done = ?16, rungs = ?17, wrap = ?18, call_at = ?19, reqs_custom = ?20,
+                    wrap_note = ?21
+                 WHERE id = ?22",
                 values,
             )?;
         }
@@ -3341,15 +3381,15 @@ impl Store {
             if c.id > 0 {
                 tx.execute(
                     "UPDATE meeting_cards SET pos = ?1, text = ?2, who = ?3, done = ?4, kw = ?5,
-                        todo = ?6
-                     WHERE id = ?7 AND meeting = ?8",
-                    params![pos as i64, c.text, c.who, c.done, c.kw, c.todo, c.id, m.id],
+                        todo = ?6, tag = ?7
+                     WHERE id = ?8 AND meeting = ?9",
+                    params![pos as i64, c.text, c.who, c.done, c.kw, c.todo, c.tag, c.id, m.id],
                 )?;
             } else {
                 tx.execute(
-                    "INSERT INTO meeting_cards(meeting, pos, text, who, done, kw, todo)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                    params![m.id, pos as i64, c.text, c.who, c.done, c.kw, c.todo],
+                    "INSERT INTO meeting_cards(meeting, pos, text, who, done, kw, todo, tag)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                    params![m.id, pos as i64, c.text, c.who, c.done, c.kw, c.todo, c.tag],
                 )?;
                 c.id = tx.last_insert_rowid();
             }
@@ -3370,6 +3410,15 @@ impl Store {
             params![meeting, at, text, card],
         )?;
         Ok(self.db.last_insert_rowid())
+    }
+
+    /// Sets the text of note `note` of meeting `meeting`.
+    pub fn set_meeting_note(&self, meeting: i64, note: i64, text: &str) -> rusqlite::Result<()> {
+        self.db.execute(
+            "UPDATE meeting_notes SET text = ?1 WHERE id = ?2 AND meeting = ?3",
+            params![text, note, meeting],
+        )?;
+        Ok(())
     }
 
     /// Removes note `note` of meeting `meeting`; whether there was one.
@@ -5705,6 +5754,7 @@ mod tests {
         // v14's first, while the tables its indexes are on still exist.
         // Made at any version: every case drops it.
         const LET_THROUGH: &str = "DROP TABLE let_through;";
+        const V25: &str = "ALTER TABLE meetings DROP COLUMN call_at; ALTER TABLE meetings DROP COLUMN reqs_custom; ALTER TABLE meetings DROP COLUMN wrap_note; ALTER TABLE meeting_cards DROP COLUMN tag;";
         const V24: &str =
             "DROP TABLE meetings; DROP TABLE meeting_cards; DROP TABLE meeting_notes;";
         const V23: &str =
@@ -5745,6 +5795,7 @@ mod tests {
             (21, ""),
             (22, ""),
             (23, ""),
+            (24, ""),
         ] {
             let dir = crate::test_dir(&format!("store-v{version}"));
             let path = dir.join("state.db");
@@ -5760,8 +5811,10 @@ mod tests {
             let v21 = if version < 21 { V21 } else { "" };
             let v22 = if version < 22 { V22 } else { "" };
             let v23 = if version < 23 { V23 } else { "" };
+            // Before v24 the meeting tables are not there at all, so v25's columns go with them.
+            let (v25, v24) = if version < 24 { ("", V24) } else { (V25, "") };
             db.execute_batch(&format!(
-                "{LET_THROUGH} {V24} {v23} {v22} {v21} {v20} {v19} {v18} {v17} {v16} {v15} {v14} {undo} PRAGMA user_version = {version};"
+                "{LET_THROUGH} {v25} {v24} {v23} {v22} {v21} {v20} {v19} {v18} {v17} {v16} {v15} {v14} {undo} PRAGMA user_version = {version};"
             ))
             .unwrap();
             drop(db);
@@ -5887,6 +5940,8 @@ mod tests {
             store.add_meeting_note(id, 6, "n", Some(0)).unwrap();
             let got = store.meeting(id).unwrap().unwrap();
             assert_eq!((got.cards.len(), got.notes.len()), (1, 1));
+            // v25: no call clock, no own requirements and no tag until set.
+            assert_eq!((got.call_at, got.reqs_custom.len(), got.cards[0].tag.as_deref()), (None, 0, None));
             assert!(store.remove_meeting(id).unwrap());
             assert_eq!(store.meeting(id).unwrap(), None);
             let now: i64 = store

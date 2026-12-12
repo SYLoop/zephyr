@@ -4035,8 +4035,8 @@ async fn meetings_are_made_read_changed_listed_and_deleted() {
     let id = m["id"].as_i64().unwrap();
     assert_eq!(
         (&m["phase"], &m["play"], &m["minutes"], &m["lang"]),
-        (&json!("prep"), &Value::Null, &json!(30), &json!("ko")),
-        "chat forces play null: {m}"
+        (&json!("prep"), &Value::Null, &json!(30), &json!("en")),
+        "chat forces play null, and English is the default: {m}"
     );
     assert_eq!(
         (&m["assist"], &m["accom"], &m["cur"]),
@@ -4117,7 +4117,7 @@ async fn a_meeting_runs_from_start_to_wrap_up() {
     let m = ws
         .meeting(
             "save",
-            json!({"title": "커피챗", "kind": "chat", "person": "김OO",
+            json!({"title": "커피챗", "kind": "chat", "person": "김OO", "lang": "ko",
                    "cards": [{"text": "근황: 다시 연락드릴게요"},
                              {"text": "포트폴리오 링크 보내기", "todo": true}]}),
         )
@@ -4184,7 +4184,7 @@ async fn a_meeting_runs_from_start_to_wrap_up() {
     assert_eq!(note["note"]["card"], 1, "taken on the card at cur");
     let mark = ws.meeting("note", json!({"id": id})).await["note"].clone();
     assert_eq!(mark["text"], "", "a one-tap mark");
-    assert_eq!(mark["card"], 1);
+    assert_eq!(mark["card"], Value::Null, "a mark is the time alone");
     let named = ws
         .meeting("note", json!({"id": id, "text": "첫 카드 때", "card": 0}))
         .await["note"]
@@ -4215,7 +4215,7 @@ async fn a_meeting_runs_from_start_to_wrap_up() {
         .await;
     let notes = ws.meeting("get", json!({"id": id})).await["notes"].clone();
     assert_eq!(notes.as_array().unwrap().len(), 3, "{notes}");
-    assert_eq!(notes[1]["card"], 1, "the card is stored: {notes}");
+    assert_eq!(notes[0]["card"], 1, "the card is stored: {notes}");
 
     let ended = ws.meeting("end", json!({"id": id})).await;
     assert_eq!(ended["phase"], "wrap");
@@ -4231,8 +4231,8 @@ async fn a_meeting_runs_from_start_to_wrap_up() {
         "{wrap}"
     );
     assert!(
-        (summary[1].as_str().unwrap()).ends_with("분 · ★ 표시 · 포트폴리오 링크 보내기"),
-        "a mark keeps the card it was taken on: {wrap}"
+        (summary[1].as_str().unwrap()).ends_with("분 · ★ 표시"),
+        "a mark without a card is its time: {wrap}"
     );
     let actions: Vec<&str> = (wrap["actions"].as_array().unwrap().iter())
         .map(|a| a["text"].as_str().unwrap())
@@ -4534,7 +4534,7 @@ async fn a_meeting_ladder_gives_each_rung_and_records_the_highest() {
     let iv = ws
         .meeting(
             "save",
-            json!({"title": "면접 연습", "kind": "interview", "cards": [
+            json!({"title": "면접 연습", "kind": "interview", "lang": "ko", "cards": [
         {"text": "자기소개: 결제팀 4년, 장애 대응 담당", "kw": "결제팀 4년"},
         {"text": "어려웠던 프로젝트: 결제 장애, 3일 만에 복구", "kw": "3일 만에 복구"}]}),
         )
@@ -4595,8 +4595,9 @@ async fn a_meeting_ladder_gives_each_rung_and_records_the_highest() {
     );
     ws.meeting("save", json!({"id": cid, "problem_id": "brackets"}))
         .await;
+    // English by default, as the meeting is.
     let r2 = ws.meeting("ladder", json!({"id": cid, "rung": 2})).await;
-    assert_eq!((&r2["kw"], &r2["code"]), (&json!("스택"), &json!("")));
+    assert_eq!((&r2["kw"], &r2["code"]), (&json!("stack"), &json!("")));
     let r3 = ws.meeting("ladder", json!({"id": cid, "rung": 3})).await;
     assert!(
         r3["code"].as_str().unwrap().contains("def balanced"),
@@ -4646,6 +4647,12 @@ async fn meeting_limits_are_refused() {
         json!({"title": "t", "kind": "interview", "cards": (0..9).map(card).collect::<Vec<_>>()}),
         json!({"title": "t", "kind": "coding", "problem_id": "nope"}),
         json!({"title": "t", "kind": "chat", "problem_id": "pair"}),
+        json!({"title": "t", "kind": "chat", "cards": [{"text": "a", "tag": "boss"}]}),
+        json!({"title": "t", "kind": "coding",
+               "reqs_custom": (0..13).map(|i| format!("r{i}")).collect::<Vec<_>>()}),
+        json!({"title": "t", "kind": "coding", "reqs_custom": ["x".repeat(201)]}),
+        json!({"title": "t", "kind": "coding", "reqs_custom": "a"}),
+        json!({"title": "t", "kind": "chat", "reqs_custom": ["a"]}),
     ] {
         assert_eq!(ws.meeting_err("save", bad.clone()).await, -32602, "{bad}");
     }
@@ -4842,5 +4849,262 @@ async fn meeting_text_never_reaches_the_session_or_the_logs() {
             }
         }
     }
+    gw.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_meeting_call_clock_tags_and_marks_without_a_card() {
+    let (gw, mut ws) = meeting_ws("meeting-clock").await;
+    let m = ws
+        .meeting(
+            "save",
+            json!({"title": "Coffee", "kind": "chat", "person": "Kim", "cards": [
+                {"text": "What is the team like?", "tag": "my_q"},
+                {"text": "Why us: the payments work", "tag": "they_ask"},
+                {"text": "Send the portfolio link", "todo": true}]}),
+        )
+        .await;
+    let id = m["id"].clone();
+    assert_eq!((&m["lang"], &m["call_at"]), (&json!("en"), &Value::Null));
+    let tags: Vec<&Value> = m["cards"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| &c["tag"])
+        .collect();
+    assert_eq!(tags, [&json!("my_q"), &json!("they_ask"), &Value::Null]);
+    // An edit that leaves `tag` out keeps it; `null` clears it.
+    let cards = m["cards"].clone();
+    let edit = json!({"id": id, "cards": [
+        {"id": cards[0]["id"], "text": "What is the team like?"},
+        {"id": cards[1]["id"], "text": "Why us: the payments work", "tag": null},
+        {"id": cards[2]["id"], "text": "Send the portfolio link", "tag": "they_ask"}]});
+    let m = ws.meeting("save", edit).await;
+    let tags: Vec<&Value> = m["cards"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| &c["tag"])
+        .collect();
+    assert_eq!(tags, [&json!("my_q"), &Value::Null, &json!("they_ask")]);
+    assert_eq!(m["cards"][2]["todo"], true);
+
+    // The call clock: only while live, pressed again to reset.
+    assert_eq!(
+        ws.meeting_err("set", json!({"id": id, "call_start": true}))
+            .await,
+        -32602,
+        "not live yet"
+    );
+    let live = ws.meeting("start", json!({"id": id})).await;
+    let started = live["started"].as_i64().unwrap();
+    let set = ws
+        .meeting("set", json!({"id": id, "call_start": true}))
+        .await;
+    let call_at = set["call_at"].as_i64().unwrap();
+    assert!(call_at >= started);
+    let again = ws
+        .meeting("set", json!({"id": id, "call_start": true}))
+        .await;
+    assert!(again["call_at"].as_i64().unwrap() >= call_at);
+    assert_eq!(
+        ws.meeting_err("set", json!({"id": id, "call_start": false}))
+            .await,
+        -32602
+    );
+
+    // A mark is the time alone, unless the app names a card; a label is set on it later.
+    ws.meeting("set", json!({"id": id, "cur": 1})).await;
+    let mark = ws.meeting("note", json!({"id": id})).await["note"].clone();
+    assert_eq!((&mark["text"], &mark["card"]), (&json!(""), &Value::Null));
+    let on_card = ws.meeting("note", json!({"id": id, "card": 0})).await["note"].clone();
+    assert_eq!(on_card["card"], 0);
+    let labelled = ws
+        .meeting(
+            "note",
+            json!({"id": id, "note_id": mark["id"], "text": "Missed question"}),
+        )
+        .await["note"]
+        .clone();
+    assert_eq!(
+        (
+            &labelled["id"],
+            &labelled["at"],
+            &labelled["text"],
+            &labelled["card"]
+        ),
+        (
+            &mark["id"],
+            &mark["at"],
+            &json!("Missed question"),
+            &Value::Null
+        )
+    );
+    assert_eq!(
+        ws.meeting_err("note", json!({"id": id, "note_id": 99999, "text": "x"}))
+            .await,
+        -32000
+    );
+    ws.meeting("note", json!({"id": id, "text": "todo: intro to Lee"}))
+        .await;
+    let typed = ws.meeting("get", json!({"id": id})).await["notes"][2].clone();
+    assert_eq!(typed["card"], 1, "a typed note still takes the card at cur");
+
+    // An English meeting's wrap-up: minutes from the call clock, an English draft.
+    let ended = ws.meeting("end", json!({"id": id})).await;
+    let wrap = &ended["wrap"];
+    let summary: Vec<&str> = (wrap["summary"].as_array().unwrap().iter())
+        .map(|l| l.as_str().unwrap())
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            "0 min · Missed question",
+            "0 min · ★ mark · What is the team like?",
+            "0 min · todo: intro to Lee"
+        ],
+        "{wrap}"
+    );
+    let actions: Vec<&str> = (wrap["actions"].as_array().unwrap().iter())
+        .map(|a| a["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(actions, ["Send the portfolio link", "intro to Lee"]);
+    assert_eq!(wrap["draft"]["subject"], "Thank you for your time, Kim");
+    let body = wrap["draft"]["body"].as_str().unwrap();
+    assert!(body.starts_with("Hi Kim,\n\nThank you"), "{body}");
+    assert!(body.contains("- intro to Lee\n"), "{body}");
+    assert_eq!(
+        ws.meeting_err("set", json!({"id": id, "call_start": true}))
+            .await,
+        -32602,
+        "ended"
+    );
+    gw.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_coding_meeting_takes_its_own_requirement_lines() {
+    let (gw, mut ws) = meeting_ws("meeting-reqs").await;
+    let lines = json!([
+        "Read the input list",
+        "  ",
+        "Return\nthe pair",
+        "Keep order"
+    ]);
+    let m = ws
+        .meeting(
+            "save",
+            json!({"title": "Real test", "kind": "coding", "play": "real", "reqs_custom": lines}),
+        )
+        .await;
+    let id = m["id"].clone();
+    // Real without accom: no lines, only their count, and no problem title.
+    assert_eq!(m["reqs_custom"], Value::Null, "{m}");
+    assert_eq!(
+        m["problem"],
+        json!({"id": null, "title": null, "level": null, "minutes": null, "n_reqs": 3})
+    );
+    ws.meeting("start", json!({"id": id})).await;
+    let on = ws.meeting("set", json!({"id": id, "accom": true})).await;
+    let want = json!(["Read the input list", "Return the pair", "Keep order"]);
+    assert_eq!((&on["reqs_custom"], &on["problem"]["reqs"]), (&want, &want));
+    assert!(on["problem"]["text"].is_null() && on["problem"]["title"].is_null());
+    let m = ws
+        .meeting("set", json!({"id": id, "req": {"index": 2, "on": true}}))
+        .await;
+    assert_eq!(m["reqs_done"], json!([2]));
+    assert_eq!(
+        ws.meeting_err("set", json!({"id": id, "req": {"index": 3}}))
+            .await,
+        -32602
+    );
+    // Live, the lines can still change; a change clears the checks.
+    let m = ws
+        .meeting("save", json!({"id": id, "reqs_custom": ["One", "Two"]}))
+        .await;
+    assert_eq!(
+        (&m["problem"]["n_reqs"], &m["reqs_done"]),
+        (&json!(2), &json!([]))
+    );
+    let off = ws.meeting("set", json!({"id": id, "accom": false})).await;
+    assert!(off["problem"]["reqs"].is_null() && off["reqs_custom"].is_null());
+    assert_eq!(off["problem"]["n_reqs"], 2);
+    // No problem and no lines: no problem at all; a built-in problem can be taken away.
+    let p = ws
+        .meeting(
+            "save",
+            json!({"title": "p", "kind": "coding", "problem_id": "pair"}),
+        )
+        .await;
+    let p = ws
+        .meeting("save", json!({"id": p["id"], "problem_id": ""}))
+        .await;
+    assert_eq!(
+        (&p["problem"], &p["reqs_custom"]),
+        (&Value::Null, &json!([]))
+    );
+    gw.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_meeting_resumes_within_thirty_minutes_of_its_end() {
+    let (gw, mut ws) = meeting_ws("meeting-resume").await;
+    let m = ws
+        .meeting(
+            "save",
+            json!({"title": "Mock", "kind": "interview", "cards": [{"text": "Intro"}]}),
+        )
+        .await;
+    let id = m["id"].clone();
+    assert_eq!(
+        ws.meeting_err("resume", json!({"id": id})).await,
+        -32602,
+        "not ended"
+    );
+    ws.meeting("set", json!({"id": id, "assist": true})).await;
+    ws.meeting("start", json!({"id": id})).await;
+    ws.meeting("note", json!({"id": id, "text": "first"})).await;
+    ws.meeting("end", json!({"id": id})).await;
+    let edits = json!({"id": id, "summary": ["edited"], "step": 2});
+    ws.meeting("wrap", edits).await;
+    let back = ws.meeting("resume", json!({"id": id})).await;
+    assert_eq!(
+        (
+            &back["phase"],
+            &back["ended"],
+            &back["assist"],
+            &back["accom"]
+        ),
+        (&json!("live"), &Value::Null, &json!(false), &json!(false)),
+        "the switches stay off: {back}"
+    );
+    assert_eq!(back["notes"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        back["wrap"]["summary"],
+        json!(["edited"]),
+        "the edits are kept"
+    );
+    assert_eq!(
+        ws.meeting_err("resume", json!({"id": id})).await,
+        -32602,
+        "live already"
+    );
+    ws.meeting("note", json!({"id": id, "text": "second"}))
+        .await;
+    let ended = ws.meeting("end", json!({"id": id})).await;
+    let summary = ended["wrap"]["summary"].as_array().unwrap();
+    assert_eq!(summary.len(), 2, "{summary:?}");
+    assert_eq!(summary[0], "edited");
+    assert!(summary[1].as_str().unwrap().ends_with("min · second"));
+    assert_eq!(ended["wrap"]["step"], 2);
+    // Past the window it is refused.
+    let db = rusqlite::Connection::open(gw.home.join("state.db")).unwrap();
+    db.execute(
+        "UPDATE meetings SET ended = ended - 1801 WHERE id = ?1",
+        [id.as_i64().unwrap()],
+    )
+    .unwrap();
+    assert_eq!(ws.meeting_err("resume", json!({"id": id})).await, -32602);
+    assert_eq!(ws.meeting("get", json!({"id": id})).await["phase"], "wrap");
     gw.shutdown().await;
 }

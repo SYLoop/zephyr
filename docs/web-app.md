@@ -28,7 +28,10 @@ A phone-first app the daemon serves itself, reached over your tailnet through `t
   own story cards for an interview, or a built-in practice problem for a coding test, with notes
   and a short wrap-up after. Hints and answers are only for practice, and say so on screen; real
   mode gives only your own notes (and, if a proctor allowed it, aids that never give answers). No
-  audio, no AI, nothing sent: the follow-up draft is copied or opened in your mail app. Meetings
+  audio, no AI, nothing sent: the follow-up draft is copied or opened in your mail app. A meeting
+  is in English unless you pick Korean; press "Call started" when the call begins and the clock
+  counts from then; a coding test can take the real problem's requirement lines instead of a
+  built-in problem; an ended meeting can be resumed for 30 minutes. Meetings
   are kept 90 days, or until you delete one; the daily backup of `state.db` can keep a deleted one
   up to 7 days more.
 - **Settings**, with an optional time limit; a protected setting is saved with your passkey.

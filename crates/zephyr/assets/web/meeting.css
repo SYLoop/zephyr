@@ -118,6 +118,8 @@
 .mz-badge.real.accom { border-color: var(--m-accom); }
 .mz-now { flex: 1 1 140px; min-width: 0; font-size: 15px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mz-time { flex: none; font-size: 13px; font-weight: 500; color: var(--m-sub); font-variant-numeric: tabular-nums; }
+/* 5 minutes before the planned end, and past it: a colour and its own words ("5분 남음", "+N분"). */
+.mz-time.soon, .mz-time.over { color: #ffd60a; font-weight: 700; border: 1px solid #ffd60a; border-radius: 999px; padding: 2px 8px; }
 .mz-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-left: auto; }
 .mz-hintbox { margin: 0 8px; border-top: 1px solid rgba(84, 84, 88, 0.65); padding: 12px 10px 8px; display: flex; flex-direction: column; gap: 6px; }
 .mz-hintlabel { font-size: 12px; font-weight: 500; color: var(--m-sub); display: flex; gap: 8px; align-items: center; }
@@ -132,6 +134,24 @@
 .mz-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 8px 8px; align-items: center; }
 .mz-chips .mz-close { margin-left: auto; }
 .mz-quick { display: flex; gap: 8px; align-items: center; }
+
+/* "통화 시작": clear until pressed; then a small "시계 다시 맞추기" in the row below. */
+.mz-clockrow { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.mz-clockrow .mz-sub { flex: 1 1 160px; }
+
+/* The live card list: promises pinned in one line, sections, a tap goes to a card. */
+.mz-nav { display: flex; flex-direction: column; gap: 6px; background: rgba(30, 30, 32, 0.9); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 20px; padding: 10px; }
+.mz-promise { margin: 0; padding: 8px 10px; border-radius: 12px; background: rgba(118, 118, 128, 0.2); font-size: 14px; overflow-wrap: anywhere; }
+#meeting .mz-navhead { font-size: 12px; font-weight: 600; color: var(--m-sub); margin: 4px 6px 0; }
+.mz-navlist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+#meeting .mz-navitem { width: 100%; justify-content: flex-start; text-align: left; gap: 10px; background: transparent; font-weight: 400; padding: 6px 10px; }
+#meeting .mz-navitem[aria-current="step"] { background: rgba(0, 113, 227, 0.28); font-weight: 600; }
+#meeting .mz-navitem.done { color: #8e8e93; }
+.mz-navitem .mz-text { flex: 1; overflow-wrap: anywhere; }
+.mz-navctl { justify-content: space-between; }
+.mz-hintlines { margin: 0; padding-left: 18px; font-size: 15px; color: var(--m-hint); display: flex; flex-direction: column; gap: 2px; }
+.mz-prepsec { display: flex; flex-direction: column; gap: 8px; }
+.mz-go { align-items: flex-end; gap: 4px; }
 
 /* Panels */
 .mz-panel { background: rgba(30, 30, 32, 0.9); -webkit-backdrop-filter: blur(24px) saturate(1.6); backdrop-filter: blur(24px) saturate(1.6); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 20px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4); overflow: hidden; }
@@ -185,6 +205,7 @@
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3); display: flex; align-items: center; gap: 8px;
   font-family: "Pretendard Variable", Pretendard, "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif; }
 #mz-toast:empty { display: none; }
+#mz-toast { flex-wrap: wrap; }
 #mz-toast span { padding: 4px 10px 4px 0; word-break: keep-all; overflow-wrap: break-word; }
 #mz-toast button { flex: none; white-space: nowrap; min-height: 44px; border: 0; border-radius: 22px; background: rgba(118, 118, 128, 0.4); color: #f5f5f7; font-weight: 600; padding: 0 14px; }
 
