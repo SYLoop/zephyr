@@ -1,0 +1,175 @@
+{
+  "id": "interview-real-accom",
+  "kind": "interview",
+  "play": "real",
+  "accom": true,
+  "assist": false,
+  "lang": "en",
+  "minutes": 45,
+  "setup": "A 45-minute real panel interview at Fenwick Bank with an accommodation the panel approved: the owner's own notes, where-was-I and break reminders every 20 minutes, no hints. The panel runs a minute and a half over; nothing reminds after the planned end or after the end.",
+  "prep": {
+    "title": "Fenwick Bank panel",
+    "person": "Fenwick Bank, panel",
+    "purpose": "Platform engineer",
+    "cards": [
+      {
+        "key": "s1",
+        "text": "Migration: moved 40 services to Kubernetes, zero downtime",
+        "tag": null,
+        "todo": false
+      },
+      {
+        "key": "s2",
+        "text": "When it went wrong: a DNS change took checkout down for 6 min, I rolled it back",
+        "tag": null,
+        "todo": false
+      },
+      {
+        "key": "s3",
+        "text": "Team: ran the on-call rotation for 8 people",
+        "tag": null,
+        "todo": false
+      },
+      {
+        "key": "t1",
+        "text": "Why Fenwick: regulated payments, I like the constraints",
+        "tag": "they_ask",
+        "todo": false
+      },
+      {
+        "key": "q1",
+        "text": "How does the platform team take requests?",
+        "tag": "my_q",
+        "todo": false
+      }
+    ],
+    "problem_id": null,
+    "reqs_custom": []
+  },
+  "timeline": [
+    {
+      "at": "00:00",
+      "type": "call_start"
+    },
+    {
+      "at": "05:10",
+      "type": "say",
+      "who": "Panel",
+      "text": "Walk me through a migration you led."
+    },
+    {
+      "at": "05:16",
+      "type": "stuck",
+      "expect": {
+        "card": "s1"
+      }
+    },
+    {
+      "at": "09:00",
+      "type": "next"
+    },
+    {
+      "at": "12:30",
+      "type": "say",
+      "who": "Panel",
+      "text": "What did you do when it went wrong?"
+    },
+    {
+      "at": "12:36",
+      "type": "stuck",
+      "expect": {
+        "card": "s2"
+      }
+    },
+    {
+      "at": "16:00",
+      "type": "say",
+      "who": "Panel",
+      "text": "Sorry, the connection dropped. Where were we?"
+    },
+    {
+      "at": "16:06",
+      "type": "stuck",
+      "expect": {
+        "own_notes": true
+      },
+      "taps": [
+        "chip:recall"
+      ]
+    },
+    {
+      "at": "22:00",
+      "type": "say",
+      "who": "Panel",
+      "text": "Why Fenwick?"
+    },
+    {
+      "at": "22:05",
+      "type": "stuck",
+      "expect": {
+        "card": "t1"
+      },
+      "taps": [
+        "chip:they"
+      ]
+    },
+    {
+      "at": "33:00",
+      "type": "say",
+      "who": "Panel",
+      "text": "Tell us about a time you disagreed with security."
+    },
+    {
+      "at": "33:08",
+      "type": "stuck",
+      "expect": {
+        "calm": true
+      },
+      "note": "off-card: a steadying line would help"
+    },
+    {
+      "at": "41:20",
+      "type": "clock",
+      "expect": "4 min left",
+      "tone": "soon"
+    },
+    {
+      "at": "43:00",
+      "type": "say",
+      "who": "Panel",
+      "text": "Any questions for us?"
+    },
+    {
+      "at": "43:04",
+      "type": "stuck",
+      "expect": {
+        "card": "q1"
+      },
+      "taps": [
+        "chip:myq"
+      ]
+    },
+    {
+      "at": "46:30",
+      "type": "clock",
+      "expect": "+1 min",
+      "tone": "over"
+    },
+    {
+      "at": "61:00",
+      "type": "end"
+    },
+    {
+      "at": "61:05",
+      "type": "wrap"
+    }
+  ],
+  "rules": [
+    "english_only",
+    "label_visible_while_accom",
+    "no_ladder_in_real",
+    "no_ai_hint_in_real",
+    "break_reminder_every_20",
+    "no_break_after_end"
+  ]
+}

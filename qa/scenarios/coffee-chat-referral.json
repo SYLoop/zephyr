@@ -1,0 +1,199 @@
+{
+  "id": "coffee-chat-referral",
+  "kind": "chat",
+  "play": null,
+  "accom": false,
+  "assist": false,
+  "lang": "en",
+  "minutes": 30,
+  "setup": "A 30-minute video coffee chat with Daniel Park, a former colleague now on a fintech payments team, to ask for a referral and send the portfolio link promised last time. From sim/transcript-coffee-chat.md: Daniel opens with an open question before the planned opener (0:03), asks about the promise (0:07), an ownership example (0:08) and why the seeker is leaving (12:45).",
+  "prep": {
+    "title": "Daniel Park coffee chat",
+    "person": "Daniel Park",
+    "purpose": "Ask for a referral for the backend role",
+    "cards": [
+      {
+        "key": "c1",
+        "text": "Thanks, how is the team doing: ask about fintech payments team",
+        "tag": null,
+        "todo": false
+      },
+      {
+        "key": "c2",
+        "text": "My update: 5 yrs payments backend, looking in Canada",
+        "tag": null,
+        "todo": false
+      },
+      {
+        "key": "c3",
+        "text": "Ask: would you refer me when the role opens next month?",
+        "tag": null,
+        "todo": false
+      },
+      {
+        "key": "p1",
+        "text": "Send portfolio link today",
+        "tag": null,
+        "todo": true
+      },
+      {
+        "key": "t1",
+        "text": "What are you looking for: backend or platform, payments, a mid-size team",
+        "tag": "they_ask",
+        "todo": false
+      },
+      {
+        "key": "t2",
+        "text": "Ownership example: rebuilt the refund pipeline and owned it end to end",
+        "tag": "they_ask",
+        "todo": false
+      },
+      {
+        "key": "t3",
+        "text": "Why leaving: I want to own a platform end to end",
+        "tag": "they_ask",
+        "todo": false
+      },
+      {
+        "key": "q1",
+        "text": "What does the referral process look like?",
+        "tag": "my_q",
+        "todo": false
+      }
+    ],
+    "problem_id": null,
+    "reqs_custom": []
+  },
+  "timeline": [
+    {
+      "at": "00:00",
+      "type": "call_start"
+    },
+    {
+      "at": "02:58",
+      "type": "say",
+      "who": "Daniel",
+      "text": "So, what are you looking for next?"
+    },
+    {
+      "at": "03:00",
+      "type": "silence",
+      "secs": 4
+    },
+    {
+      "at": "03:04",
+      "type": "stuck",
+      "expect": {
+        "card": "t1"
+      },
+      "taps": [
+        "chip:they"
+      ],
+      "note": "sim 0:03: M0 showed card 1"
+    },
+    {
+      "at": "04:00",
+      "type": "next"
+    },
+    {
+      "at": "06:40",
+      "type": "say",
+      "who": "Daniel",
+      "text": "And what was it you said you'd send me?"
+    },
+    {
+      "at": "07:00",
+      "type": "stuck",
+      "expect": {
+        "card": "p1"
+      },
+      "note": "sim 0:07: the promise was the last card"
+    },
+    {
+      "at": "08:00",
+      "type": "say",
+      "who": "Daniel",
+      "text": "Tell me about something you owned end to end."
+    },
+    {
+      "at": "08:10",
+      "type": "stuck",
+      "expect": {
+        "card": "t2"
+      },
+      "note": "sim 0:08: no card; a single press shows the card on now"
+    },
+    {
+      "at": "10:00",
+      "type": "mark",
+      "label": "follow"
+    },
+    {
+      "at": "12:45",
+      "type": "say",
+      "who": "Daniel",
+      "text": "Why are you leaving your current team?"
+    },
+    {
+      "at": "12:47",
+      "type": "stuck",
+      "expect": {
+        "card": "t3"
+      },
+      "taps": [
+        "chip:they"
+      ]
+    },
+    {
+      "at": "16:00",
+      "type": "next"
+    },
+    {
+      "at": "21:40",
+      "type": "mark",
+      "label": null
+    },
+    {
+      "at": "25:30",
+      "type": "clock",
+      "expect": "5 min left",
+      "tone": "soon"
+    },
+    {
+      "at": "26:40",
+      "type": "stuck",
+      "expect": {
+        "card": "c3"
+      },
+      "note": "the ask, the card on now"
+    },
+    {
+      "at": "28:30",
+      "type": "say",
+      "who": "Daniel",
+      "text": "Anything else you wanted to ask me?"
+    },
+    {
+      "at": "28:35",
+      "type": "stuck",
+      "expect": {
+        "card": "q1"
+      },
+      "taps": [
+        "chip:myq"
+      ]
+    },
+    {
+      "at": "29:15",
+      "type": "end"
+    },
+    {
+      "at": "29:20",
+      "type": "wrap"
+    }
+  ],
+  "rules": [
+    "english_only",
+    "promise_pinned"
+  ]
+}

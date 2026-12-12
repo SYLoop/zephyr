@@ -5,9 +5,12 @@
 #                               PR that already passed on the same tree); nothing when it does
 #   .github/ci.sh run CHECK     one check: lint (shellcheck, fmt, clippy, cargo deny) | test |
 #                               mobile (the phone app: tsc, jest, the Playwright flow) |
+#                               web-e2e (the meeting helper in Chromium against the real server) |
 #                               real-rpi (the ignored tests against the pinned rpi binary)
 #   .github/ci.sh rescue-plan   which checks GitHub refused to start on its own runners
 #   .github/ci.sh rescue        run those (CHECKS) here, with no GitHub token
+#   .github/ci.sh seed          copy main's last build in (zephyr-local only), for a job that
+#                               builds outside run CHECK (qa-nightly.yml's persona job)
 # plan, skip and rescue-plan read the Actions API with GH_TOKEN (actions, checks and contents: read).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -77,7 +80,8 @@ real_rpi_due() {
   echo "the rpi pin moves from ${was:-nothing} to ${now:-nothing}"
 }
 
-# Two checks, each compiling once: lint and test, and mobile beside lint, which compiles nothing.
+# Two checks, each compiling once: lint and test; and beside lint, mobile, which compiles nothing,
+# and web-e2e, which builds only the web tests' binary, for its server.
 # The test job goes to GitHub's runner only on
 # the nightly run (its minutes are scarce, and a refused job costs a rescue), so its clean 2-CPU
 # environment, and the path ZEPHYR_CI=hosted falls back on, are still tested daily. `hosted` is
@@ -121,7 +125,7 @@ plan() {
     echo "hosted=$hosted"
     # Rescue is possible only when a check went to hosted and zephyr-local is up.
     echo "rescue=$([ "$test" = "$HOSTED" ] && [ "$local" = "$LOCAL" ] && echo true || echo false)"
-    echo "matrix={\"include\":[{\"check\":\"lint\",\"runner\":\"$local\"},{\"check\":\"test\",\"runner\":\"$test\"},{\"check\":\"mobile\",\"runner\":\"$local\"}$real]}"
+    echo "matrix={\"include\":[{\"check\":\"lint\",\"runner\":\"$local\"},{\"check\":\"test\",\"runner\":\"$test\"},{\"check\":\"mobile\",\"runner\":\"$local\"},{\"check\":\"web-e2e\",\"runner\":\"$local\"}$real]}"
   } >> "${GITHUB_OUTPUT:-/dev/stdout}"
 }
 
@@ -219,6 +223,20 @@ seed() {
   fi
 }
 
+# The Playwright mobile/package.json pins, printed, for the checks that drive its Chromium
+# (mobile, web-e2e). The runner image holds that Chromium (deploy/runner/Dockerfile), and it must
+# be the pin's; GitHub's runners fetch it.
+playwright_pin() {
+  local want have
+  want=$(node -p 'require("./mobile/package.json").devDependencies.playwright')
+  if [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ]; then
+    have=$(cat "${PLAYWRIGHT_BROWSERS_PATH:-/opt/pw-browsers}/version" 2>/dev/null) || have=none
+    [ "$have" = "$want" ] ||
+      die "this runner's Chromium is for Playwright $have, mobile/package.json pins $want: rebuild the runners (deploy/runner/start.sh up)"
+  fi
+  echo "$want"
+}
+
 check() {
   local what=$1 log
   # Tests leave their homes in the temp dir; the runner empties RUNNER_TEMP before each job.
@@ -246,15 +264,8 @@ check() {
       return "$status" ;;
     mobile)
       # The phone app (mobile/README.md): types, the jest tests and the Playwright flow against
-      # test/ui/stub-server.js, in the Chromium of the Playwright mobile/package.json pins. The
-      # runner image holds that Chromium (deploy/runner/Dockerfile); GitHub's runners fetch it.
-      local want have
-      want=$(node -p 'require("./mobile/package.json").devDependencies.playwright')
-      if [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ]; then
-        have=$(cat "${PLAYWRIGHT_BROWSERS_PATH:-/opt/pw-browsers}/version" 2>/dev/null) || have=none
-        [ "$have" = "$want" ] ||
-          die "this runner's Chromium is for Playwright $have, mobile/package.json pins $want: rebuild the runners (deploy/runner/start.sh up)"
-      fi
+      # test/ui/stub-server.js, in the Chromium of the Playwright mobile/package.json pins.
+      playwright_pin >/dev/null
       # A subshell, so a rescue's next check starts where this one did.
       (
         cd mobile
@@ -263,6 +274,23 @@ check() {
         npx tsc --noEmit
         npm test
         CI=1 SHOTS=$TMPDIR/mobile-shots npm run test:ui
+      ) ;;
+    web-e2e)
+      # The meeting helper in the browser (qa/README.md): qa/web-e2e's runner starts the real
+      # server (the ignored test serve_for_e2e, built here, so seeded as test is), plays
+      # qa/scenarios on it in the same Chromium as mobile, and fails on a broken rule, a press-to-
+      # hint p95 of 100 ms or more, or a help ratio below qa/web-e2e/baseline.json. Its
+      # results.json (and a screenshot of each failure) is in $TMPDIR/web-e2e.
+      local want
+      want=$(playwright_pin)
+      [ "$(node -p 'require("./qa/web-e2e/package.json").devDependencies.playwright')" = "$want" ] ||
+        die "qa/web-e2e/package.json must pin the Playwright mobile/package.json pins ($want)"
+      seed
+      (
+        cd qa/web-e2e
+        npm ci --no-audit --no-fund
+        [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ] || npx playwright install --with-deps chromium
+        E2E_OUT=$TMPDIR/web-e2e npm test
       ) ;;
     real-rpi)
       # The ignored tests, against the release the Dockerfile pins: fetched and checked as the
@@ -295,7 +323,7 @@ check() {
 rescue_plan() {
   local jobs refused bad id name list=
   jobs=$(api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/${GITHUB_RUN_ATTEMPT:-1}/jobs?per_page=100" \
-    --jq '.jobs[] | select(.name | test("^(lint|test|mobile|real-rpi) \\("))')
+    --jq '.jobs[] | select(.name | test("^(lint|test|mobile|web-e2e|real-rpi) \\("))')
   bad=$(jq -r "select(.conclusion != \"success\") | select(. as \$j | [\$j | $NOT_STARTED] | length == 0) | .name" <<<"$jobs")
   [ -z "$bad" ] || die "not rescued, these ran (or were cancelled) and did not pass: $(echo "$bad" | paste -sd, -)"
   refused=$(jq -r "$NOT_STARTED | \"\(.id)\t\(.name)\"" <<<"$jobs")
@@ -326,5 +354,6 @@ case "${1:-}" in
   run) [ $# -eq 2 ] || die "usage: ci.sh run CHECK"; check "$2" ;;
   rescue-plan) rescue_plan ;;
   rescue) rescue ;;
-  *) die "usage: ci.sh plan | skip | run CHECK | rescue-plan | rescue" ;;
+  seed) seed ;;
+  *) die "usage: ci.sh plan | skip | run CHECK | rescue-plan | rescue | seed" ;;
 esac

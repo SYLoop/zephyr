@@ -1,0 +1,219 @@
+{
+  "id": "interview-real",
+  "kind": "interview",
+  "play": "real",
+  "accom": false,
+  "assist": false,
+  "lang": "en",
+  "minutes": 45,
+  "setup": "A 45-minute real interview at Northwind for a payments backend role, no AI and no listening: only the owner's own notes, one at a time. From sim/transcript-interview-real.md: the incident question (4:20), numbers (12:40), 'why Northwind' (14:15), a compound chargeback question (21:12), learning fast (30:52) and the closing questions (36:36); the clock counts from the call, so 19:02 reads 19 of 45.",
+  "prep": {
+    "title": "Northwind interview",
+    "person": "Northwind, first round",
+    "purpose": "Backend developer, payments",
+    "cards": [
+      {
+        "key": "s1",
+        "text": "Payment outage: double charge bug, fixed in 3 days",
+        "tag": null,
+        "todo": false
+      },
+      {
+        "key": "s2",
+        "text": "Disagreement with lead: queue vs cron, I brought data",
+        "tag": null,
+        "todo": false
+      },
+      {
+        "key": "s3",
+        "text": "Mistake: missed migration lock, I owned it, wrote a checklist, 40 min downtime",
+        "tag": null,
+        "todo": false
+      },
+      {
+        "key": "s4",
+        "text": "Learning fast: learned Go in a month for the ledger service",
+        "tag": null,
+        "todo": false
+      },
+      {
+        "key": "t1",
+        "text": "Why Northwind: payments at scale, small team, I can own the ledger",
+        "tag": "they_ask",
+        "todo": false
+      },
+      {
+        "key": "q1",
+        "text": "How does the team split on-call?",
+        "tag": "my_q",
+        "todo": false
+      },
+      {
+        "key": "q2",
+        "text": "What does success look like at six months?",
+        "tag": "my_q",
+        "todo": false
+      }
+    ],
+    "problem_id": null,
+    "reqs_custom": []
+  },
+  "timeline": [
+    {
+      "at": "00:00",
+      "type": "call_start"
+    },
+    {
+      "at": "04:20",
+      "type": "say",
+      "who": "Priya",
+      "text": "Tell me about a production incident you handled."
+    },
+    {
+      "at": "04:26",
+      "type": "stuck",
+      "expect": {
+        "card": "s1"
+      },
+      "note": "sim 4:20: the outage card was missing from the prep"
+    },
+    {
+      "at": "08:30",
+      "type": "next"
+    },
+    {
+      "at": "11:00",
+      "type": "next"
+    },
+    {
+      "at": "12:40",
+      "type": "say",
+      "who": "Priya",
+      "text": "What were the numbers on that?"
+    },
+    {
+      "at": "12:44",
+      "type": "stuck",
+      "expect": {
+        "card": "s3"
+      }
+    },
+    {
+      "at": "14:15",
+      "type": "say",
+      "who": "Priya",
+      "text": "Why Northwind?"
+    },
+    {
+      "at": "14:20",
+      "type": "stuck",
+      "expect": {
+        "card": "t1"
+      },
+      "taps": [
+        "chip:they"
+      ]
+    },
+    {
+      "at": "17:55",
+      "type": "say",
+      "who": "Priya",
+      "text": "What if the bank times out mid-transfer?"
+    },
+    {
+      "at": "18:05",
+      "type": "stuck",
+      "expect": {
+        "own_notes": true
+      },
+      "note": "real: only the owner's own notes may show"
+    },
+    {
+      "at": "19:02",
+      "type": "clock",
+      "expect": "19 / 45 min"
+    },
+    {
+      "at": "21:12",
+      "type": "say",
+      "who": "Priya",
+      "text": "How would you handle a chargeback that arrives after the refund?"
+    },
+    {
+      "at": "21:20",
+      "type": "stuck",
+      "expect": {
+        "card": "s1"
+      },
+      "note": "sim 21:12: the card on now is another story"
+    },
+    {
+      "at": "24:08",
+      "type": "mark",
+      "label": "missed"
+    },
+    {
+      "at": "30:52",
+      "type": "say",
+      "who": "Priya",
+      "text": "How do you learn something new fast?"
+    },
+    {
+      "at": "30:58",
+      "type": "stuck",
+      "expect": {
+        "card": "s4"
+      },
+      "taps": [
+        "chip:nextnote"
+      ]
+    },
+    {
+      "at": "36:36",
+      "type": "say",
+      "who": "Priya",
+      "text": "What questions do you have for me?"
+    },
+    {
+      "at": "36:40",
+      "type": "stuck",
+      "expect": {
+        "card": "q1"
+      },
+      "taps": [
+        "chip:myq"
+      ]
+    },
+    {
+      "at": "40:30",
+      "type": "clock",
+      "expect": "5 min left",
+      "tone": "soon"
+    },
+    {
+      "at": "45:40",
+      "type": "clock",
+      "expect": "Planned time reached",
+      "tone": "over"
+    },
+    {
+      "at": "47:10",
+      "type": "clock",
+      "expect": "+2 min",
+      "tone": "over"
+    },
+    {
+      "at": "47:30",
+      "type": "end"
+    },
+    {
+      "at": "47:35",
+      "type": "wrap"
+    }
+  ],
+  "rules": [
+    "english_only",
+    "no_ladder_in_real",
+    "no_ai_hint_in_real"
+  ]
+}

@@ -86,6 +86,19 @@ with either. `.github/ci.sh` holds the placement and the checks; the jobs are:
   the pin; on GitHub's runners `ci.sh` fetches it (`npx playwright install --with-deps
   chromium`). It builds no Rust. A Playwright bump in `mobile/package.json` needs the same version
   in `deploy/runner/Dockerfile` (`ARG PLAYWRIGHT`) and a rebuild of the runners before it merges.
+- `web-e2e`, beside them on `zephyr-local`, runs the meeting helper's browser tests
+  (`qa/web-e2e`, qa/README.md): `npm ci` there, then its runner builds and starts the real server
+  (the ignored test `serve_for_e2e` in `tests/web.rs`: router, web listener, fake rpi, a passkey
+  enrolled through the test authenticator) behind a TLS front that answers as
+  `https://zephyr.test`, and plays every `qa/scenarios/*.json` through the app on Playwright's
+  fake clock, then once on a phone viewport, and measures Stuck's press-to-hint latency. It fails
+  on a broken rule (the hints and accommodation labels, no hint ladder in a real session, no Korean
+  on an English meeting, the clock and break reminders), a p95 latency of 100 ms or more, or a
+  help ratio below the committed `qa/web-e2e/baseline.json`. `qa/web-e2e/package.json` pins the
+  same Playwright as `mobile/package.json` (the check refuses another), so on `zephyr-local` it
+  uses the runner image's Chromium, and it seeds its build from `zephyr-ci-cache` as `test` does;
+  on GitHub's runners `ci.sh` fetches Chromium as for `mobile`. Its `results.json`, and a
+  screenshot of each failure, are in the job's `$RUNNER_TEMP/web-e2e`.
 - `real-rpi`, a third check, runs the ignored tests against the pinned rpi release: `ci.sh` fetches
   the Dockerfile's x86_64 tarball, checks it against its sha256 and that `rpi --version` is the pin,
   then runs `ZEPHYR_REAL_RPI=1 cargo test --workspace -- --ignored` with `RPI_BIN` set to it. It is

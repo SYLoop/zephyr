@@ -1,0 +1,142 @@
+# The meeting helper's nightly QA (docs/qa.md, qa/README.md), two jobs on zephyr-local.
+# persona: two Sonnet 5.5 actors, the interviewer and the job seeker of UX-TEST.md, talk through
+# each qa/scenarios setup while the seeker uses the REAL app (the real server, its page in
+# Playwright's Chromium); Fable 5.2 judges each blank-out moment helped / ignored / hurt. A judge's
+# finding goes into the trend; the job fails only when a run cannot play or the page itself breaks
+# a hard rule. The trend (one JSONL line a real run) lives in the artifact qa-persona-trend: each
+# run downloads the newest one (gh run download, this run's token, actions: read), appends its line
+# and uploads it again; the step summary shows the table. Needs the repository secret
+# ANTHROPIC_API_KEY; without it the run says so and passes. Estimated $2-4 a night (8 scenarios, at
+# most 12 seeker turns each), never past --max-usd (6 by default).
+# `gh workflow run qa-nightly.yml -f dry_run=true` runs it with canned replies (no key, no cost).
+# audio: the fake-microphone smoke of qa/audio (below).
+name: qa-nightly
+on:
+  schedule:
+    - cron: '41 10 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "canned model replies (no key, no cost)"
+        type: boolean
+        default: false
+      scenarios:
+        description: "comma-separated scenario ids (default: all)"
+        type: string
+        default: ""
+      max_usd:
+        description: "stop starting model calls past this many USD"
+        type: string
+        default: "6"
+permissions:
+  contents: read
+  actions: read # the previous run's trend artifact
+concurrency:
+  group: qa-nightly
+  cancel-in-progress: false
+jobs:
+  persona:
+    runs-on: zephyr-local
+    timeout-minutes: 90
+    steps:
+      - id: key
+        run: |
+          if [ "$DRY" = true ]; then echo "run=dry" >> "$GITHUB_OUTPUT"
+          elif [ -n "$HAS_KEY" ]; then echo "run=real" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::qa-nightly: no ANTHROPIC_API_KEY secret, so the persona regression did not run (add the secret to turn it on)."
+            echo "qa-nightly: skipped, no ANTHROPIC_API_KEY secret." >> "$GITHUB_STEP_SUMMARY"
+            echo "run=" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          DRY: ${{ inputs.dry_run }}
+          HAS_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
+      - if: steps.key.outputs.run != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # main's last build, as the test job is seeded (.github/ci.sh), so the server's test binary
+      # builds warm.
+      - if: steps.key.outputs.run != ''
+        run: |
+          .github/ci.sh seed
+          (cd qa/web-e2e && npm ci --no-audit --no-fund)
+          (cd qa/persona && npm ci --no-audit --no-fund)
+      # The trend so far: the newest qa-persona-trend artifact. Only real runs keep one, so a dry
+      # run starts its own. The token is in this step alone; the next one runs the branch's code.
+      - id: trend
+        if: steps.key.outputs.run == 'real'
+        run: |
+          dir=$RUNNER_TEMP/trend
+          mkdir -p "$dir"
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=qa-persona-trend&per_page=100" \
+            --jq '[.artifacts[] | select(.expired | not)] | sort_by(.created_at) | last | .workflow_run.id // empty')
+          if [ -n "$id" ]; then
+            gh run download "$id" -R "$GITHUB_REPOSITORY" -n qa-persona-trend -D "$dir"
+            echo "trend: $(wc -l < "$dir/trend.jsonl") runs so far, from run $id"
+          else
+            echo "trend: none yet, this run starts it"
+          fi
+          echo "file=$dir/trend.jsonl" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - if: steps.key.outputs.run != ''
+        run: |
+          set -- --out "$RUNNER_TEMP/persona" --summary "$GITHUB_STEP_SUMMARY" --max-usd "${MAX_USD:-6}"
+          if [ "$RUN" = dry ]; then set -- "$@" --dry-run --trend "$RUNNER_TEMP/persona/trend.jsonl"
+          else set -- "$@" --trend "$TREND"; fi
+          [ -n "$SCENARIOS" ] && set -- "$@" --scenarios "$SCENARIOS"
+          export TMPDIR=$RUNNER_TEMP
+          node qa/persona/run.mjs "$@"
+        env:
+          RUN: ${{ steps.key.outputs.run }}
+          TREND: ${{ steps.trend.outputs.file }}
+          SCENARIOS: ${{ inputs.scenarios }}
+          MAX_USD: ${{ inputs.max_usd }}
+          ANTHROPIC_API_KEY: ${{ steps.key.outputs.run == 'real' && secrets.ANTHROPIC_API_KEY || '' }}
+      # Uploaded again even when the run failed, so the next run finds every line so far.
+      - if: always() && steps.trend.outputs.file != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: qa-persona-trend
+          path: ${{ steps.trend.outputs.file }}
+          retention-days: 90
+          if-no-files-found: ignore
+      - if: always() && steps.key.outputs.run != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: qa-persona-${{ github.run_id }}
+          path: ${{ runner.temp }}/persona
+          retention-days: 30
+          if-no-files-found: warn
+  # qa/audio: groundwork for M2 (mic input). Speaks the smoke fixture with the image's Piper voice
+  # and checks it arrives through Chromium's fake microphone where its timeline says (±300 ms);
+  # also renders every scenario's WAV, so a scenario the voice cannot speak shows up. No key needed.
+  # Piper and the voice (qa/audio/setup.sh, sha256-checked) are fetched into the job's temp dir
+  # each night: the runners are ephemeral and keep nothing between jobs.
+  audio:
+    runs-on: zephyr-local
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          export PIPER_HOME=$RUNNER_TEMP/piper
+          qa/audio/setup.sh
+          (cd qa/audio && npm ci --no-audit --no-fund)
+          out=$RUNNER_TEMP/audio
+          "$PIPER_HOME/py/bin/python" qa/audio/gen.py qa/audio/fixtures/mic-smoke.json -o "$out/mic-smoke.wav"
+          "$PIPER_HOME/py/bin/python" qa/audio/gen.py qa/audio/fixtures/mic-smoke.json -o "$out/mic-smoke-noise.wav" --noise-snr 20
+          node qa/audio/micsmoke.mjs "$out/mic-smoke.wav" --report "$out/mic-smoke.report.json"
+          node qa/audio/micsmoke.mjs "$out/mic-smoke-noise.wav" --report "$out/mic-smoke-noise.report.json"
+          for s in qa/scenarios/*.json; do
+            "$PIPER_HOME/py/bin/python" qa/audio/gen.py "$s" -o "$out/scenarios/$(basename "$s" .json).wav"
+          done
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: qa-audio-${{ github.run_id }}
+          path: ${{ runner.temp }}/audio/**/*.json
+          retention-days: 14
+          if-no-files-found: warn

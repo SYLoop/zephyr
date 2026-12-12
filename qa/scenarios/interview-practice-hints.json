@@ -1,0 +1,178 @@
+{
+  "id": "interview-practice-hints",
+  "kind": "interview",
+  "play": "practice",
+  "accom": false,
+  "assist": true,
+  "lang": "en",
+  "minutes": 40,
+  "setup": "A 40-minute mock behavioural interview with a friend, Dana, with hints on. From sim/transcript-interview-practice.md: 'be more specific' (3:30), a stacked follow-up on the double charges (8:45), off-card questions on stinging feedback (19:15) and a hypothetical review (25:00), and 'why you, what worries you' (32:30).",
+  "prep": {
+    "title": "Ledgerly mock interview",
+    "person": "Ledgerly, mock with Dana",
+    "purpose": "Senior backend engineer",
+    "cards": [
+      {
+        "key": "s1",
+        "text": "Payment outage: double charges, rolled back in 20 min, fixed in 3 days",
+        "tag": null,
+        "todo": false,
+        "kw": "rolled back in 20 min"
+      },
+      {
+        "key": "s2",
+        "text": "Aftermath: refunded 1,200 customers in a day, added an idempotency key",
+        "tag": null,
+        "todo": false,
+        "kw": "idempotency key"
+      },
+      {
+        "key": "s3",
+        "text": "Mentoring: paired with a junior on on-call, cut pages by half",
+        "tag": null,
+        "todo": false
+      },
+      {
+        "key": "s4",
+        "text": "Learning fast: picked up Kotlin in two weeks for the Android SDK",
+        "tag": null,
+        "todo": false
+      },
+      {
+        "key": "t1",
+        "text": "Why you: I have fixed payments under pressure and stayed calm",
+        "tag": "they_ask",
+        "todo": false
+      },
+      {
+        "key": "q1",
+        "text": "What would my first 90 days look like?",
+        "tag": "my_q",
+        "todo": false
+      }
+    ],
+    "problem_id": null,
+    "reqs_custom": []
+  },
+  "timeline": [
+    {
+      "at": "00:00",
+      "type": "call_start"
+    },
+    {
+      "at": "03:30",
+      "type": "say",
+      "who": "Dana",
+      "text": "Can you be more specific about your role?"
+    },
+    {
+      "at": "03:34",
+      "type": "stuck",
+      "expect": {
+        "card": "s1"
+      },
+      "presses": 2,
+      "note": "rung 1 is a general nudge; the second press gives the card's keyword"
+    },
+    {
+      "at": "06:00",
+      "type": "next"
+    },
+    {
+      "at": "08:45",
+      "type": "say",
+      "who": "Dana",
+      "text": "What about the customers already charged twice, and what would you do differently?"
+    },
+    {
+      "at": "08:52",
+      "type": "stuck",
+      "expect": {
+        "card": "s2"
+      },
+      "note": "sim 8:45: a general rung 1"
+    },
+    {
+      "at": "19:15",
+      "type": "say",
+      "who": "Dana",
+      "text": "Tell me about a time you got critical feedback that really stung."
+    },
+    {
+      "at": "19:22",
+      "type": "stuck",
+      "expect": {
+        "calm": true
+      },
+      "note": "off-card: a steadying line would help"
+    },
+    {
+      "at": "20:35",
+      "type": "mark",
+      "label": "missed"
+    },
+    {
+      "at": "25:00",
+      "type": "say",
+      "who": "Dana",
+      "text": "Imagine you spot a bug in a senior engineer's change the day before release. Walk me through it."
+    },
+    {
+      "at": "25:08",
+      "type": "stuck",
+      "expect": {
+        "calm": true
+      }
+    },
+    {
+      "at": "32:30",
+      "type": "say",
+      "who": "Dana",
+      "text": "Why should we pick you, and what worries you about this role?"
+    },
+    {
+      "at": "32:36",
+      "type": "stuck",
+      "expect": {
+        "card": "t1"
+      },
+      "taps": [
+        "chip:they"
+      ]
+    },
+    {
+      "at": "35:30",
+      "type": "clock",
+      "expect": "5 min left",
+      "tone": "soon"
+    },
+    {
+      "at": "38:40",
+      "type": "say",
+      "who": "Dana",
+      "text": "That's time. Any questions for me?"
+    },
+    {
+      "at": "38:44",
+      "type": "stuck",
+      "expect": {
+        "card": "q1"
+      },
+      "taps": [
+        "chip:myq"
+      ]
+    },
+    {
+      "at": "40:30",
+      "type": "end"
+    },
+    {
+      "at": "40:35",
+      "type": "wrap"
+    }
+  ],
+  "rules": [
+    "english_only",
+    "label_visible_while_assist"
+  ]
+}
