@@ -84,6 +84,7 @@ pub const WEB_METHODS: &[&str] = &[
     "zephyr.meeting_end",
     "zephyr.meeting_wrap",
     "zephyr.meeting_delete",
+    "zephyr.meeting_resume",
 ];
 /// One subscription per connection, so the id is fixed.
 const SUB_ID: u64 = 1;
