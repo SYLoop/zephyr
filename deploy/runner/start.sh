@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The owner's self-hosted CI runners, labels zephyr-local and syprods-local, registered to the
-# SYProds organization in runner group syprods-local, which only the repos in ZEPHYR_RUNNER_REPOS may
+# SYLoop organization in runner group syprods-local, which only the repos in ZEPHYR_RUNNER_REPOS may
 # use; .github/workflows of those repos run on them beside GitHub's (docs/maintainers.md "CI"). A
 # job that needs Docker (services, container jobs, image builds) stays on GitHub's runners: these
 # have no Docker socket, by design. Fork pull requests are routed to GitHub's runners by each
@@ -35,9 +35,9 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 # The repository whose main `warm` builds and whose secrets carry BuildKit's client certificate.
-repo=${ZEPHYR_GH_REPO:-SYProds/zephyr}
+repo=${ZEPHYR_GH_REPO:-SYLoop/zephyr}
 # The organization the runners register with, the runner group they join, the repos it admits.
-org=${ZEPHYR_GH_ORG:-SYProds}
+org=${ZEPHYR_GH_ORG:-SYLoop}
 group=${ZEPHYR_RUNNER_GROUP:-syprods-local}
 runner_repos=${ZEPHYR_RUNNER_REPOS:-zephyr agent-governance platform-labs gsd-codex-plugin pyblock}
 cpus=${ZEPHYR_RUNNER_CPUS:-12}
