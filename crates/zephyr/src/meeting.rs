@@ -147,6 +147,10 @@ pub struct Wrap {
     pub actions: Vec<Action>,
     pub draft: Draft,
     pub step: i64,
+    /// The note each summary line was made from (0: a line of the owner's own), so a mark
+    /// labelled after a resume relabels its line. Not in the JSON.
+    #[serde(default)]
+    pub from: Vec<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -485,8 +489,35 @@ fn add_action(actions: &mut Vec<Action>, text: &str) {
     }
 }
 
-/// The summary lines and the action texts of the notes after note id `after`.
-fn from_notes(m: &Meeting, after: i64) -> (Vec<String>, Vec<String>) {
+/// A summary line's words after its `N min · ` head: the note's text, or for a mark the mark
+/// (and the card it was on).
+fn note_body(m: &Meeting, n: &Note) -> String {
+    let mark = if english(&m.lang) {
+        "★ mark"
+    } else {
+        "★ 표시"
+    };
+    let card = (n.card)
+        .and_then(|i| usize::try_from(i).ok())
+        .and_then(|i| m.cards.get(i));
+    match (n.text.trim(), card) {
+        ("", Some(c)) => format!("{mark} · {}", c.text),
+        ("", None) => mark.to_string(),
+        (text, _) => text.to_string(),
+    }
+}
+
+/// The action a note names: its text after `할 일`, `TODO` or `→`.
+fn note_action(n: &Note) -> Option<String> {
+    let text = n.text.trim();
+    (["할 일", "TODO", "todo", "→"].iter())
+        .find_map(|p| text.strip_prefix(p))
+        .map(|rest| rest.trim_start_matches([':', ' ', '-']).to_string())
+}
+
+/// The summary lines (each with its note's id) and the action texts of the notes after note
+/// id `after`.
+fn from_notes(m: &Meeting, after: i64) -> (Vec<(i64, String)>, Vec<String>) {
     let base = m.clock();
     let en = english(&m.lang);
     let mut lines = vec![];
@@ -500,36 +531,59 @@ fn from_notes(m: &Meeting, after: i64) -> (Vec<String>, Vec<String>) {
         } else {
             format!("{min}분 · ")
         };
-        let text = n.text.trim();
-        let mark = if en { "★ mark" } else { "★ 표시" };
-        let card = (n.card)
-            .and_then(|i| usize::try_from(i).ok())
-            .and_then(|i| m.cards.get(i));
-        lines.push(match (text, card) {
-            ("", Some(c)) => format!("{head}{mark} · {}", c.text),
-            ("", None) => format!("{head}{mark}"),
-            (text, _) => format!("{head}{text}"),
-        });
-        let rest = ["할 일", "TODO", "todo", "→"]
-            .iter()
-            .find_map(|p| text.strip_prefix(p));
-        if let Some(rest) = rest {
-            actions.push(rest.trim_start_matches([':', ' ', '-']).to_string());
-        }
+        lines.push((n.id, format!("{head}{}", note_body(m, n))));
+        actions.extend(note_action(n));
     }
     lines.truncate(SUMMARY_MAX);
     (lines, actions)
 }
 
+/// The words after a summary line's `N min · ` / `N분 · ` head, if it has one.
+fn after_head(line: &str) -> Option<(&str, &str)> {
+    let (time, _) = line.split_once(" · ")?;
+    let digits = time
+        .strip_suffix(" min")
+        .or_else(|| time.strip_suffix('분'))?;
+    if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let at = time.len() + " · ".len();
+    Some((&line[..at], &line[at..]))
+}
+
+/// Each summary line made from a note whose text changed since (a mark labelled after a
+/// resume) takes the note's new words, its time kept; a line the owner edited is no longer
+/// tied to a note and stays. Returns the actions the changed notes name.
+fn relabel(m: &Meeting, w: &mut Wrap) -> Vec<String> {
+    let mut actions = vec![];
+    if w.from.len() != w.summary.len() {
+        return actions;
+    }
+    for (line, id) in w.summary.iter_mut().zip(&w.from) {
+        let Some(n) = m.notes.iter().find(|n| *id > 0 && n.id == *id) else {
+            continue;
+        };
+        let body = note_body(m, n);
+        if let Some((head, old)) = after_head(line) {
+            if old != body {
+                *line = format!("{head}{body}");
+                actions.extend(note_action(n));
+            }
+        }
+    }
+    actions
+}
+
 /// What `meeting_end` fills the wrap-up with, without a model: the owner's notes, the actions
 /// their cards and notes name, and for a chat a thank-you draft in the meeting's language.
 pub fn prefill(m: &Meeting) -> Wrap {
-    let (summary, from) = from_notes(m, 0);
+    let (lines, named) = from_notes(m, 0);
+    let (from, summary) = lines.into_iter().unzip();
     let mut actions: Vec<Action> = vec![];
     for c in m.cards.iter().filter(|c| c.todo) {
         add_action(&mut actions, &c.text);
     }
-    for a in &from {
+    for a in &named {
         add_action(&mut actions, a);
     }
     actions.truncate(ACTIONS_MAX);
@@ -543,16 +597,27 @@ pub fn prefill(m: &Meeting) -> Wrap {
         actions,
         draft,
         step: 1,
+        from,
     }
 }
 
-/// The wrap-up of a meeting ended again after `meeting_resume`: the owner's edits kept, and
-/// the notes taken since the last fill added to the summary and the actions.
+/// The wrap-up of a meeting ended again after `meeting_resume`: the owner's edits kept, the
+/// lines of marks labelled since relabelled, and the notes taken since the last fill added to
+/// the summary and the actions.
 pub fn refill(m: &Meeting, mut w: Wrap) -> Wrap {
-    let (lines, from) = from_notes(m, m.wrap_note);
-    w.summary.extend(lines);
+    let mut named = relabel(m, &mut w);
+    if w.from.len() != w.summary.len() {
+        w.from = vec![0; w.summary.len()];
+    }
+    let (lines, more) = from_notes(m, m.wrap_note);
+    named.extend(more);
+    for (id, line) in lines {
+        w.from.push(id);
+        w.summary.push(line);
+    }
     w.summary.truncate(SUMMARY_MAX);
-    for a in &from {
+    w.from.truncate(SUMMARY_MAX);
+    for a in &named {
         add_action(&mut w.actions, a);
     }
     w.actions.truncate(ACTIONS_MAX);
@@ -678,8 +743,10 @@ impl Meeting {
     pub fn json(&self) -> Value {
         // Rule 5: a real coding meeting without accom is timer only, so its problem goes out
         // without the text and the requirements.
-        // The owner's own requirement lines are hidden the same way.
+        // The owner's own requirement lines are hidden the same way once it has started.
         let timer_only = self.play.as_deref() == Some("real") && !self.accom;
+        // The owner's own lines stay theirs to edit in prep; from the start they are hidden.
+        let hide_own = timer_only && self.phase != "prep";
         let problem = match self.problem.as_deref().and_then(problem) {
             Some(p) => {
                 let w = p.words(english(&self.lang));
@@ -696,14 +763,14 @@ impl Meeting {
             None if !self.reqs_custom.is_empty() => {
                 let mut v = json!({"id": null, "title": null, "level": null, "minutes": null,
                                    "n_reqs": self.reqs_custom.len()});
-                if !timer_only {
+                if !hide_own {
                     v["reqs"] = json!(self.reqs_custom);
                 }
                 Some(v)
             }
             None => None,
         };
-        let reqs_custom = if timer_only {
+        let reqs_custom = if hide_own {
             Value::Null
         } else {
             json!(self.reqs_custom)
@@ -714,6 +781,13 @@ impl Meeting {
                        "todo": c.todo, "tag": c.tag})
             })
             .collect();
+        let wrap = self.wrap.as_ref().map(|w| {
+            let mut v = json!(w);
+            if let Some(o) = v.as_object_mut() {
+                o.remove("from");
+            }
+            v
+        });
         let notes: Vec<Value> = (self.notes.iter())
             .map(|n| json!({"id": n.id, "at": n.at, "text": n.text, "card": n.card}))
             .collect();
@@ -724,7 +798,7 @@ impl Meeting {
             "started": self.started, "ended": self.ended, "call_at": self.call_at,
             "assist": self.assist, "accom": self.accom, "cur": self.cur, "problem": problem,
             "cards": cards, "notes": notes, "reqs_done": self.reqs_done,
-            "reqs_custom": reqs_custom, "rungs": self.rungs, "wrap": self.wrap,
+            "reqs_custom": reqs_custom, "rungs": self.rungs, "wrap": wrap,
         })
     }
 
@@ -874,10 +948,22 @@ pub fn handle_at(store: &Store, method: &str, p: &Value, now: i64) -> Result<Val
             // card kept.
             if !p["note_id"].is_null() {
                 let id = id_of(p, "note_id")?;
-                let mut note =
-                    (m.notes.into_iter().find(|n| n.id == id)).ok_or_else(|| gone("note"))?;
+                let mut m = m;
+                let at = (m.notes.iter().position(|n| n.id == id)).ok_or_else(|| gone("note"))?;
                 store.set_meeting_note(m.id, id, &text).map_err(db)?;
-                note.text = text;
+                m.notes[at].text = text;
+                let note = m.notes[at].clone();
+                // Labelled on the wrap-up: its summary line follows at once.
+                if m.phase == "wrap" {
+                    if let Some(mut w) = m.wrap.take() {
+                        for a in relabel(&m, &mut w) {
+                            add_action(&mut w.actions, &a);
+                        }
+                        w.actions.truncate(ACTIONS_MAX);
+                        m.wrap = Some(w);
+                        store.save_meeting(&mut m).map_err(db)?;
+                    }
+                }
                 return Ok(
                     json!({"note": {"id": note.id, "at": note.at, "text": note.text,
                                           "card": note.card}}),
@@ -935,6 +1021,13 @@ pub fn handle_at(store: &Store, method: &str, p: &Value, now: i64) -> Result<Val
             }
             // Notes, cards and the wrap-up's edits stay; the switches stay off until the owner
             // turns them on again.
+            // The clock pauses for the gap: it goes on from the time used before the end.
+            let gap = now - m.ended.unwrap_or(now);
+            if let Some(at) = m.call_at.as_mut() {
+                *at += gap;
+            } else if let Some(at) = m.started.as_mut() {
+                *at += gap;
+            }
             m.phase = "live".into();
             m.ended = None;
             m.assist = false;
@@ -1025,6 +1118,9 @@ fn meeting_save(store: &Store, p: &Value, now: i64) -> Result<Value, Refusal> {
     if let Some(id) = problem_id {
         if m.kind != "coding" {
             return Err(bad("only a coding meeting has a problem"));
+        }
+        if m.phase == "wrap" {
+            return Err(bad("the problem cannot change after the meeting ended"));
         }
         if id.is_empty() {
             if m.problem.take().is_some() {
@@ -1270,11 +1366,24 @@ fn meeting_wrap(store: &Store, p: &Value) -> Result<Value, Refusal> {
         if lines.len() > SUMMARY_MAX {
             return Err(bad(format!("at most {SUMMARY_MAX} summary lines")));
         }
-        wrap.summary = (lines.iter())
+        let summary: Vec<String> = (lines.iter())
             .map(|l| {
                 multiline(&json!({"line": l}), "line", LINE_MAX).map(Option::unwrap_or_default)
             })
             .collect::<Result<_, _>>()?;
+        // A line kept word for word keeps its note; an edited or new one is the owner's.
+        let mut old: Vec<(String, i64)> = if wrap.from.len() == wrap.summary.len() {
+            wrap.summary.drain(..).zip(wrap.from.drain(..)).collect()
+        } else {
+            vec![]
+        };
+        wrap.from = (summary.iter())
+            .map(|l| match old.iter().position(|(t, _)| t == l) {
+                Some(i) => old.remove(i).1,
+                None => 0,
+            })
+            .collect();
+        wrap.summary = summary;
     }
     if !p["actions"].is_null() {
         let list = p["actions"]
@@ -1564,6 +1673,23 @@ mod tests {
         let acts: Vec<&str> = again.actions.iter().map(|a| a.text.as_str()).collect();
         assert_eq!(acts, ["call back"]);
         assert_eq!(again.draft, w.draft);
+        // A mark labelled since keeps its time and takes its words; an edited line stays.
+        let mut kept = w.clone();
+        kept.summary[0] = "mine".into();
+        kept.from[0] = 0;
+        m.notes[1].text = "Follow up".into();
+        m.notes[2].text = "→ send notes".into();
+        let again = refill(&m, kept);
+        assert_eq!(
+            again.summary[..4],
+            [
+                "mine",
+                "3 min · Follow up",
+                "4 min · → send notes",
+                "5 min · todo: send the link"
+            ]
+        );
+        assert!(again.actions.iter().any(|a| a.text == "send notes"));
     }
 
     #[test]

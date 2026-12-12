@@ -4998,13 +4998,15 @@ async fn a_coding_meeting_takes_its_own_requirement_lines() {
         )
         .await;
     let id = m["id"].clone();
-    // Real without accom: no lines, only their count, and no problem title.
-    assert_eq!(m["reqs_custom"], Value::Null, "{m}");
+    // Real without accom: in prep the lines are the owner's to edit; once live, no lines,
+    // only their count, and no problem title.
+    assert_eq!(m["reqs_custom"].as_array().map(Vec::len), Some(3), "{m}");
+    let live = ws.meeting("start", json!({"id": id})).await;
+    assert_eq!(live["reqs_custom"], Value::Null, "{live}");
     assert_eq!(
-        m["problem"],
+        live["problem"],
         json!({"id": null, "title": null, "level": null, "minutes": null, "n_reqs": 3})
     );
-    ws.meeting("start", json!({"id": id})).await;
     let on = ws.meeting("set", json!({"id": id, "accom": true})).await;
     let want = json!(["Read the input list", "Return the pair", "Keep order"]);
     assert_eq!((&on["reqs_custom"], &on["problem"]["reqs"]), (&want, &want));
@@ -5106,5 +5108,151 @@ async fn a_meeting_resumes_within_thirty_minutes_of_its_end() {
     .unwrap();
     assert_eq!(ws.meeting_err("resume", json!({"id": id})).await, -32602);
     assert_eq!(ws.meeting("get", json!({"id": id})).await["phase"], "wrap");
+    gw.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_real_coding_meetings_own_lines_survive_a_reopened_prep() {
+    let (gw, mut ws) = meeting_ws("meeting-reqs-prep").await;
+    let lines = json!(["Read the input", "Return the pair"]);
+    let m = ws
+        .meeting(
+            "save",
+            json!({"title": "Real", "kind": "coding", "reqs_custom": lines}),
+        )
+        .await;
+    let id = m["id"].clone();
+    let real = ws.meeting("set", json!({"id": id, "play": "real"})).await;
+    // Reopened in prep, the lines are the owner's to see and edit.
+    assert_eq!(real["reqs_custom"], lines, "{real}");
+    let again = ws.meeting("get", json!({"id": id})).await;
+    assert_eq!(again["reqs_custom"], lines);
+    // A save of the prep that leaves the lines alone keeps them.
+    let saved = ws
+        .meeting(
+            "save",
+            json!({"id": id, "title": "Real test", "minutes": 60}),
+        )
+        .await;
+    assert_eq!(saved["reqs_custom"], lines);
+    let live = ws.meeting("start", json!({"id": id})).await;
+    assert!(live["reqs_custom"].is_null(), "hidden once live: {live}");
+    let on = ws.meeting("set", json!({"id": id, "accom": true})).await;
+    assert_eq!(
+        (&on["reqs_custom"], &on["problem"]["reqs"]),
+        (&lines, &lines)
+    );
+    ws.meeting("set", json!({"id": id, "req": {"index": 1, "on": true}}))
+        .await;
+    let kept = ws
+        .meeting("save", json!({"id": id, "title": "Renamed"}))
+        .await;
+    assert_eq!(
+        (&kept["reqs_custom"], &kept["reqs_done"]),
+        (&lines, &json!([1]))
+    );
+    // A problem cannot be picked once it has ended.
+    ws.meeting("end", json!({"id": id})).await;
+    assert_eq!(
+        ws.meeting_err("save", json!({"id": id, "problem_id": "pair"}))
+            .await,
+        -32602
+    );
+    assert_eq!(
+        ws.meeting_err("save", json!({"id": id, "problem_id": ""}))
+            .await,
+        -32602
+    );
+    // The problems come in the language asked for.
+    let ko = ws.meeting("problems", json!({"lang": "ko"})).await;
+    let en = ws.meeting("problems", json!({})).await;
+    assert_eq!(ko["problems"][0]["title"], "합이 맞는 두 자리");
+    assert_eq!(en["problems"][0]["title"], "Two places that add up");
+    gw.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_resumed_meeting_keeps_its_clock_play_and_labels() {
+    let (gw, mut ws) = meeting_ws("meeting-resume-more").await;
+    let m = ws
+        .meeting(
+            "save",
+            json!({"title": "Mock", "kind": "interview", "cards": [{"text": "Intro"}]}),
+        )
+        .await;
+    let id = m["id"].clone();
+    ws.meeting("set", json!({"id": id, "assist": true})).await;
+    ws.meeting("start", json!({"id": id})).await;
+    ws.meeting("set", json!({"id": id, "call_start": true}))
+        .await;
+    let mark = ws.meeting("note", json!({"id": id})).await["note"].clone();
+    let ended = ws.meeting("end", json!({"id": id})).await;
+    assert_eq!(ended["wrap"]["summary"], json!(["0 min · ★ mark"]));
+    assert!(ended["wrap"]["from"].is_null(), "not in the JSON");
+    // The meeting ended ten minutes ago, after ten minutes of call.
+    let db = rusqlite::Connection::open(gw.home.join("state.db")).unwrap();
+    db.execute(
+        "UPDATE meetings SET ended = ended - 600, call_at = call_at - 1200 WHERE id = ?1",
+        [id.as_i64().unwrap()],
+    )
+    .unwrap();
+    let before = ws.meeting("get", json!({"id": id})).await;
+    let used = before["ended"].as_i64().unwrap() - before["call_at"].as_i64().unwrap();
+    let back = ws.meeting("resume", json!({"id": id})).await;
+    let now = back["call_at"].as_i64().unwrap() + used;
+    let wall = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    assert!(
+        (wall - now).abs() <= 5,
+        "the clock goes on from {used} s: {back}"
+    );
+    assert_eq!(back["play"], "practice", "play unchanged");
+    assert_eq!(back["kind"], "interview");
+    assert_eq!(
+        ws.meeting_err("ladder", json!({"id": id, "rung": 1})).await,
+        -32602,
+        "assist is off after a resume"
+    );
+    // Another meeting's note cannot be relabelled from this one.
+    let other = ws
+        .meeting("save", json!({"title": "Other", "kind": "chat"}))
+        .await;
+    ws.meeting("start", json!({"id": other["id"]})).await;
+    let theirs = ws.meeting("note", json!({"id": other["id"]})).await["note"]["id"].clone();
+    assert_eq!(
+        ws.meeting_err(
+            "note",
+            json!({"id": id, "note_id": theirs, "text": "Follow up"})
+        )
+        .await,
+        -32000
+    );
+    // A mark labelled after the resume relabels its line at the next end.
+    ws.meeting(
+        "note",
+        json!({"id": id, "note_id": mark["id"], "text": "Follow up"}),
+    )
+    .await;
+    let again = ws.meeting("end", json!({"id": id})).await;
+    assert_eq!(again["wrap"]["summary"], json!(["0 min · Follow up"]));
+    // Labelled on the wrap-up itself, the line follows at once; an edited line stays.
+    ws.meeting(
+        "note",
+        json!({"id": id, "note_id": mark["id"], "text": "Missed question"}),
+    )
+    .await;
+    let got = ws.meeting("get", json!({"id": id})).await;
+    assert_eq!(got["wrap"]["summary"], json!(["0 min · Missed question"]));
+    ws.meeting("wrap", json!({"id": id, "summary": ["my words"]}))
+        .await;
+    ws.meeting(
+        "note",
+        json!({"id": id, "note_id": mark["id"], "text": "Follow up"}),
+    )
+    .await;
+    let got = ws.meeting("get", json!({"id": id})).await;
+    assert_eq!(got["wrap"]["summary"], json!(["my words"]));
     gw.shutdown().await;
 }

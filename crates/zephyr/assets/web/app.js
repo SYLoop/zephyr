@@ -1183,7 +1183,7 @@
   const CAT_ORDER = ["main", "they_ask", "my_q", "promise"];
 
   // The meeting screen's words, in the meeting's own language: "ko" is Korean, "en" and "mix"
-  // English. The list of meetings and the banner, outside any one meeting, stay Korean like the
+  // English. The list of meetings and the banner, outside any one meeting, are English like the
   // rest of the app. A missing English word falls back to the Korean one.
   const MT = {
     ko: {
@@ -1428,9 +1428,9 @@
       cancel: "취소",
       noteAdded: "메모를 넣었어요.",
       noteAddFail: "메모를 넣지 못했어요.",
-      readAid: "읽기 도움 · 문제 글 크게, 줄 간격 넓게",
-      readAidSub: "편의 지원에서만 · 풀이는 없어요",
-      readAidOn: "문제 글을 크게, 줄 간격을 넓게 했어요.",
+      readAid: "읽기 도움 · 글 크게, 줄 간격 넓게",
+      readAidSub: "편의 지원에서만 · 문제 글, 요구사항 줄, 내 메모 · 풀이는 없어요",
+      readAidOn: "글을 크게, 줄 간격을 넓게 했어요.",
       readAidOff: "읽기 도움을 껐어요.",
       reqs: "요구사항",
       reqAria: (n, r) => "요구사항 " + n + ": " + r,
@@ -1529,6 +1529,37 @@
       resumed: "다시 이어가요.",
       resumeFail: "이어가지 못했어요. 끝낸 지 30분이 지났을 수 있어요.",
       // delete
+      // the list and the banner
+      listTitle: "회의",
+      newPrep: "새로 준비",
+      listSub: "소리를 듣지 않고, 아무것도 보내지 않아요. 내가 쓴 카드와 메모만 써요.",
+      phoneSwitch: "폰 리모컨 화면",
+      phoneSwitchSub: "큰 막혔어 버튼을 아래에 둬요. 폰에서는 저절로 켜져요.",
+      loadingList: "읽는 중…",
+      noMeetings: "아직 회의가 없어요. 새로 준비를 눌러 시작해요.",
+      emptyPrep: "빈 준비",
+      clearEmpty: (n) => "빈 준비 지우기 · " + n + "개",
+      clearedEmpty: (n) => "빈 준비 " + n + "개를 지웠어요.",
+      clearEmptyFail: "빈 준비를 다 지우지 못했어요.",
+      listFail: "회의 목록을 못 읽었어요.",
+      openFail: "그 회의를 못 열었어요.",
+      liveNow: (t) => "진행 중인 회의 · " + t,
+      liveOpen: "열기",
+      liveAria: (t) => "진행 중인 회의 " + t + " 열기",
+      // the clock reset, the pickers, hints without a problem
+      resetQ: "통화 시계를 다시 맞출까요?",
+      resetYes: "다시 맞추기",
+      resetNo: "그대로",
+      resetAria: "통화 시계 다시 맞추기 확인",
+      pickThey: "상대가 물은 것 · 골라요",
+      pickMyQ: "내 질문 · 골라요",
+      pickBasis: "고른 카드가 지금 차례가 돼요",
+      noProblemHints: "답·힌트는 연습 문제를 고르면 쓸 수 있어요",
+      realWrapSubIv: "실전 면접에서는 내 메모만 보였고, 아무것도 듣지 않았어요. 기억날 때 한 줄만 남겨 두세요.",
+      realWrapSubCode: "실전 테스트에서는 힌트가 꺼져 있었고, 아무것도 듣지 않았어요. 기억날 때 한 줄만 남겨 두세요.",
+      nextOnePhIv: "예: 이야기마다 결과부터 말하기",
+      nextOnePhIvReal: "예: 결제 장애 이야기를 더 짧게",
+      nextOnePhCodeReal: "예: 코드 쓰기 전에 조건부터 읽기",
       del: "이 회의 기록 지우기",
       delAria: "지우기 확인",
       delQ: "카드, 메모, 정리까지 모두 바로 지워요. 되돌릴 수 없어요.",
@@ -1774,7 +1805,7 @@
       noteAdded: "Note added.",
       noteAddFail: "Couldn't add the note.",
       readAid: "Reading aid · larger text, wider lines",
-      readAidSub: "Accommodation only · no solutions",
+      readAidSub: "Accommodation only · problem text, requirement lines, your notes · no solutions",
       readAidOn: "Larger text and wider lines on.",
       readAidOff: "Reading aid off.",
       reqs: "Requirements",
@@ -1872,6 +1903,35 @@
       resumeSub: "You can resume within 30 min of ending. Hints and accommodation need turning on again.",
       resumed: "Resumed.",
       resumeFail: "Couldn't resume. It may be more than 30 min since it ended.",
+      listTitle: "Meetings",
+      newPrep: "New prep",
+      listSub: "Nothing listens and nothing is sent. Only your own cards and notes.",
+      phoneSwitch: "Phone remote layout",
+      phoneSwitchSub: "A big Stuck button at the bottom. On a phone it is on by itself.",
+      loadingList: "Loading…",
+      noMeetings: "No meetings yet. Press New prep to start.",
+      emptyPrep: "Empty prep",
+      clearEmpty: (n) => "Clear empty preps · " + n,
+      clearedEmpty: (n) => "Cleared " + n + (n === 1 ? " empty prep." : " empty preps."),
+      clearEmptyFail: "Couldn't clear every empty prep.",
+      listFail: "Couldn't load the meetings.",
+      openFail: "Couldn't open that meeting.",
+      liveNow: (t) => "Live meeting · " + t,
+      liveOpen: "Open",
+      liveAria: (t) => "Open the live meeting " + t,
+      resetQ: "Reset the call clock?",
+      resetYes: "Reset",
+      resetNo: "Keep",
+      resetAria: "Confirm resetting the call clock",
+      pickThey: "They asked · pick one",
+      pickMyQ: "My questions · pick one",
+      pickBasis: "The one you pick becomes the current card",
+      noProblemHints: "Pick a practice problem to use hints",
+      realWrapSubIv: "A real interview: only your own notes were on screen, and nothing listened. Leave one line while you remember.",
+      realWrapSubCode: "A real test: hints were off, and nothing listened. Leave one line while you remember.",
+      nextOnePhIv: "e.g. Start each story with the result",
+      nextOnePhIvReal: "e.g. Tell the outage story in half the time",
+      nextOnePhCodeReal: "e.g. Read the constraints before writing code",
       del: "Delete this meeting",
       delAria: "Confirm delete",
       delQ: "Deletes the cards, notes and wrap-up right away. This can't be undone.",
@@ -1881,10 +1941,10 @@
   };
 
   // The open meeting's language for its screen: the meeting read, else the prep draft. "ko" is
-  // Korean, "en" and "mix" English; no meeting open (the list) is Korean.
+  // Korean, "en" and "mix" English; no meeting open (the list) is English, as the app is.
   function mlang() {
     const l = meet.m ? meet.m.lang : meet.d ? meet.d.lang : null;
-    return !l || l === "ko" ? "ko" : "en";
+    return l === "ko" ? "ko" : "en";
   }
 
   function tx(key, ...args) {
@@ -1898,7 +1958,8 @@
   const meet = {
     list: null,
     m: null, // the open Meeting, as the daemon last returned it
-    problems: null,
+    problems: {}, // the built-in problems by language ("ko", "en"), once read
+    problemsLoading: {},
     d: null, // the prep draft
     step: 0,
     hint: null, // {src, label, pre, kw, post, code, basis, lines, empty}
@@ -1906,6 +1967,8 @@
     faded: false,
     chip: "next",
     rung: 0, // the ladder rung on screen for this card or problem
+    rungCard: -1, // interview: the card `rung` belongs to; another card starts at its first rung
+    confirmReset: false, // "통화 시계를 다시 맞출까요?" asked
     overlay: false,
     open: { list: true, memo: true, consent: false },
     pinned: { list: false, memo: false, consent: false },
@@ -2028,6 +2091,8 @@
 
   // A built-in practice problem; without one the daemon's `problem` is {id: null, n_reqs, reqs}.
   const builtIn = (m) => !!(m.problem && m.problem.id);
+  // Coding with no built-in problem has no ladder: the daemon refuses it, and no switch is offered.
+  const noLadder = (m) => m.kind === "coding" && !builtIn(m);
 
   // A card's section: a promise (todo), a question they may ask, my question, or the main list.
   const catOf = (c) => (c.todo ? "promise" : c.tag === "they_ask" || c.tag === "my_q" ? c.tag : "main");
@@ -2129,6 +2194,30 @@
     for (const [label, act] of extra || []) box.append(mbtn(label, "", () => { box.replaceChildren(); act(); }));
     if (undo) box.append(mbtn(tx("undo"), "", () => { box.replaceChildren(); undo(); }));
     meet.toastT = setTimeout(() => box.replaceChildren(), undo || extra ? 6000 : 2800);
+    placeToast();
+  }
+
+  // The toast sits above the phone's dock, and moves to the top rather than cover a primary or
+  // destructive button.
+  function placeToast() {
+    const box = $("mz-toast");
+    if (!box || !box.childNodes.length) return;
+    box.style.top = "";
+    box.style.bottom = "";
+    const root = $("meeting");
+    if (!root || root.hidden) return;
+    const dock = root.querySelector(".mz-pdock");
+    if (dock) box.style.bottom = Math.max(24, window.innerHeight - dock.getBoundingClientRect().top + 8) + "px";
+    const r = box.getBoundingClientRect();
+    const covers = Array.from(root.querySelectorAll(".mz-primary, .mz-destroy, .mz-danger, .mz-foot button, .mz-quick button, .mz-pdock button"))
+      .some((b) => {
+        const q = b.getBoundingClientRect();
+        return q.width > 0 && q.bottom > r.top && q.top < r.bottom && q.right > r.left && q.left < r.right;
+      });
+    if (covers) {
+      box.style.bottom = "auto";
+      box.style.top = "12px";
+    }
   }
 
   // The daemon's reasons are short English; the screen says its own words.
@@ -2149,19 +2238,28 @@
     root.setAttribute("lang", mlang());
     const box = el("div", "mz-root" + (meet.phone && meet.m && meet.m.phase === "live" ? " phone" : ""));
     const m = meet.m;
+    const aid = !!(m && m.phase === "live" && meet.readAid && flags(m).accom);
+    if (aid) box.classList.add("aid");
     syncHash();
     if (!m) drawList(box);
     else if (m.phase === "prep") drawPrep(box, m);
     else if (m.phase === "live") drawLive(box, m);
     else drawWrap(box, m);
     const nodes = [box];
-    if (m && m.phase === "live" && meet.overlay) nodes.push(drawOverlay(m));
+    if (m && m.phase === "live" && meet.overlay) {
+      // The widgets are a dialog: the screen behind is out of reach, and out of the a11y tree.
+      box.inert = true;
+      const layer = drawOverlay(m);
+      if (aid) layer.classList.add("aid");
+      nodes.push(layer);
+    }
     root.replaceChildren(...nodes);
     if (key) {
       const again = root.querySelector('[data-k="' + key + '"]');
       if (again) again.focus();
     }
     liveBar();
+    placeToast();
   }
 
   // The banner on every screen while a meeting is live and not the one open (N1).
@@ -2175,11 +2273,12 @@
       bar.replaceChildren();
       return;
     }
-    const name = it.title || MT.ko.KIND[it.kind];
+    // The app's chrome is English: the banner is too; the meeting's own title stays as typed.
+    const name = it.title || MT.en.KIND[it.kind];
     const b = el("button", "");
     b.type = "button";
-    b.append(el("span", "mz-live-dot"), el("span", "mz-live-text", "진행 중인 회의 · " + name), el("span", "mz-live-open", "열기"));
-    b.setAttribute("aria-label", "진행 중인 회의 " + name + " 열기");
+    b.append(el("span", "mz-live-dot"), el("span", "mz-live-text", MT.en.liveNow(name)), el("span", "mz-live-open", MT.en.liveOpen));
+    b.setAttribute("aria-label", MT.en.liveAria(name));
     b.addEventListener("click", () => {
       meet.m = null;
       meet.d = null;
@@ -2226,7 +2325,7 @@
     return row;
   }
 
-  // ---- meeting: the list (Korean, like the rest of the app) ----
+  // ---- meeting: the list (English, like the rest of the app) ----
 
   async function loadMeeting() {
     if (meet.m) {
@@ -2237,8 +2336,12 @@
         if (error && error.code === -32000) meet.m = null;
       }
       if (meet.m && meet.m.phase === "prep" && !meet.d) startDraft(meet.m);
-      // A ladder hint stays only if the meeting read again still has assist on.
-      if (meet.hint && meet.hint.src === "ladder" && !(meet.m && meet.m.phase === "live" && meet.m.assist)) closeHint();
+      // A ladder hint stays only if the meeting read again still has assist on, an accommodation
+      // one only if it still has accom on.
+      const live = meet.m && meet.m.phase === "live";
+      if (meet.hint && meet.hint.src === "ladder" && !(live && meet.m.assist)) closeHint();
+      if (meet.hint && meet.hint.src === "accom" && !(live && meet.m.accom)) closeHint();
+      if (!(live && meet.m.accom)) meet.readAid = false;
       mrender();
       if (meet.m) return;
     }
@@ -2247,7 +2350,7 @@
       meet.list = (await rpc("zephyr.meeting_list", {})).meetings || [];
       noteLive(meet.list);
     } catch (error) {
-      failed(error, "회의 목록을 못 읽었어요.");
+      failed(error, tx("listFail"));
       meet.list = meet.list || [];
     }
     mrender();
@@ -2255,19 +2358,19 @@
 
   function drawList(box) {
     const head = el("div", "mz-row");
-    head.append(el("h2", "mz-grow", "회의"), mbtn("새로 준비", "mz-primary", newMeeting, { k: "new" }));
+    head.append(el("h2", "mz-grow", tx("listTitle")), mbtn(tx("newPrep"), "mz-primary", newMeeting, { k: "new" }));
     box.append(head);
-    box.append(el("p", "mz-sub", "소리를 듣지 않고, 아무것도 보내지 않아요. 내가 쓴 카드와 메모만 써요."));
-    box.append(mswitch("폰 리모컨 화면", meet.phone, "wide", () => {
+    box.append(el("p", "mz-sub", tx("listSub")));
+    box.append(mswitch(tx("phoneSwitch"), meet.phone, "wide", () => {
       meet.phone = !meet.phone;
       mrender();
-    }, "phone", "큰 막혔어 버튼을 아래에 둬요. 폰에서는 저절로 켜져요."));
+    }, "phone", tx("phoneSwitchSub")));
     if (meet.list === null) {
-      box.append(el("p", "mz-sub", "읽는 중…"));
+      box.append(el("p", "mz-sub", tx("loadingList")));
       return;
     }
     if (!meet.list.length) {
-      box.append(el("p", "mz-sub", "아직 회의가 없어요. 새로 준비를 눌러 시작해요."));
+      box.append(el("p", "mz-sub", tx("noMeetings")));
       return;
     }
     const rows = el("ul", "mz-rows");
@@ -2275,16 +2378,17 @@
     for (const it of meet.list.filter((x) => !emptyPrep(x)).concat(empty)) {
       const li = el("li");
       const b = mbtn("", "mz-rowbtn", () => openMeeting(it.id), { k: "m" + it.id });
-      b.append(el("span", "mz-card-title mz-grow", it.title || MT.ko.KIND[it.kind]));
-      const play = it.play === "real" ? " · 실전" : it.play === "practice" ? " · 연습" : "";
-      const phase = emptyPrep(it) ? "빈 준비" : MT.ko.PHASE[it.phase];
-      b.append(el("span", "mz-sub", MT.ko.KIND[it.kind] + play + " · " + phase + " · " + kdate(it.started || it.created)));
+      // The row's own title stays as typed; everything around it is the list's English.
+      b.append(el("span", "mz-card-title mz-grow", it.title || tx("KIND")[it.kind]));
+      const play = it.play ? " · " + tx(it.play) : "";
+      const phase = emptyPrep(it) ? tx("emptyPrep") : tx("PHASE")[it.phase];
+      b.append(el("span", "mz-sub", tx("KIND")[it.kind] + play + " · " + phase + " · " + kdate(it.started || it.created)));
       li.append(b);
       rows.append(li);
     }
     box.append(rows);
     if (empty.length) {
-      box.append(mbtn("빈 준비 지우기 · " + empty.length + "개", "mz-quiet mz-danger", () => clearEmpty(empty), { icon: "trash", k: "clear-empty" }));
+      box.append(mbtn(tx("clearEmpty", empty.length), "mz-quiet mz-danger", () => clearEmpty(empty), { icon: "trash", k: "clear-empty" }));
     }
   }
 
@@ -2300,12 +2404,12 @@
       } catch (error) {
         if (error && error.code === -32000) n += 1; // already gone
         else {
-          failed(error, "빈 준비를 다 지우지 못했어요.");
+          failed(error, tx("clearEmptyFail"));
           break;
         }
       }
     }
-    if (n) toast("빈 준비 " + n + "개를 지웠어요.");
+    if (n) toast(tx("clearedEmpty", n));
     loadMeeting();
   }
 
@@ -2314,7 +2418,7 @@
       const m = await rpc("zephyr.meeting_get", { id });
       enter(m);
     } catch (error) {
-      failed(error, "그 회의를 못 열었어요.");
+      failed(error, tx("openFail"));
     }
   }
 
@@ -2332,6 +2436,8 @@
     meet.readAid = false;
     meet.reqsText = null;
     meet.rung = m.kind === "coding" ? m.rungs || 0 : 0;
+    meet.rungCard = m.kind === "coding" ? -1 : curOf(m);
+    meet.confirmReset = false;
     meet.chip = defaultChip(m);
     meet.breaks = Math.floor(elapsed(m) / BREAK_SECS);
     meet.d = null;
@@ -2356,7 +2462,7 @@
   function newMeeting() {
     meet.m = null;
     // All sessions so far are in English: the language starts there, asked on the first screen.
-    meet.d = { id: null, kind: null, play: null, title: "", person: "", purpose: "", lang: "en", minutes: 30, cards: [], problem_id: null, hadProblem: false, reqsText: "", created: now() };
+    meet.d = { id: null, kind: null, play: null, title: "", person: "", purpose: "", lang: "en", minutes: 30, cards: [], problem_id: null, hadProblem: false, reqsText: "", reqsEdited: false, created: now() };
     meet.step = 0;
     meet.nameHint = false;
     meet.confirmDel = false;
@@ -2373,7 +2479,8 @@
       lang: m.lang || "en", minutes: m.minutes || 30,
       cards: (m.cards || []).map(draftCard),
       problem_id: builtIn(m) ? m.problem.id : null, hadProblem: builtIn(m),
-      reqsText: (m.reqs_custom || []).join("\n"), created: m.created || now(),
+      // The lines go back to the daemon only once edited here (a reopened prep keeps them).
+      reqsText: (m.reqs_custom || []).join("\n"), reqsEdited: false, created: m.created || now(),
     };
     meet.d = d;
     // `title` holds only what the user typed; a title made for them stays made.
@@ -2391,17 +2498,27 @@
 
   const draftCard = (c) => ({ id: c.id, text: c.text, who: c.who || "me", kw: c.kw || "", todo: !!c.todo, tag: c.tag || null });
 
-  // The title made when none is typed: "<person> <kind>", or the kind and the day. A typed
-  // title is never added to.
+  // The title made when none is typed: "<person> <kind>", or the kind and the day; when another
+  // meeting already has it, with the day and time. A typed title is never added to.
   function autoTitle(d) {
     const word = tx("TITLE_WORD")[d.kind] || (mlang() === "en" ? "Meeting" : "회의");
+    const made = d.created || now();
+    const taken = (t) => (meet.list || []).some((it) => it.id !== d.id && it.title === t);
+    let title = null;
     if (d.kind === "coding") {
-      const p = (meet.problems || []).find((x) => x.id === d.problem_id);
-      if (p) return p.title + " · " + word;
+      const p = (problemsFor(d) || []).find((x) => x.id === d.problem_id);
+      if (p) title = p.title + " · " + word;
     }
     const person = (d.person || "").trim();
-    return person ? person + " " + word : word + " " + kdate(d.created || now(), true);
+    if (!title && person) title = person + " " + word;
+    if (title) return taken(title) ? title + " · " + kdate(made) : title;
+    const day = word + " " + kdate(made, true);
+    return taken(day) ? word + " " + kdate(made) : day;
   }
+
+  // The built-in problems in the draft's language, once read.
+  const problemLang = (d) => (d && d.lang === "ko" ? "ko" : "en");
+  const problemsFor = (d) => meet.problems[problemLang(d)] || null;
 
   const titleOf = (d) => d.title.trim() || autoTitle(d);
 
@@ -2541,9 +2658,10 @@
   // Coding: a built-in practice problem, or the real one, whose requirement lines may be pasted.
   function drawProblemStep(sheet, q, d) {
     q.textContent = tx("qProblem");
-    if (!meet.problems) {
+    const problems = problemsFor(d);
+    if (!problems) {
       sheet.append(el("p", "mz-sub", tx("loadingProblems")));
-      loadProblems();
+      loadProblems(problemLang(d));
       return;
     }
     const group = el("div", "mz-rows");
@@ -2552,7 +2670,7 @@
     const own = mbtn("", "mz-card", () => { d.problem_id = null; redrawPrep(); }, { pressed: !d.problem_id, k: "prob-own" });
     own.append(el("span", "mz-card-title", tx("ownProblem")), el("span", "mz-sub", tx("ownProblemSub")));
     group.append(own);
-    for (const p of meet.problems) {
+    for (const p of problems) {
       const b = mbtn("", "mz-card", () => {
         d.problem_id = p.id;
         if (p.minutes) d.minutes = p.minutes;
@@ -2563,7 +2681,7 @@
     }
     sheet.append(group);
     if (!d.problem_id) {
-      sheet.append(field(tx("reqsField"), input("textarea", d.reqsText, tx("reqsPh"), (v) => { d.reqsText = v; }, { rows: 5, max: MAX_REQS * 202, k: "reqs-text" })));
+      sheet.append(field(tx("reqsField"), input("textarea", d.reqsText, tx("reqsPh"), (v) => { d.reqsText = v; d.reqsEdited = true; }, { rows: 5, max: MAX_REQS * 202, k: "reqs-text" })));
     }
   }
 
@@ -2674,7 +2792,9 @@
       group.append(b);
     }
     sheet.append(group);
-    if (m && m.play === "practice") {
+    if (m && m.play === "practice" && noLadder(m)) {
+      sheet.append(el("p", "mz-sub", tx("noProblemHints")));
+    } else if (m && m.play === "practice") {
       sheet.append(mswitch(m.assist ? tx("labelAssist") : tx("assistOff"), m.assist, "wide", () => setAssist(!m.assist), "assist-prep",
         tx(m.assist ? "assistSubOn" : "assistSubOff")));
     } else if (m && m.play === "real") {
@@ -2684,16 +2804,17 @@
     sheet.append(titleField(d));
   }
 
-  async function loadProblems() {
-    if (meet.problemsLoading) return;
-    meet.problemsLoading = true;
+  // The problems in the meeting's language, read once per language.
+  async function loadProblems(lang) {
+    if (meet.problemsLoading[lang] || meet.problems[lang]) return;
+    meet.problemsLoading[lang] = true;
     try {
-      meet.problems = (await rpc("zephyr.meeting_problems", {})).problems || [];
+      meet.problems[lang] = (await rpc("zephyr.meeting_problems", { lang })).problems || [];
     } catch (error) {
       failed(error, tx("problemsFail"));
     }
-    meet.problemsLoading = false;
-    if (meet.problems) redrawPrep();
+    meet.problemsLoading[lang] = false;
+    if (meet.problems[lang] && meet.d) redrawPrep();
   }
 
   function pickKind(kind) {
@@ -2702,7 +2823,7 @@
       d.kind = kind;
       d.play = kind === "chat" ? null : d.play || "practice";
     }
-    if (kind === "coding" && !meet.problems) loadProblems();
+    if (kind === "coding" && !problemsFor(d)) loadProblems(problemLang(d));
     nextStep("kind");
   }
 
@@ -2729,13 +2850,15 @@
       if (d.problem_id) params.problem_id = d.problem_id;
       else {
         if (d.hadProblem) params.problem_id = ""; // the real problem now, not the built-in one
-        params.reqs_custom = reqLines(d.reqsText);
+        // Only lines typed here: a save that did not touch them leaves the daemon's as they are.
+        if (d.reqsEdited) params.reqs_custom = reqLines(d.reqsText);
       }
     }
     const m = await rpc("zephyr.meeting_save", params);
     d.id = m.id;
     d.play = m.play;
     d.hadProblem = builtIn(m);
+    if (params.reqs_custom) d.reqsEdited = false;
     // Keep ids so a later save edits the same cards.
     d.cards = (m.cards || []).map(draftCard);
     meet.m = m;
@@ -2842,8 +2965,9 @@
     mrender();
   }
 
-  // "통화 시작": the clock counts from now (pressed again, it is set again).
+  // "통화 시작": the clock counts from now (pressed again, after a confirm, it is set again).
   async function callStart() {
+    meet.confirmReset = false;
     const got = await mset({ call_start: true }, tx("clockFail"));
     if (!got) return;
     meet.breaks = Math.floor(elapsed(got) / BREAK_SECS);
@@ -2860,8 +2984,16 @@
     return "next";
   }
 
+  // Interview: the ladder's rung belongs to one card; another card starts again at its first.
+  function syncRung(m) {
+    if (m.kind !== "interview" || meet.rungCard === curOf(m)) return;
+    meet.rung = 0;
+    meet.rungCard = curOf(m);
+  }
+
   function chipDefs(m) {
     const f = flags(m);
+    syncRung(m);
     const cards = m.cards || [];
     // "상대가 물은 것…" and "내 질문" jump to those sections, when there are any.
     const jumps = [];
@@ -3019,6 +3151,7 @@
       const cur = meet.m;
       if (!cur || cur.id !== m.id || !cur.assist || cur.phase !== "live") return;
       meet.rung = got.rung || rung;
+      if (cur.kind !== "coding") meet.rungCard = params.q;
       cur.rungs = Math.max(cur.rungs || 0, meet.rung);
       // Rule 4: the answer rung opens like the others, with no second question.
       const basis = tx(cur.kind === "coding" ? "ladderBasisCode" : "ladderBasisIv");
@@ -3055,14 +3188,17 @@
       if (await setAssist(true)) openRung(Math.max(1, meet.rung));
       return;
     }
+    // "상대가 물은 것…" and "내 질문": a picker of that section's cards; nothing moves until one
+    // is picked.
     if (id === "they" || id === "myq") {
-      const i = firstOf(m, id === "they" ? "they_ask" : "my_q");
-      if (i < 0) return;
-      if (i !== m.cur && !(await mset({ cur: i }, tx("moveFail")))) return;
-      if (!f.chat) meet.rung = 0;
-      showHint(f.chat ? cardHint(meet.m, i) : ownNote(meet.m, i), false);
+      const cat = id === "they" ? "they_ask" : "my_q";
+      if (firstOf(m, cat) < 0) return;
+      const h = hint("pick", tx(cat === "they_ask" ? "pickThey" : "pickMyQ"), { pre: "", kw: "", post: "" }, tx("pickBasis"));
+      h.cat = cat;
+      showHint(h, false);
       return;
     }
+    syncRung(m);
     if (id === "next" && f.ladder) {
       const open = meet.hint && meet.hint.src === "ladder";
       openRung(open ? Math.min(3, meet.rung + 1) : Math.max(1, meet.rung));
@@ -3078,6 +3214,16 @@
     showHint(makeHint(m, id), false);
   }
 
+  // A card picked from "상대가 물은 것…" or "내 질문" becomes the one on now, and shows.
+  async function pickCard(i) {
+    const m = meet.m;
+    if (!m) return;
+    if (i !== m.cur && !(await mset({ cur: i }, tx("moveFail")))) return;
+    const cur = meet.m;
+    syncRung(cur);
+    showHint(flags(cur).chat ? cardHint(cur, i) : ownNote(cur, i), false);
+  }
+
   // 막혔어: the first press shows a line, the second its basis; with the ladder on, the next rung.
   // In practice and 편의 지원, a press with nothing useful to show gives the calm line.
   function press() {
@@ -3085,6 +3231,7 @@
     if (!m || m.phase !== "live") return;
     const f = flags(m);
     if (f.timerOnly) return;
+    syncRung(m);
     // With nothing open, 막혔어 always shows the line for now (the current card or note); the
     // chip picked last counts only while its hint is open.
     if (!meet.hint) {
@@ -3124,8 +3271,10 @@
     if (f.iv && f.real) return tx(f.accom ? "ivRealAccom" : "ivReal");
     if (f.code && f.real) {
       if (!f.accom) return tx("timerOnly");
+      // "요구사항 k/n" only once one is checked, as 어디까지 했지 says it.
       const n = reqCount(m);
-      return n > 0 ? tx("codeRealReqs", (m.reqs_done || []).length, n) : tx("codeRealNotes");
+      const k = (m.reqs_done || []).length;
+      return n > 0 && k > 0 ? tx("codeRealReqs", k, n) : tx("codeRealNotes");
     }
     if (f.iv) return cards.length ? tx("storyN", at + 1, cards.length, cards[at].text) : tx("noStories");
     return builtIn(m) ? m.problem.title + tx("stepN", meet.rung) : tx("ownProblem");
@@ -3154,17 +3303,33 @@
     return [["list", tx(f.iv ? "wStories" : "wSteps")], ["memo", tx("memo")]];
   }
 
+  // The hint, in a live region that is always there. `big`: the phone's, above 막혔어.
   function hintBlock(m, big) {
     const live = el("div", big ? "mz-phint" : "");
     live.setAttribute("aria-live", "polite");
     const h = meet.hint;
-    if (!h) {
-      if (big) live.append(el("span", "mz-pnow", islandNow(m)));
-      return live;
-    }
+    if (!h) return live;
     const block = el("div", (big ? "" : "mz-hintbox") + (meet.faded ? " faded" : ""));
     const label = el("div", "mz-hintlabel");
     label.append(el("span", "", h.label));
+    if (h.src === "pick") {
+      // The section's cards to pick from: a tap makes one the card on now.
+      const cards = m.cards || [];
+      const list = el("ol", "mz-navlist");
+      cards.forEach((c, i) => {
+        if (catOf(c) !== h.cat) return;
+        const li = el("li");
+        const b = mbtn("", "mz-navitem", () => pickCard(i), { k: "pick-" + i });
+        if (i === curOf(m)) b.setAttribute("aria-current", "step");
+        b.append(el("span", "mz-mark", String(i + 1)), el("span", "mz-text", c.text));
+        li.append(b);
+        list.append(li);
+      });
+      block.append(label, list);
+      if (meet.basis) block.append(el("div", "mz-basis", h.basis));
+      live.append(block);
+      return live;
+    }
     if (h.src === "ladder") {
       const dots = el("span", "mz-dots");
       dots.setAttribute("aria-hidden", "true");
@@ -3243,18 +3408,62 @@
   const widgetButton = () => mbtn(tx("widgets"), "mz-cap mz-wbtn", toggleOverlay,
     { icon: "grid", aria: tx("widgetsOpen"), pressed: meet.overlay, keys: "Alt+Shift+G", k: "widgets" });
 
-  // "통화 시작" until pressed, then a small "시계 다시 맞추기" (the clock counts from the call).
-  function clockButton(m, small) {
-    if (m.call_at === null || m.call_at === undefined) {
-      return mbtn(tx("callStart"), "mz-primary mz-callstart", callStart, { icon: "clock", k: "call-start" });
+  // "통화 시작" until pressed (the clock counts from the call).
+  function clockButton() {
+    return mbtn(tx("callStart"), "mz-primary mz-callstart", callStart, { icon: "clock", k: "call-start" });
+  }
+
+  // Once the call clock runs, a small "시계 다시 맞추기" in its own row, away from ★ 표시, that
+  // asks first: "통화 시계를 다시 맞출까요? [다시 맞추기] [그대로]", with 그대로 focused.
+  function resetRow(m) {
+    if (m.call_at === null || m.call_at === undefined) return null;
+    const row = el("div", "mz-row mz-resetrow");
+    if (!meet.confirmReset) {
+      row.append(mbtn(tx("callReset"), "mz-cap mz-quiet mz-small", () => {
+        meet.confirmReset = true;
+        mrender();
+        const keep = $("meeting").querySelector('[data-k="call-reset-no"]');
+        if (keep) keep.focus();
+      }, { icon: "clock", k: "call-reset" }));
+      return row;
     }
-    return mbtn(tx("callReset"), "mz-cap mz-quiet", callStart, { icon: "clock", k: "call-reset" });
+    const box = el("span", "mz-confirm");
+    box.setAttribute("role", "group");
+    box.setAttribute("aria-label", tx("resetAria"));
+    box.append(el("span", "mz-confirm-q", tx("resetQ")),
+      mbtn(tx("resetYes"), "mz-cap mz-destroy", callStart, { icon: "clock", k: "call-reset-yes" }),
+      mbtn(tx("resetNo"), "mz-cap", keepClock, { k: "call-reset-no" }));
+    row.append(box);
+    return row;
+  }
+
+  function keepClock() {
+    meet.confirmReset = false;
+    mrender();
+    const back = $("meeting").querySelector('[data-k="call-reset"]');
+    if (back) back.focus();
+  }
+
+  // 편의 지원 (coding): larger text and wider lines for the problem, the requirement lines and
+  // my own notes, on the live screen itself.
+  function readAidSwitch() {
+    return mswitch(tx("readAid"), meet.readAid, "wide accom", () => {
+      meet.readAid = !meet.readAid;
+      toast(tx(meet.readAid ? "readAidOn" : "readAidOff"));
+      mrender();
+    }, "read-aid", tx("readAidSub"));
+  }
+
+  // 답·힌트: the switch in practice, or why there is none (no built-in problem).
+  function assistControl(m) {
+    if (noLadder(m)) return el("span", "mz-sub mz-nolad", tx("noProblemHints"));
+    return mswitch(tx(m.assist ? "assistOn" : "assistOff"), m.assist, "", () => setAssist(!m.assist), "assist");
   }
 
   function clockRow(m) {
     if (m.call_at !== null && m.call_at !== undefined) return null;
     const row = el("div", "mz-clockrow");
-    row.append(clockButton(m), el("span", "mz-sub", tx("callStartSub")));
+    row.append(clockButton(), el("span", "mz-sub", tx("callStartSub")));
     return row;
   }
 
@@ -3281,7 +3490,7 @@
       box.append(island);
       return;
     }
-    if (f.practice) controls.append(mswitch(tx(m.assist ? "assistOn" : "assistOff"), m.assist, "", () => setAssist(!m.assist), "assist"));
+    if (f.practice) controls.append(assistControl(m));
     if (f.real) controls.append(mswitch(tx(m.accom ? "accomOn" : "accomOff"), m.accom, "accom", () => setAccom(!m.accom), "accom"));
     if (widgetItems(m).length) {
       controls.append(widgetButton());
@@ -3297,6 +3506,7 @@
     // The cards themselves, on screen: tap one to go to it (2), my notes for coding (6).
     const nav = cardNav(m);
     if (nav) box.append(nav);
+    if (f.code && f.accom) box.append(readAidSwitch());
 
     // Pinned panels stay when the widgets are closed (while open, they are in the overlay).
     if (!meet.overlay) for (const [k] of widgetItems(m)) if (meet.pinned[k]) box.append(panel(m, k, true));
@@ -3305,18 +3515,21 @@
     // While asking "회의를 끝낼까요?", the confirm has the row to itself (P2-2: no squeezed labels).
     if (meet.confirmEnd !== "end2") {
       if (!f.timerOnly) quick.append(markButton());
-      if (!clock) quick.append(clockButton(m));
       quick.append(el("span", "mz-grow"));
     }
     if (!f.timerOnly) quick.append(endControl(endLabel(m), "mz-cap mz-quiet", "end2"));
-    box.append(quick);
+    if (quick.childNodes.length) box.append(quick);
     if (!f.timerOnly) box.append(el("p", "mz-sub", tx("keysLine")));
+    const reset = resetRow(m);
+    if (reset) box.append(reset);
   }
 
+  // The phone: the line for now at the top; 막혔어, ★ and the hint it opens in a dock pinned to
+  // the bottom of the screen, so the button needs no scroll and its hint shows right above it.
   function drawPhone(box, m, f) {
     const top = el("div", "mz-ptop");
     top.append(badge(m));
-    if (f.practice) top.append(mswitch(tx(m.assist ? "assistOn" : "assistOff"), m.assist, "", () => setAssist(!m.assist), "assist"));
+    if (f.practice) top.append(assistControl(m));
     if (f.real) top.append(mswitch(tx(m.accom ? "accomOn" : "accomOff"), m.accom, "accom", () => setAccom(!m.accom), "accom"));
     top.append(timeNode(m));
     // 종료 sits up here, small, away from the thumb row; timer only keeps 끝났어요 below.
@@ -3324,14 +3537,22 @@
     box.append(top);
     const clock = clockRow(m);
     if (clock) box.append(clock);
-    box.append(hintBlock(m, true));
-    if (!f.timerOnly) box.append(chipsRow(m, false));
+    box.append(el("p", "mz-pnow", islandNow(m)));
+    if (!f.timerOnly && !meet.hint) box.append(chipsRow(m, false));
     const add = addCardRow(m);
     if (add) box.append(add);
     const nav = cardNav(m);
     if (nav) box.append(nav);
+    if (f.code && f.accom) box.append(readAidSwitch());
+    const reset = resetRow(m);
+    if (reset) box.append(reset);
     box.append(el("div", "mz-spacer"));
-    if (!f.timerOnly) box.append(stuckButton("mz-big"));
+    const dock = el("div", "mz-pdock");
+    if (!f.timerOnly) {
+      dock.append(hintBlock(m, true));
+      if (meet.hint) dock.append(chipsRow(m, true));
+      dock.append(stuckButton("mz-big"));
+    }
     const foot = el("div", "mz-pfoot");
     if (!f.timerOnly) {
       foot.append(markButton());
@@ -3342,8 +3563,8 @@
     } else {
       foot.append(endControl(tx("finished"), "mz-cap mz-end", "end"));
     }
-    if (!clock) foot.append(clockButton(m));
-    box.append(foot);
+    dock.append(foot);
+    box.append(dock);
   }
 
   // The live card list (chat and interview): the promises pinned as one line, then each section
@@ -3364,6 +3585,9 @@
       return sec;
     }
     if (!cards.length) return null;
+    // Rule 5: a real interview without 편의 지원 shows my own notes one at a time (the list
+    // stays in the widgets).
+    if (f.iv && f.real && !f.accom) return oneCard(m);
     const sec = el("section", "mz-nav");
     sec.setAttribute("aria-label", tx("cardList"));
     const promises = cards.filter((c) => catOf(c) === "promise");
@@ -3384,6 +3608,26 @@
         mbtn(tx("nextItem"), "mz-cap", () => stepCue(1), { disabled: pos >= nav.length - 1 && pos >= 0, k: "next-item" }));
       sec.append(row);
     }
+    return sec;
+  }
+
+  function oneCard(m) {
+    const cards = m.cards || [];
+    const at = curOf(m);
+    const nav = navIndex(m);
+    const pos = nav.indexOf(at);
+    const sec = el("section", "mz-nav mz-one");
+    sec.setAttribute("aria-label", tx("myNotes"));
+    sec.append(el("h3", "mz-navhead", tx("noteN", at + 1, cards.length)));
+    const card = cards[at];
+    const line = el("p", "mz-onecard");
+    const bits = split(card.text, card.kw);
+    line.append(document.createTextNode(clean(bits.pre)), el("strong", "", bits.kw), document.createTextNode(clean(bits.post)));
+    sec.append(line);
+    const row = el("div", "mz-row mz-navctl");
+    row.append(mbtn(tx("prevItem"), "mz-cap", () => stepCue(-1), { disabled: pos <= 0, k: "prev-item" }),
+      mbtn(tx("nextItem"), "mz-cap", () => stepCue(1), { disabled: pos >= nav.length - 1 && pos >= 0, k: "next-item" }));
+    sec.append(row);
     return sec;
   }
 
@@ -3415,7 +3659,10 @@
   async function goCard(i) {
     const m = meet.m;
     closeHint();
-    if (m.kind !== "coding") meet.rung = 0;
+    if (m.kind !== "coding") {
+      meet.rung = 0;
+      meet.rungCard = i;
+    }
     if (i === m.cur) {
       mrender();
       return;
@@ -3586,14 +3833,12 @@
     const p = builtIn(m) ? m.problem : null;
     if (p) {
       body.append(el("p", "mz-card-title", p.title));
-      if (p.text) body.append(el("p", "mz-problem" + (f.accom && meet.readAid ? " aid" : ""), p.text));
-      if (f.accom && p.text) {
-        body.append(mswitch(tx("readAid"), meet.readAid, "wide accom", () => {
-          meet.readAid = !meet.readAid;
-          toast(tx(meet.readAid ? "readAidOn" : "readAidOff"));
-          mrender();
-        }, "read-aid", tx("readAidSub")));
-      }
+      if (p.text) body.append(el("p", "mz-problem", p.text));
+    }
+    if (f.accom) {
+      const aid = readAidSwitch();
+      aid.dataset.k = "read-aid-w";
+      body.append(aid);
     }
     const reqs = reqList(m);
     const done = m.reqs_done || [];
@@ -3743,6 +3988,10 @@
         const got = await rpc("zephyr.meeting_note", { id: m.id, note_id: note.id, text: label });
         const cur = meet.m;
         if (cur && cur.id === m.id) cur.notes = (cur.notes || []).map((n) => (n.id === note.id ? got.note : n));
+        // Labelled on the wrap-up, the daemon relabels its summary line: read it again.
+        if (cur && cur.id === m.id && cur.phase === "wrap") {
+          meet.m = await rpc("zephyr.meeting_get", { id: m.id });
+        }
         toast(tx("memoSaved", hhmm(note.at)) + " · " + label);
         mrender();
       } catch (error) {
@@ -4065,13 +4314,14 @@
       facts.append(li);
     }
     sheet.append(facts);
-    if (f.real) sheet.append(el("p", "mz-sub", tx("realWrapSub")));
+    if (f.real) sheet.append(el("p", "mz-sub", tx(f.iv ? "realWrapSubIv" : "realWrapSubCode")));
     wrapSummary(sheet, w, tx(f.real ? "oneLine" : "myNotes"));
     if (!w.actions.length) {
       w.actions.push({ text: f.code && f.practice && (m.rungs || 0) >= 3 ? tx("retryNoHints") : "", due: "", on: true });
     }
     const next = w.actions[0];
-    sheet.append(field(tx("nextOne"), input("text", next.text, tx("nextOnePh"), (v) => { next.text = v; saveWrapSoon(); }, { max: 500, k: "next-one" })));
+    const ph = f.iv ? (f.real ? "nextOnePhIvReal" : "nextOnePhIv") : f.real ? "nextOnePhCodeReal" : "nextOnePh";
+    sheet.append(field(tx("nextOne"), input("text", next.text, tx(ph), (v) => { next.text = v; saveWrapSoon(); }, { max: 500, k: "next-one" })));
     const foot = el("div", "mz-foot");
     foot.append(el("span", "mz-grow"), mbtn(tx("saveToList"), "mz-primary", later, { k: "save-review" }));
     sheet.append(foot);
@@ -4110,16 +4360,18 @@
 
   // ---- meeting: keys and wiring ----
 
-  function typing(target) {
-    if (!target || !target.matches) return false;
-    return target.matches("input, textarea, select, [contenteditable], [contenteditable] *");
+  // Space is 막혔어 only while focus rests on the page itself: never on a control, where Space
+  // presses, ticks or types.
+  function onControl(target) {
+    if (!target || !target.matches || target === document.body) return false;
+    return target.matches("button, a[href], input, select, textarea, summary, [contenteditable], [contenteditable] *, [role], [tabindex]:not([tabindex='-1'])");
   }
 
   function wireMeeting() {
     const t = el("div");
     t.id = "mz-toast";
     t.setAttribute("role", "status");
-    t.setAttribute("lang", "ko");
+    t.setAttribute("lang", "en");
     document.body.append(t);
     matchMedia("(pointer: coarse)").addEventListener("change", (event) => {
       meet.phone = event.matches;
@@ -4136,10 +4388,13 @@
       } else if (event.key === "Escape" && meet.confirmEnd) {
         event.preventDefault();
         keepGoing(meet.confirmEnd);
+      } else if (event.key === "Escape" && meet.confirmReset) {
+        event.preventDefault();
+        keepClock();
       } else if (event.key === "Escape" && meet.overlay) {
         event.preventDefault();
         toggleOverlay();
-      } else if (event.key === " " && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && !typing(event.target)) {
+      } else if (event.key === " " && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && !onControl(event.target)) {
         event.preventDefault();
         if (!event.repeat) press();
       }
