@@ -8698,7 +8698,7 @@ fn old_install(home: &Path) {
     .unwrap();
     db.execute_batch("DROP TABLE let_through;").unwrap();
     db.execute_batch(&format!(
-        "ALTER TABLE jobs DROP COLUMN check_cmd; ALTER TABLE jobs DROP COLUMN check_hash; ALTER TABLE setting_reverts DROP COLUMN set_to; DROP TABLE calls; DROP TABLE call_lines; DROP TABLE cards; DROP TABLE payments; ALTER TABLE inbox DROP COLUMN derived; DROP TABLE web_push; DROP TABLE web_sessions; DROP TABLE web_passkeys; DROP TABLE session_origin; DROP TABLE memory_commits; ALTER TABLE jobs DROP COLUMN builtin; ALTER TABLE inbox DROP COLUMN owner; {V16} PRAGMA user_version = 15;"
+        "DROP TABLE meetings; DROP TABLE meeting_cards; DROP TABLE meeting_notes; ALTER TABLE jobs DROP COLUMN check_cmd; ALTER TABLE jobs DROP COLUMN check_hash; ALTER TABLE setting_reverts DROP COLUMN set_to; DROP TABLE calls; DROP TABLE call_lines; DROP TABLE cards; DROP TABLE payments; ALTER TABLE inbox DROP COLUMN derived; DROP TABLE web_push; DROP TABLE web_sessions; DROP TABLE web_passkeys; DROP TABLE session_origin; DROP TABLE memory_commits; ALTER TABLE jobs DROP COLUMN builtin; ALTER TABLE inbox DROP COLUMN owner; {V16} PRAGMA user_version = 15;"
     ))
         .unwrap();
 }
@@ -9797,6 +9797,7 @@ async fn an_upgraded_install_is_told_of_the_payment_window_once() {
     db.execute_batch(
         "INSERT INTO inbox(channel, platform_msg_id, sender, text, status, sent_as)
          VALUES ('chat', 'old', 'owner', 'earlier', 'done', 'prompt');
+         DROP TABLE meetings; DROP TABLE meeting_cards; DROP TABLE meeting_notes;
          ALTER TABLE jobs DROP COLUMN check_cmd; ALTER TABLE jobs DROP COLUMN check_hash;
          ALTER TABLE setting_reverts DROP COLUMN set_to; DROP TABLE calls; DROP TABLE call_lines; DROP TABLE cards; DROP TABLE payments;
          DELETE FROM meta WHERE key = 'window.notice';

@@ -9,6 +9,7 @@
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/icon-192.png">
 <link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/meeting.css">
 <script src="/app.js" defer></script>
 </head>
 <body>
@@ -38,9 +39,11 @@
     <button id="menu" type="button" aria-controls="screens" aria-label="Menu">&#9776;</button>
   </header>
   <div id="offline" role="status" hidden>Not connected to zephyr; trying again&hellip;</div>
+  <div id="mz-live" lang="ko" hidden></div>
 
   <nav id="screens" hidden>
     <button type="button" data-screen="chat">Chat</button>
+    <button type="button" data-screen="meeting" lang="ko">회의</button>
     <button type="button" data-screen="settings">Settings</button>
     <button type="button" data-screen="facts">Private facts</button>
     <button type="button" data-screen="vault">Vault</button>
@@ -108,6 +111,8 @@
     <h3>Notifications</h3>
     <ul id="push-list" class="rows"></ul>
   </section>
+
+  <section id="meeting" class="screen" lang="ko" aria-label="회의 도우미" hidden></section>
 
   <section id="desktop" class="screen" hidden>
     <h2>Desktop</h2>
