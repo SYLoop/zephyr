@@ -5256,3 +5256,33 @@ async fn a_resumed_meeting_keeps_its_clock_play_and_labels() {
     assert_eq!(got["wrap"]["summary"], json!(["my words"]));
     gw.shutdown().await;
 }
+
+// ---- the browser tests' server (qa/web-e2e) ----
+
+/// Not a check of its own: the real router, web listener and fake child, with a passkey enrolled
+/// through the test authenticator, for the browser tests in qa/web-e2e, whose runner starts it.
+/// With `ZEPHYR_E2E_DIR` set it writes the session's `cookie` and then the web listener's `port`
+/// there, and serves until a `done` file appears (two hours at most); without it, it returns at
+/// once, so `cargo test -- --ignored` (the real-rpi check) passes over it.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "the server of qa/web-e2e; its runner sets ZEPHYR_E2E_DIR"]
+async fn serve_for_e2e() {
+    let Some(dir) = std::env::var_os("ZEPHYR_E2E_DIR").map(PathBuf::from) else {
+        return;
+    };
+    let gw = start_in(&new_home("e2e"), free_port(), "", |_| {});
+    gw.up().await;
+    let cookie = gw.enrol("e2e", &Authenticator::new("e2e-cred")).await;
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("cookie"), cookie).unwrap();
+    // The port last, written whole: the runner takes the server as ready once it reads one.
+    std::fs::write(dir.join("port.tmp"), gw.port.to_string()).unwrap();
+    std::fs::rename(dir.join("port.tmp"), dir.join("port")).unwrap();
+    for _ in 0..14_400 {
+        if dir.join("done").exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    gw.shutdown().await;
+}

@@ -5332,7 +5332,7 @@ jq -r "$filter" "$FAKE_API/$f.json"
             .to_string();
         (m, rescue)
     };
-    let all_local = r#"{"include":[{"check":"lint","runner":"zephyr-local"},{"check":"test","runner":"zephyr-local"},{"check":"mobile","runner":"zephyr-local"}]}"#;
+    let all_local = r#"{"include":[{"check":"lint","runner":"zephyr-local"},{"check":"test","runner":"zephyr-local"},{"check":"mobile","runner":"zephyr-local"},{"check":"web-e2e","runner":"zephyr-local"}]}"#;
     assert_eq!(
         matrix("pull_request", "both"),
         (all_local.to_string(), false)

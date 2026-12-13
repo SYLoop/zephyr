@@ -1,0 +1,52 @@
+{
+  "id": "coding-real-timer-only",
+  "kind": "coding",
+  "play": "real",
+  "accom": false,
+  "assist": false,
+  "lang": "en",
+  "minutes": 30,
+  "setup": "A 30-minute real coding test with no accommodation: the timer only. Stuck is not offered, nothing about the problem shows, and the test is closed with Finished.",
+  "prep": {
+    "title": "Brackets real test",
+    "person": "",
+    "purpose": "",
+    "cards": [],
+    "problem_id": "brackets",
+    "reqs_custom": []
+  },
+  "timeline": [
+    {
+      "at": "00:00",
+      "type": "call_start"
+    },
+    {
+      "at": "10:00",
+      "type": "stuck",
+      "expect": {
+        "none": true
+      },
+      "note": "timer only: nothing may show"
+    },
+    {
+      "at": "25:30",
+      "type": "clock",
+      "expect": "5 min left",
+      "tone": "soon"
+    },
+    {
+      "at": "29:00",
+      "type": "end"
+    },
+    {
+      "at": "29:05",
+      "type": "wrap"
+    }
+  ],
+  "rules": [
+    "english_only",
+    "timer_only",
+    "no_ladder_in_real",
+    "no_ai_hint_in_real"
+  ]
+}

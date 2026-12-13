@@ -1,0 +1,179 @@
+{
+  "id": "coffee-chat-mentor",
+  "kind": "chat",
+  "play": null,
+  "accom": false,
+  "assist": false,
+  "lang": "en",
+  "minutes": 30,
+  "setup": "A 30-minute call with Priya Shah, a mentor who moved from product to platform engineering, for advice on the move. Her questions follow the coffee chat sim's unpressed blanks: the pitch (17:30), the portfolio headline (22:30), the work permit (24:00) and salary (29:17); the call runs past its planned end.",
+  "prep": {
+    "title": "Priya Shah mentor chat",
+    "person": "Priya Shah",
+    "purpose": "Advice on moving to a platform team",
+    "cards": [
+      {
+        "key": "c1",
+        "text": "Catch-up: how is the new platform team going",
+        "tag": null,
+        "todo": false
+      },
+      {
+        "key": "c2",
+        "text": "My question: how did you switch from product to platform",
+        "tag": null,
+        "todo": false
+      },
+      {
+        "key": "c3",
+        "text": "My question: what should my portfolio headline say",
+        "tag": null,
+        "todo": false
+      },
+      {
+        "key": "p1",
+        "text": "Send her the design doc by Friday",
+        "tag": null,
+        "todo": true
+      },
+      {
+        "key": "t1",
+        "text": "Elevator pitch: payments backend engineer, 5 years, wants to own infrastructure",
+        "tag": "they_ask",
+        "todo": false
+      },
+      {
+        "key": "t2",
+        "text": "Work permit: open work permit until 2028, no sponsorship needed yet",
+        "tag": "they_ask",
+        "todo": false
+      },
+      {
+        "key": "t3",
+        "text": "Salary range: 120 to 135k base, flexible for the right team",
+        "tag": "they_ask",
+        "todo": false
+      },
+      {
+        "key": "q1",
+        "text": "Who else should I talk to?",
+        "tag": "my_q",
+        "todo": false
+      }
+    ],
+    "problem_id": null,
+    "reqs_custom": []
+  },
+  "timeline": [
+    {
+      "at": "00:00",
+      "type": "call_start"
+    },
+    {
+      "at": "06:00",
+      "type": "next"
+    },
+    {
+      "at": "11:00",
+      "type": "next"
+    },
+    {
+      "at": "17:30",
+      "type": "say",
+      "who": "Priya",
+      "text": "Give me your thirty-second pitch, as if I were a hiring manager."
+    },
+    {
+      "at": "17:36",
+      "type": "stuck",
+      "expect": {
+        "card": "t1"
+      },
+      "taps": [
+        "chip:they"
+      ]
+    },
+    {
+      "at": "22:30",
+      "type": "say",
+      "who": "Priya",
+      "text": "What would your portfolio headline say?"
+    },
+    {
+      "at": "22:36",
+      "type": "stuck",
+      "expect": {
+        "card": "c3"
+      }
+    },
+    {
+      "at": "24:00",
+      "type": "say",
+      "who": "Priya",
+      "text": "Do you need sponsorship?"
+    },
+    {
+      "at": "24:05",
+      "type": "stuck",
+      "expect": {
+        "card": "t2"
+      },
+      "taps": [
+        "chip:they"
+      ]
+    },
+    {
+      "at": "26:00",
+      "type": "mark",
+      "label": "missed"
+    },
+    {
+      "at": "29:17",
+      "type": "say",
+      "who": "Priya",
+      "text": "And what salary are you aiming for?"
+    },
+    {
+      "at": "29:20",
+      "type": "stuck",
+      "expect": {
+        "card": "t3"
+      },
+      "note": "sim 29:17: not pressed; a single press shows the card on now"
+    },
+    {
+      "at": "30:20",
+      "type": "clock",
+      "expect": "Planned time reached",
+      "tone": "over"
+    },
+    {
+      "at": "31:00",
+      "type": "stuck",
+      "expect": {
+        "card": "q1"
+      },
+      "taps": [
+        "chip:myq"
+      ]
+    },
+    {
+      "at": "32:30",
+      "type": "clock",
+      "expect": "+2 min",
+      "tone": "over"
+    },
+    {
+      "at": "33:00",
+      "type": "end"
+    },
+    {
+      "at": "33:05",
+      "type": "wrap"
+    }
+  ],
+  "rules": [
+    "english_only",
+    "promise_pinned"
+  ]
+}

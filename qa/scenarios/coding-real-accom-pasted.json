@@ -1,0 +1,137 @@
+{
+  "id": "coding-real-accom-pasted",
+  "kind": "coding",
+  "play": "real",
+  "accom": true,
+  "assist": false,
+  "lang": "en",
+  "minutes": 60,
+  "setup": "A 60-minute proctored coding test with an approved accommodation: the real problem's requirement lines pasted (no built-in problem), the owner's own notes, where-was-I and break reminders. From sim/transcript-coding-real-accom.md: a red sample test (7:00), hidden-test results (15:10), a dropped connection (24:00, not pressed), the final results (53:00) and the 3-minute banner (57:00); it is submitted two minutes over.",
+  "prep": {
+    "title": "Two sum proctored test",
+    "person": "",
+    "purpose": "",
+    "cards": [
+      {
+        "key": "n1",
+        "text": "Read the Notes section before coding",
+        "tag": null,
+        "todo": false
+      },
+      {
+        "key": "n2",
+        "text": "Empty input and no pair: return [-1, -1]",
+        "tag": null,
+        "todo": false
+      },
+      {
+        "key": "n3",
+        "text": "Breathe: three slow breaths, then reread the failing test",
+        "tag": null,
+        "todo": false
+      }
+    ],
+    "problem_id": null,
+    "reqs_custom": [
+      "Return the indices of two numbers that add up to the target",
+      "Return [-1, -1] if no pair exists",
+      "The array may be empty or contain negative numbers",
+      "Return the indices in ascending order"
+    ]
+  },
+  "timeline": [
+    {
+      "at": "00:00",
+      "type": "call_start"
+    },
+    {
+      "at": "07:00",
+      "type": "say",
+      "who": "platform",
+      "text": "Sample 3 FAILED (expected [-1, -1], got [])"
+    },
+    {
+      "at": "07:20",
+      "type": "stuck",
+      "expect": {
+        "card": "n2"
+      },
+      "note": "sim 7:20: M0 showed a wrong title and 0/5"
+    },
+    {
+      "at": "10:00",
+      "type": "note",
+      "text": "Two-pointer passes samples 1 and 2"
+    },
+    {
+      "at": "15:10",
+      "type": "say",
+      "who": "platform",
+      "text": "Problem 1: 9 of 12 hidden tests passed"
+    },
+    {
+      "at": "15:20",
+      "type": "stuck",
+      "expect": {
+        "calm": true
+      },
+      "taps": [
+        "chip:rest"
+      ]
+    },
+    {
+      "at": "24:00",
+      "type": "say",
+      "who": "platform",
+      "text": "Connection unstable. Reconnecting..."
+    },
+    {
+      "at": "53:00",
+      "type": "say",
+      "who": "platform",
+      "text": "Problem 2: 5 of 14 hidden tests passed"
+    },
+    {
+      "at": "53:10",
+      "type": "stuck",
+      "expect": {
+        "calm": true
+      },
+      "note": "sim 53:00: a single press; the breath line came only from the chip"
+    },
+    {
+      "at": "55:30",
+      "type": "clock",
+      "expect": "5 min left",
+      "tone": "soon"
+    },
+    {
+      "at": "57:00",
+      "type": "say",
+      "who": "platform",
+      "text": "3:00 remaining. Unsubmitted work will be auto-submitted at 0:00."
+    },
+    {
+      "at": "57:05",
+      "type": "stuck",
+      "expect": {
+        "own_notes": true
+      }
+    },
+    {
+      "at": "62:00",
+      "type": "end"
+    },
+    {
+      "at": "62:05",
+      "type": "wrap"
+    }
+  ],
+  "rules": [
+    "english_only",
+    "label_visible_while_accom",
+    "no_ladder_in_real",
+    "break_reminder_every_20",
+    "no_break_after_end"
+  ]
+}

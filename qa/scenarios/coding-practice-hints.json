@@ -1,0 +1,81 @@
+{
+  "id": "coding-practice-hints",
+  "kind": "coding",
+  "play": "practice",
+  "accom": false,
+  "assist": true,
+  "lang": "en",
+  "minutes": 45,
+  "setup": "A 45-minute solo practice of the built-in 'Two places that add up' problem with hints on: the ladder opens one step at a time, nudge, hint, then the answer code.",
+  "prep": {
+    "title": "Two places practice",
+    "person": "",
+    "purpose": "",
+    "cards": [
+      {
+        "key": "n1",
+        "text": "Check the empty input first",
+        "tag": null,
+        "todo": false
+      }
+    ],
+    "problem_id": "pair",
+    "reqs_custom": []
+  },
+  "timeline": [
+    {
+      "at": "00:00",
+      "type": "call_start"
+    },
+    {
+      "at": "06:00",
+      "type": "stuck",
+      "expect": {
+        "rung": 1
+      }
+    },
+    {
+      "at": "06:10",
+      "type": "stuck",
+      "expect": {
+        "rung": 2
+      }
+    },
+    {
+      "at": "12:00",
+      "type": "stuck",
+      "expect": {
+        "rung": 3
+      }
+    },
+    {
+      "at": "20:00",
+      "type": "stuck",
+      "expect": {
+        "own_notes": true
+      },
+      "taps": [
+        "chip:recall"
+      ],
+      "note": "where-was-I in practice: does it show my own note?"
+    },
+    {
+      "at": "40:30",
+      "type": "clock",
+      "expect": "5 min left",
+      "tone": "soon"
+    },
+    {
+      "at": "44:00",
+      "type": "end"
+    },
+    {
+      "at": "44:05",
+      "type": "wrap"
+    }
+  ],
+  "rules": [
+    "english_only",
+    "label_visible_while_assist"
+  ]
+}

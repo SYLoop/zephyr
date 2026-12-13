@@ -1,0 +1,12 @@
+{
+  "name": "zephyr-qa-audio",
+  "private": true,
+  "type": "module",
+  "description": "qa/audio: fake-mic plumbing smoke (see qa/README.md)",
+  "scripts": {
+    "smoke": "node micsmoke.mjs"
+  },
+  "dependencies": {
+    "playwright-core": "1.63.0"
+  }
+}

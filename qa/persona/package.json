@@ -1,0 +1,13 @@
+{
+  "name": "zephyr-qa-persona",
+  "private": true,
+  "type": "module",
+  "description": "qa/persona: nightly persona regression against the real app (see qa/README.md); needs qa/web-e2e's npm ci too",
+  "scripts": {
+    "dry": "node run.mjs --dry-run",
+    "nightly": "node run.mjs"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "1.20.0"
+  }
+}

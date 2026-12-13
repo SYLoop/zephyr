@@ -1,0 +1,20 @@
+{
+  "id": "mic-smoke",
+  "kind": "chat",
+  "play": null,
+  "accom": false, "assist": false,
+  "lang": "en", "minutes": 5,
+  "setup": "Audio plumbing fixture only (qa/audio): three interviewer lines around a long silence where the seeker blanks out. Not an app scenario.",
+  "prep": { "title": "Mic smoke", "person": "Sam", "purpose": "fixture", "cards": [], "problem_id": null, "reqs_custom": [] },
+  "timeline": [
+    { "at": "00:00", "type": "call_start" },
+    { "at": "00:01", "type": "say", "who": "interviewer", "text": "Thanks for making the time today. How has your week been?" },
+    { "at": "00:09", "type": "say", "who": "interviewer", "text": "So, what are you looking for in your next role?" },
+    { "at": "00:13", "type": "silence", "secs": 4 },
+    { "at": "00:17", "type": "stuck", "expect": { "none": true } },
+    { "at": "02:30", "type": "say", "who": "interviewer", "text": "Take your time. Maybe start with the kind of team you enjoy." },
+    { "at": "02:36", "type": "silence", "secs": 2.5 },
+    { "at": "04:50", "type": "end" }
+  ],
+  "rules": []
+}

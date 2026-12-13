@@ -1,0 +1,13 @@
+{
+  "name": "zephyr-web-e2e",
+  "version": "1.0.0",
+  "private": true,
+  "description": "The meeting helper's browser tests against the real server (qa/README.md)",
+  "main": "lib/index.js",
+  "scripts": {
+    "test": "node run.js"
+  },
+  "devDependencies": {
+    "playwright": "1.63.0"
+  }
+}

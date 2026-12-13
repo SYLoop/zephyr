@@ -31,6 +31,7 @@ deploy/release.sh 0.2.1 | --cli                           # release from a clean
 deploy/runner/start.sh up [N]|down                        # the owner's zephyr-local CI runners (docs/maintainers.md "CI")
 cargo nextest run --workspace --profile ci   # CI's test job, as .github/ci.sh runs it
 (cd mobile && npm test && npm run test:ui)                # the phone app; mobile/README.md builds Android and iOS
+(cd qa/web-e2e && npm ci && npm test)                     # the meeting helper in Chromium against the real server (qa/README.md)
 gh workflow run android.yml                               # the signed APK, built on zephyr-local (mobile/README.md "Build in CI")
 deploy/bump-rpi.sh [0.22.0]                               # move every rpi pin; .github/workflows/rpi-bump.yml runs it daily
 ```
@@ -331,12 +332,14 @@ rpi's frame shapes matter, update fake-rpi.py to match the real binary. `Config:
 router's 5 s housekeeping tick) is a hidden field like `stall_limit`; tests that wait on it set
 200 ms. Wait on events, not fixed sleeps, and don't assume the order of replies a slow machine can
 reorder (a task's report may be steered into main's running turn). CI (`.github/workflows/ci.yml`,
-docs/maintainers.md "CI") runs three checks (and `real-rpi`, below): `lint` (shellcheck, fmt,
+docs/maintainers.md "CI") runs four checks (and `real-rpi`, below): `lint` (shellcheck, fmt,
 `cargo deny check advisories bans`, clippy) and `test`, the whole suite in one `cargo nextest` run
 (each test in its own process, so no test may rely on another's process-wide state, such as a port
 counter), each compiling once on Rust 1.95, and `mobile` (the phone app's `npm ci`, tsc, jest and
 Playwright flow, in the Chromium of the Playwright `mobile/package.json` pins, which the runner
-image must hold: bump both together and rebuild the runners). `.github/ci.sh plan` places them by repo variable `ZEPHYR_CI` (`both`|`local`|`hosted`;
+image must hold: bump both together and rebuild the runners), and `web-e2e` (the meeting
+helper's browser tests, `qa/web-e2e`, against the ignored `tests/web.rs` `serve_for_e2e` server,
+in the same Chromium; `qa/web-e2e/package.json` pins the same Playwright). `.github/ci.sh plan` places them by repo variable `ZEPHYR_CI` (`both`|`local`|`hosted`;
 under `both` everything runs on the owner's `zephyr-local` runners but the nightly run's `test`,
 on GitHub's; once GitHub refuses a hosted job, nothing goes there for the rest of that UTC month,
 until `gh workflow run ci.yml -f hosted=true` starts one);
