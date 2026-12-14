@@ -72,7 +72,7 @@
         "card": "s1"
       },
       "presses": 2,
-      "note": "rung 1 is a general nudge; the second press gives the card's keyword"
+      "note": "the first press gives the card's keyword (rung 2: the general nudge is skipped), the second the example answer"
     },
     {
       "at": "06:00",

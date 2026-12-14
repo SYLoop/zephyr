@@ -149,16 +149,26 @@ regression to look at (the nightly summary lists it). One night is not.
 
 ## Known findings from the first E2E baseline
 
-The first E2E run missed three kinds of stuck moment, and `qa/web-e2e/baseline.json` records the
-ratios as they are. These are product follow-ups, not test bugs; each fix raises the baseline in
-its own PR.
+The first E2E run missed three kinds of stuck moment, and `qa/web-e2e/baseline.json` recorded the
+ratios as they were. All three are fixed, and the baseline raised with them:
 
-1. **Stuck repeats the last chip.** A faded hint still counts as open, so the next Stuck shows the
-   chip shown last instead of the card on now.
-2. **Practice with hints never shows the calm line.** The expected calm line does not come when
-   hints are on.
-3. **"Where was I" leaves out the owner's own notes** in an interview with accommodation and in
-   coding practice.
+1. **Stuck repeated the last chip** (fixed). A faded hint now counts as closed: a press after the
+   20 s shows the line for now (the current card, own note or where-was-I), as a first press does.
+   Within the 20 s a press still shows the basis, then the chip again.
+2. **Practice with hints never showed the calm line** (fixed). In an interview practice a press
+   gives the card's own words (its keyword, rung 2, then the example answer), never the general
+   nudge. In practice and accommodation, a press that would only repeat help already seen this call
+   (the same card or where-was-I, in the same part of the clock: before the last 5 minutes, in them,
+   over time) is most likely a blank-out off the cards, so it shows the Steady line; a second press
+   within 20 s shows the card. The coding ladder is unchanged.
+3. **"Where was I" left out the owner's own notes** (fixed). In an interview (practice, or real with
+   accommodation) it shows the minutes in, the last few notes moved through up to the one on now,
+   and the last typed memo; in coding practice, the owner's notes and last memo under the problem
+   line, as accommodation coding already did.
+
+Still missed, by design: a moment where the conversation is on another card than the one on now
+(`interview-real` 21:20, `coffee-chat-mentor` 29:20, `coffee-chat-referral` 8:10). Without
+listening (M2) the app cannot know which card is meant; the owner taps it in the list.
 
 ## M1 plans (not implemented)
 

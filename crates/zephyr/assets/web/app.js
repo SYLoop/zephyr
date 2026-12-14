@@ -1966,6 +1966,7 @@
     basis: false,
     faded: false,
     chip: "next",
+    seen: new Set(), // what 막혔어 has shown this call (press), for the calm line
     rung: 0, // the ladder rung on screen for this card or problem
     rungCard: -1, // interview: the card `rung` belongs to; another card starts at its first rung
     confirmReset: false, // "통화 시계를 다시 맞출까요?" asked
@@ -2441,6 +2442,7 @@
     meet.rungCard = m.kind === "coding" ? -1 : curOf(m);
     meet.confirmReset = false;
     meet.chip = defaultChip(m);
+    meet.seen = new Set(); // what 막혔어 has shown this call, for the calm line
     meet.breaks = Math.floor(elapsed(m) / BREAK_SECS);
     meet.d = null;
     meet.step = 1;
@@ -3064,28 +3066,33 @@
     const min = Math.floor(elapsed(m) / 60);
     const mark = lastNote(m, false);
     const said = lastNote(m, true);
+    const memo = said ? [tx("lastMemo", hhmm(said.at), said.text)] : [];
     if (f.code) {
+      // 어디까지 했지: my own notes and the time; the checked count only once one is checked.
+      const lines = cards.filter((c) => c.text).map((c) => c.text).concat(memo);
       if (f.real || !builtIn(m)) {
-        // 어디까지 했지: my own notes and the time; the checked count only once one is checked.
         const n = reqCount(m);
         const k = (m.reqs_done || []).length;
-        const lines = cards.filter((c) => c.text).map((c) => c.text);
-        if (said) lines.push(tx("lastMemo", hhmm(said.at), said.text));
         if (!lines.length) lines.push(tx("noOwnNotes"));
         const h = hint(f.real ? "accom" : "cue", tx(f.real ? "recallAccom" : "recall"),
           { pre: "", kw: tx("minIn", min), post: n > 0 && k >= 1 ? " · " + tx("reqsKofN", k, n) : "" }, tx("recallAccomBasis"));
         h.lines = lines;
         return h;
       }
-      return hint("cue", tx("recall"), { pre: tx("recallCode", m.problem.title, meet.rung), kw: tx("min", min), post: tx("passed") },
+      const h = hint("cue", tx("recall"), { pre: tx("recallCode", m.problem.title, meet.rung), kw: tx("min", min), post: tx("passed") },
         said ? tx("fromNote", hhmm(said.at)) : tx("fromClock"));
+      h.lines = lines;
+      return h;
     }
     if (f.iv) {
       const label = tx(f.real ? "recallAccom" : "recall");
       if (!cards.length) return emptyHint(hint(f.real ? "accom" : "cue", label, { pre: "", kw: tx("noNotes"), post: "" }, tx("noNotesBasis")));
       const n = curOf(m) + 1;
-      return hint(f.real ? "accom" : "cue", label,
-        { pre: tx("notesPre"), kw: n + "/" + cards.length, post: tx("notesPost", mark ? hhmm(mark.at) : "") }, tx("notesBasis"));
+      const h = hint(f.real ? "accom" : "cue", label,
+        { pre: "", kw: tx("minIn", min), post: " · " + tx("notesPre") + n + "/" + cards.length + tx("notesPost", mark ? hhmm(mark.at) : "") }, tx("notesBasis"));
+      // My own lines: the last few notes moved through, up to the one on now, and my last memo.
+      h.lines = navIndex(m).filter((i) => i <= curOf(m)).slice(-3).map((i) => cards[i].text).filter(Boolean).concat(memo);
+      return h;
     }
     const done = cards.filter((c) => c.done).length;
     const at = curOf(m);
@@ -3227,22 +3234,56 @@
   }
 
   // 막혔어: the first press shows a line, the second its basis; with the ladder on, the next rung.
-  // In practice and 편의 지원, a press with nothing useful to show gives the calm line.
+  // In practice and 편의 지원, a press with nothing useful to show gives the calm line, and so does
+  // one that would only repeat help already seen this call (same card or where-was-I, same part of the
+  // clock): that is most likely a blank-out off the cards. A press within 20 s then shows the line.
+  const seenKey = (m) => [defaultChip(m), curOf(m), timeState(m).cls].join("|");
+
   function press() {
     const m = meet.m;
     if (!m || m.phase !== "live") return;
     const f = flags(m);
     if (f.timerOnly) return;
     syncRung(m);
-    // With nothing open, 막혔어 always shows the line for now (the current card or note); the
-    // chip picked last counts only while its hint is open.
-    if (!meet.hint) {
+    const cards = m.cards || [];
+    // With nothing open, or only a faded hint, 막혔어 shows the line for now (the current card,
+    // note or where-was-I); the chip picked last counts only while its hint is fresh.
+    if (!meet.hint || meet.faded) {
       meet.chip = defaultChip(m);
-      if (f.ladder && f.iv && !(m.cards || []).length) showHint(calmHint(), false);
+      if (f.ladder && !f.iv) {
+        chip("next"); // coding: the problem's own next rung
+        return;
+      }
+      const key = seenKey(m);
+      const seen = calmOk(f) && meet.seen.has(key);
+      if (f.ladder) {
+        // Interview: the card's own words (its keyword, then the example answer), never the
+        // general nudge; no card, or one already given, is the calm line.
+        if (!cards.length || seen) showHint(calmHint(), false);
+        else {
+          meet.seen.add(key);
+          openRung(Math.max(2, meet.rung));
+        }
+        return;
+      }
+      const h = makeHint(m, meet.chip);
+      if ((h.empty || seen) && calmOk(f)) showHint(calmHint(), false);
+      else {
+        meet.seen.add(key);
+        showHint(h, false);
+      }
+      return;
+    }
+    if (meet.hint.src === "calm" && cards.length) {
+      if (f.ladder && f.iv) openRung(Math.max(2, meet.rung));
       else if (f.ladder) chip("next");
       else {
         const h = makeHint(m, meet.chip);
-        showHint(h.empty && calmOk(f) ? calmHint() : h, false);
+        if (h.empty) {
+          meet.basis = true;
+          armFade();
+          mrender();
+        } else showHint(h, false);
       }
       return;
     }
@@ -3254,7 +3295,7 @@
       showHint(calmHint(), false);
       return;
     }
-    if (!meet.faded && !meet.basis) {
+    if (!meet.basis) {
       meet.basis = true;
       armFade();
       mrender();

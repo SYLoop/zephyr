@@ -1,13 +1,13 @@
 {
   "note": "help ratio per scenario: the share of Stuck moments where the expected help showed (qa/README.md)",
   "help": {
-    "coding-practice-hints": 0.75,
-    "coding-real-accom-pasted": 0.75,
+    "coding-practice-hints": 1,
+    "coding-real-accom-pasted": 1,
     "coding-real-timer-only": 1,
-    "coffee-chat-mentor": 0.6,
+    "coffee-chat-mentor": 0.8,
     "coffee-chat-referral": 0.8333333333333334,
-    "interview-practice-hints": 0.5,
-    "interview-real-accom": 0.6666666666666666,
-    "interview-real": 0.7142857142857143
+    "interview-practice-hints": 1,
+    "interview-real-accom": 1,
+    "interview-real": 0.8571428571428571
   }
 }
