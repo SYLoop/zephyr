@@ -142,7 +142,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("scenario")
     ap.add_argument("-o", "--out", required=True, help="output .wav (the sidecar goes beside it)")
-    ap.add_argument("--model", default=os.environ.get("PIPER_VOICE", "/piper/voices/en_US-lessac-medium.onnx"))
+    ap.add_argument("--model", default=os.environ.get("PIPER_VOICE", os.environ.get("PIPER_HOME", "/piper") + "/voices/en_US-lessac-medium.onnx"))
     ap.add_argument("--max-gap", type=float, default=3.0, help="seconds; longer idle gaps are shortened")
     ap.add_argument("--full", action="store_true", help="keep the scenario clock 1:1 (a 30-min file)")
     ap.add_argument("--noise-snr", type=float, default=None)

@@ -1,4 +1,7 @@
-# The meeting helper's nightly QA (docs/qa.md, qa/README.md), two jobs on zephyr-local.
+# The meeting helper's nightly QA (docs/qa.md, qa/README.md), two jobs. They follow variable
+# ZEPHYR_CI as ci.yml does (docs/maintainers.md "CI"): on zephyr-local, unless it is `hosted` (the
+# server is down) or `-f hosted=true` asks for GitHub's runner, which fetches what the image holds.
+# ubuntu-24.04, the runner image's own release: Piper's lock needs its python3.12.
 # persona: two Sonnet 5.5 actors, the interviewer and the job seeker of UX-TEST.md, talk through
 # each qa/scenarios setup while the seeker uses the REAL app (the real server, its page in
 # Playwright's Chromium); Fable 5.2 judges each blank-out moment helped / ignored / hurt. A judge's
@@ -28,6 +31,10 @@ on:
         description: "stop starting model calls past this many USD"
         type: string
         default: "6"
+      hosted:
+        description: "run on GitHub-hosted whatever ZEPHYR_CI says"
+        type: boolean
+        default: false
 permissions:
   contents: read
   actions: read # the previous run's trend artifact
@@ -36,7 +43,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   persona:
-    runs-on: zephyr-local
+    runs-on: ${{ (vars.ZEPHYR_CI == 'hosted' || inputs.hosted) && 'ubuntu-24.04' || 'zephyr-local' }}
     timeout-minutes: 90
     steps:
       - id: key
@@ -55,6 +62,14 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The server's test binary builds here, on ci.yml's toolchain and the cache of its web-e2e check.
+      - if: steps.key.outputs.run != '' && runner.environment == 'github-hosted'
+        uses: dtolnay/rust-toolchain@035fceb3c12fb0c6a9461b52775e16473133e591 # 1.95
+      - if: steps.key.outputs.run != '' && runner.environment == 'github-hosted'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: web-e2e
+          save-if: false
       # main's last build, as the test job is seeded (.github/ci.sh), so the server's test binary
       # builds warm.
       - if: steps.key.outputs.run != ''
@@ -62,6 +77,7 @@ jobs:
           .github/ci.sh seed
           (cd qa/web-e2e && npm ci --no-audit --no-fund)
           (cd qa/persona && npm ci --no-audit --no-fund)
+          [ "$RUNNER_ENVIRONMENT" = self-hosted ] || (cd qa/web-e2e && npx playwright install --with-deps chromium)
       # The trend so far: the newest qa-persona-trend artifact. Only real runs keep one, so a dry
       # run starts its own. The token is in this step alone; the next one runs the branch's code.
       - id: trend
@@ -115,7 +131,7 @@ jobs:
   # Piper and the voice (qa/audio/setup.sh, sha256-checked) are fetched into the job's temp dir
   # each night: the runners are ephemeral and keep nothing between jobs.
   audio:
-    runs-on: zephyr-local
+    runs-on: ${{ (vars.ZEPHYR_CI == 'hosted' || inputs.hosted) && 'ubuntu-24.04' || 'zephyr-local' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -125,6 +141,7 @@ jobs:
           export PIPER_HOME=$RUNNER_TEMP/piper
           qa/audio/setup.sh
           (cd qa/audio && npm ci --no-audit --no-fund)
+          [ "$RUNNER_ENVIRONMENT" = self-hosted ] || (cd qa/audio && npx playwright-core install --with-deps chromium)
           out=$RUNNER_TEMP/audio
           "$PIPER_HOME/py/bin/python" qa/audio/gen.py qa/audio/fixtures/mic-smoke.json -o "$out/mic-smoke.wav"
           "$PIPER_HOME/py/bin/python" qa/audio/gen.py qa/audio/fixtures/mic-smoke.json -o "$out/mic-smoke-noise.wav" --noise-snr 20

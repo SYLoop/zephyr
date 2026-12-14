@@ -2,6 +2,6 @@
 const { startServer } = require("./server");
 const { loadScenarios, secs } = require("./scenarios");
 const { launch, newPage } = require("./browser");
-const { playScenario, prepMeeting, phonePass, latencyPass, look, percentile } = require("./player");
+const { playScenario, slowListPass, prepMeeting, phonePass, latencyPass, look, percentile } = require("./player");
 
-module.exports = { startServer, loadScenarios, secs, launch, newPage, playScenario, prepMeeting, phonePass, latencyPass, look, percentile };
+module.exports = { startServer, loadScenarios, secs, launch, newPage, playScenario, slowListPass, prepMeeting, phonePass, latencyPass, look, percentile };
