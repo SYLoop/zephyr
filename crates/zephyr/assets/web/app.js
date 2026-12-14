@@ -2346,6 +2346,7 @@
       if (meet.m) return;
     }
     mrender();
+    const draft = meet.d;
     try {
       meet.list = (await rpc("zephyr.meeting_list", {})).meetings || [];
       noteLive(meet.list);
@@ -2353,7 +2354,8 @@
       failed(error, tx("listFail"));
       meet.list = meet.list || [];
     }
-    mrender();
+    // A new prep started meanwhile has no row yet, so mrender would draw the list over it.
+    if (meet.d === draft) mrender();
   }
 
   function drawList(box) {

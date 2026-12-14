@@ -98,6 +98,34 @@ async function openMeetings(page) {
   await page.locator(k("new")).waitFor({ timeout: 15000 });
 }
 
+// A new prep started while the list is still loading stays open when the list arrives.
+async function slowListPass(page) {
+  await page.evaluate(() => {
+    const send = WebSocket.prototype.send;
+    const held = [];
+    WebSocket.prototype.send = function (m) {
+      if (String(m).includes('"zephyr.meeting_list"')) held.push([this, m]);
+      else send.call(this, m);
+    };
+    window.releaseList = () => Promise.all(held.splice(0).map(([ws, m]) => new Promise((done) => {
+      const id = JSON.parse(m).id;
+      ws.addEventListener("message", function got(event) {
+        if (JSON.parse(event.data).id !== id) return;
+        ws.removeEventListener("message", got);
+        setTimeout(done, 100); // after the app has drawn it
+      });
+      send.call(ws, m);
+    }))).then((all) => all.length);
+  });
+  await openMeetings(page);
+  await click(page, "new");
+  await page.locator(k("lang-en")).waitFor();
+  const failures = [];
+  if (!(await page.evaluate(() => window.releaseList()))) failures.push("the list was not asked for");
+  if (!(await page.locator(k("lang-en")).count())) failures.push("the list, arriving late, closed the new prep");
+  return failures;
+}
+
 // Prepares and starts the scenario's meeting as the owner would; leaves it live, before the call.
 async function prepMeeting(page, s) {
   await openMeetings(page);
@@ -489,4 +517,4 @@ function percentile(xs, p) {
   return a[Math.min(a.length - 1, Math.ceil((p / 100) * a.length) - 1)];
 }
 
-module.exports = { playScenario, prepMeeting, phonePass, latencyPass, percentile, look, storedCards };
+module.exports = { slowListPass, playScenario, prepMeeting, phonePass, latencyPass, percentile, look, storedCards };

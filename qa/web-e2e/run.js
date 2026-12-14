@@ -7,7 +7,7 @@
 // rewritten with E2E_UPDATE_BASELINE=1), E2E_PRESSES (latency presses in all, default 36).
 const fs = require("fs");
 const path = require("path");
-const { startServer, loadScenarios, launch, newPage, playScenario, phonePass, latencyPass, percentile } = require("./lib");
+const { startServer, loadScenarios, launch, newPage, playScenario, slowListPass, phonePass, latencyPass, percentile } = require("./lib");
 
 const OUT = path.resolve(process.env.E2E_OUT || path.join(__dirname, "out"));
 const BASELINE = path.resolve(process.env.E2E_BASELINE || path.join(__dirname, "baseline.json"));
@@ -43,6 +43,9 @@ async function main() {
       results.phone.push(r);
       for (const f of r.failures) results.failures.push(`${s.id} (phone): ${f}`);
     }
+    const slow = await newPage(browser, server);
+    for (const f of await slowListPass(slow)) results.failures.push(`slow list: ${f}`);
+    await slow.context().close();
     // The latency sample: N presses across the timed scenarios. A miss of the p95 gate measures
     // the whole sample once more, and the second sample decides (a busy machine's one slow burst is
     // not a regression; a real one misses twice). Both are kept in results.json.
