@@ -1,6 +1,7 @@
 # The meeting helper's nightly QA (docs/qa.md, qa/README.md), two jobs. They follow variable
 # ZEPHYR_CI as ci.yml does (docs/maintainers.md "CI"): on zephyr-local, unless it is `hosted` (the
 # server is down) or `-f hosted=true` asks for GitHub's runner, which fetches what the image holds.
+# ubuntu-24.04, the runner image's own release: Piper's lock needs its python3.12.
 # persona: two Sonnet 5.5 actors, the interviewer and the job seeker of UX-TEST.md, talk through
 # each qa/scenarios setup while the seeker uses the REAL app (the real server, its page in
 # Playwright's Chromium); Fable 5.2 judges each blank-out moment helped / ignored / hurt. A judge's
@@ -42,7 +43,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   persona:
-    runs-on: ${{ (vars.ZEPHYR_CI == 'hosted' || inputs.hosted) && 'ubuntu-latest' || 'zephyr-local' }}
+    runs-on: ${{ (vars.ZEPHYR_CI == 'hosted' || inputs.hosted) && 'ubuntu-24.04' || 'zephyr-local' }}
     timeout-minutes: 90
     steps:
       - id: key
@@ -130,7 +131,7 @@ jobs:
   # Piper and the voice (qa/audio/setup.sh, sha256-checked) are fetched into the job's temp dir
   # each night: the runners are ephemeral and keep nothing between jobs.
   audio:
-    runs-on: ${{ (vars.ZEPHYR_CI == 'hosted' || inputs.hosted) && 'ubuntu-latest' || 'zephyr-local' }}
+    runs-on: ${{ (vars.ZEPHYR_CI == 'hosted' || inputs.hosted) && 'ubuntu-24.04' || 'zephyr-local' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

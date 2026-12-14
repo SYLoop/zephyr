@@ -230,7 +230,8 @@ async function runScenario(browser, server, s) {
     await page.locator('#meeting [data-k="wrap-close"]').waitFor({ timeout: 10000 });
   } catch (e) {
     if (e instanceof BudgetExceeded) log.stopped = e.message;
-    else log.errors.push(String(e.message || e).split('\n')[0]);
+    // Playwright's first lines: the failure, then (after "Call log:") which locator it waited for.
+    else log.errors.push(squash(String(e.message || e).split('\n').slice(0, 8).join(' ')).slice(0, 600));
   }
   log.page_errors = (page.errors || []).slice(0, 10);
   await page.context().close();
