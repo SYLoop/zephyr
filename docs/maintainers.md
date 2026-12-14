@@ -114,7 +114,8 @@ with either. `.github/ci.sh` holds the placement and the checks; the jobs are:
   under the monthly rule that happens at most once a month, at the first refusal, not each night.
 
 `rpi-bump.yml` proposes an rpi bump and starts this workflow on its branch for the `real-rpi` check
-(below); `image.yml` as above.
+(below); `image.yml` as above. `qa-nightly.yml` (docs/qa.md) follows `ZEPHYR_CI` too, and
+`-f hosted=true` runs it on GitHub-hosted whatever the variable says.
 
 The runners come from `deploy/runner/start.sh up [N]` (default 2), from the image
 `deploy/runner/Dockerfile` builds: GitHub's runner image with Rust 1.95, nextest, cargo-deny, gh,

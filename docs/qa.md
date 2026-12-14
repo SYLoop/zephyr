@@ -30,7 +30,8 @@ every changed file is Markdown outside `.github/`, `crates/` and `deploy/` (so a
 `docs/qa.md` or `qa/README.md` alone runs nothing, while a change to `qa/scenarios/*.json` runs
 everything), or on main's merge of a PR whose head passed on the same tree. The nightly layers
 are `.github/workflows/qa-nightly.yml`, two jobs: `persona` and `audio`. Everything past the
-first two runs on `zephyr-local`, in the runner image and its Chromium (`/opt/pw-browsers`).
+first two runs on `zephyr-local`, in the runner image and its Chromium (`/opt/pw-browsers`), or on
+GitHub's runners, which fetch theirs, when `ZEPHYR_CI` is `hosted`.
 
 ### Unit (`meeting.rs`)
 
