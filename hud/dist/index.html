@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Zephyr HUD probe</title>
+<style>
+  :root { color-scheme: dark; font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif; }
+  body { margin: 0; padding: 12px; background: #111; color: #f5f5f7; }
+  h1 { font-size: 15px; margin: 0 0 8px; }
+  ol { padding-left: 18px; margin: 0 0 10px; }
+  li { margin: 4px 0; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0; }
+  .pill { padding: 2px 8px; border-radius: 10px; background: #2c2c2e; }
+  .ok { background: #1f4d2b; } .no { background: #5a1f1f; }
+  textarea { width: 100%; box-sizing: border-box; min-height: 56px; font: inherit; background: #1c1c1e; color: inherit; border: 1px solid #3a3a3c; border-radius: 8px; padding: 6px; }
+  #log { font: 12px ui-monospace, monospace; color: #a1a1a6; max-height: 90px; overflow: auto; white-space: pre-wrap; }
+  #hint { font-size: 18px; margin: 8px 0; min-height: 26px; }
+</style>
+</head>
+<body>
+<h1>Zephyr HUD · first-week checks</h1>
+<ol>
+  <li>Put Meet (or any browser tab) in front, full screen too. The HUD stays above it.</li>
+  <li>Click Meet, then press <b>⌥ Space</b>: the count below goes up and Meet keeps the focus (its focus ring, typing in its chat still works).</li>
+  <li>Click into the box below and type Korean (2-Set Korean): 회의 메모 테스트. Every syllable should compose and commit once.</li>
+  <li><b>⌥ ⇧ H</b> hides and shows the HUD. Drag it, quit, start again: it comes back where you left it.</li>
+  <li>Share your screen in Meet: note whether the HUD shows to the others (it is meant to).</li>
+</ol>
+<div id="hint">Stuck presses: <b id="n">0</b></div>
+<div class="row">
+  <span class="pill" id="focus">focus ?</span>
+  <span class="pill" id="vis">visible ?</span>
+  <span class="pill" id="webauthn">passkey ?</span>
+</div>
+<textarea id="memo" placeholder="한글 입력 확인 / type a note"></textarea>
+<div id="log"></div>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const log = (s) => { const t = new Date().toTimeString().slice(0, 8); $("log").textContent = t + " " + s + "\n" + $("log").textContent; };
+  let n = 0;
+  window.addEventListener("zephyr:stuck", () => { n += 1; $("n").textContent = n; log("stuck (document has focus: " + document.hasFocus() + ")"); });
+  const focus = () => { const f = document.hasFocus(); $("focus").textContent = f ? "HUD has focus" : "focus elsewhere"; $("focus").className = "pill " + (f ? "no" : "ok"); };
+  const vis = () => { $("vis").textContent = document.visibilityState; };
+  window.addEventListener("focus", () => { focus(); log("HUD took the focus"); });
+  window.addEventListener("blur", () => { focus(); log("focus left the HUD"); });
+  document.addEventListener("visibilitychange", vis);
+  focus(); vis(); setInterval(focus, 1000);
+  const memo = $("memo");
+  memo.addEventListener("compositionstart", () => log("composition start"));
+  memo.addEventListener("compositionend", (e) => log("composition end: " + e.data));
+  memo.addEventListener("input", (e) => { if (!e.isComposing) log("input: " + JSON.stringify(memo.value.slice(-12))); });
+  // The web app signs in with a passkey; in WKWebView that may not work (docs/hud.md), which is
+  // why the Rust core is to sign instead. This says what this WebView offers.
+  (async () => {
+    const pk = window.PublicKeyCredential;
+    let txt = "no WebAuthn";
+    if (pk) {
+      const uv = pk.isUserVerifyingPlatformAuthenticatorAvailable ? await pk.isUserVerifyingPlatformAuthenticatorAvailable().catch(() => false) : false;
+      txt = "WebAuthn: platform authenticator " + (uv ? "yes" : "no");
+    }
+    $("webauthn").textContent = txt;
+    log(txt + " · " + navigator.userAgent);
+  })();
+</script>
+</body>
+</html>

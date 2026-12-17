@@ -1,0 +1,5 @@
+[
+  { "name": "haiku", "proto": "anthropic", "base": "https://api.anthropic.com/v1", "model": "claude-haiku-5-5", "key_file": "/dev/shm/anthropic" },
+  { "name": "gemini", "proto": "openai", "base": "https://generativelanguage.googleapis.com/v1beta/openai", "model": "gemini-4-hydrogen", "key_file": "/dev/shm/gemini" },
+  { "name": "ember", "proto": "openai", "base": "https://EMBER-ENDPOINT/v1", "model": "muse-ember-1.1", "key_file": "/dev/shm/ember" }
+]

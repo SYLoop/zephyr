@@ -4442,6 +4442,13 @@
         if (!event.repeat) press();
       }
     });
+    // The desktop HUD's global shortcut (hud/, docs/hud.md) presses Stuck from anywhere, the call
+    // keeping the focus: its core dispatches this event, so the page gives the HUD no other way in.
+    window.addEventListener("zephyr:stuck", () => {
+      const m = meet.m;
+      if (!m || m.phase !== "live" || $("meeting").hidden || $("app").hidden || $("sheet").open) return;
+      press();
+    });
     setInterval(meetingTick, 5000);
   }
 
