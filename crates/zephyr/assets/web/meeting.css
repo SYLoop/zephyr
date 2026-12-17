@@ -202,6 +202,9 @@
 .mz-cardrow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px; border-radius: 12px; background: rgba(118, 118, 128, 0.12); }
 .mz-cardrow .mz-text-in { flex: 1 1 200px; }
 .mz-cardrow .mz-kw-in { flex: 1 1 120px; }
+#meeting textarea.mz-oneline { resize: none; overflow: hidden; min-height: 44px; line-height: 1.35; }
+.mz-cardrow.mz-bare { opacity: 0.6; }
+.mz-bare-note { margin: 4px 0 8px; }
 .mz-foot { display: flex; gap: 8px; justify-content: space-between; align-items: center; }
 .mz-facts { list-style: none; margin: 0; padding: 0; }
 .mz-facts li { display: flex; justify-content: space-between; padding: 10px 0; border-top: 1px solid rgba(84, 84, 88, 0.65); }
