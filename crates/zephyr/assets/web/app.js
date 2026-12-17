@@ -1457,6 +1457,8 @@
       noteDel: (t) => t + " 메모 지우기",
       noMemos: "아직 메모가 없어요.",
       markLine: (n) => n + "분 · ★ 표시",
+      bareMarks: (n) => (n > 1 ? n + "줄" : "한 줄") + "은 ★ 표시뿐이에요. 무엇이었는지 적거나 지워요.",
+      bareDel: (n) => (n > 1 ? n + "줄 모두 지우기" : "지우기"),
       justMarked: "방금 표시했어요.",
       marked: (t) => t + "에 표시했어요.",
       lblMissed: "질문 놓침",
@@ -1833,6 +1835,8 @@
       noteDel: (t) => "Delete the note at " + t,
       noMemos: "No notes yet.",
       markLine: (n) => n + " min · ★ mark",
+      bareMarks: (n) => (n > 1 ? n + " lines are" : "One line is") + " only a ★ mark. Type what it was, or delete it.",
+      bareDel: (n) => (n > 1 ? "Delete all " + n : "Delete it"),
       justMarked: "Just marked.",
       marked: (t) => "Marked at " + t + ".",
       lblMissed: "Missed question",
@@ -2198,8 +2202,9 @@
     placeToast();
   }
 
-  // The toast sits above the phone's dock, and moves to the top rather than cover a primary or
-  // destructive button.
+  // The toast sits above the phone's dock, or wherever it covers no button, the clock and its
+  // "Call started", or the hint's words: at the bottom, else the top, else the first gap between.
+  const KEEP_CLEAR = ".mz-primary, .mz-destroy, .mz-danger, .mz-foot button, .mz-quick button, .mz-pdock button, .mz-clockrow, .mz-bar, .mz-line, .mz-hintlines";
   function placeToast() {
     const box = $("mz-toast");
     if (!box || !box.childNodes.length) return;
@@ -2209,16 +2214,16 @@
     if (!root || root.hidden) return;
     const dock = root.querySelector(".mz-pdock");
     if (dock) box.style.bottom = Math.max(24, window.innerHeight - dock.getBoundingClientRect().top + 8) + "px";
+    const keep = Array.from(root.querySelectorAll(KEEP_CLEAR)).map((b) => b.getBoundingClientRect()).filter((q) => q.width > 0);
     const r = box.getBoundingClientRect();
-    const covers = Array.from(root.querySelectorAll(".mz-primary, .mz-destroy, .mz-danger, .mz-foot button, .mz-quick button, .mz-pdock button"))
-      .some((b) => {
-        const q = b.getBoundingClientRect();
-        return q.width > 0 && q.bottom > r.top && q.top < r.bottom && q.right > r.left && q.left < r.right;
-      });
-    if (covers) {
-      box.style.bottom = "auto";
-      box.style.top = "12px";
-    }
+    const h = r.height;
+    const covers = (top) => keep.some((q) => q.bottom > top && q.top < top + h && q.right > r.left && q.left < r.right);
+    if (!covers(r.top)) return;
+    const tops = [12];
+    for (let y = 12; y + h <= window.innerHeight - 12; y += 8) tops.push(y);
+    const top = tops.find((y) => !covers(y));
+    box.style.bottom = "auto";
+    box.style.top = (top === undefined ? 12 : top) + "px";
   }
 
   // The daemon's reasons are short English; the screen says its own words.
@@ -2747,11 +2752,34 @@
     }
   }
 
+  // A one-line field that wraps instead of cutting a long line off: a textarea with no line
+  // breaks (Enter adds none, a typed or pasted one becomes a space) that grows with its text.
+  function oneLine(node) {
+    const fit = () => {
+      node.style.height = "auto";
+      if (node.scrollHeight) node.style.height = node.scrollHeight + "px";
+    };
+    node.classList.add("mz-oneline");
+    node.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.isComposing) event.preventDefault();
+    });
+    node.addEventListener("input", () => {
+      if (/[\r\n]/.test(node.value)) {
+        node.value = node.value.replace(/\s*[\r\n]+\s*/g, " ");
+        node.dispatchEvent(new Event("input"));
+        return;
+      }
+      fit();
+    });
+    requestAnimationFrame(fit);
+    return node;
+  }
+
   function cardRow(d, card, i, cat, max) {
     const li = el("li", "mz-cardrow");
     const tag = el("span", "mz-who" + (card.who === "ai" ? " ai" : ""), card.who === "ai" ? "[AI]" : tx("me"));
     const ph = tx("cardPh")[cat === "main" ? d.kind : cat];
-    const text = input("text", card.text, ph, (v) => { card.text = v; }, { max: 200, k: "card-" + i, aria: tx("cardAria", i + 1) });
+    const text = oneLine(input("textarea", card.text, ph, (v) => { card.text = v; }, { rows: 1, max: 200, k: "card-" + i, aria: tx("cardAria", i + 1) }));
     text.classList.add("mz-text-in");
     // Several lines pasted at once become one card each, in this section, after this one.
     text.addEventListener("paste", (event) => {
@@ -2773,7 +2801,7 @@
     li.append(tag, text);
     // AI never edits my lines: a [나] line is the user's own; an [AI] line may be changed by them.
     if (cat === "main" || cat === "they_ask") {
-      const kw = input("text", card.kw, tx("kwPh"), (v) => { card.kw = v; }, { max: 200, k: "kw-" + i, aria: tx("kwAria", i + 1) });
+      const kw = oneLine(input("textarea", card.kw, tx("kwPh"), (v) => { card.kw = v; }, { rows: 1, max: 200, k: "kw-" + i, aria: tx("kwAria", i + 1) }));
       kw.classList.add("mz-kw-in");
       li.append(kw);
     }
@@ -4245,13 +4273,30 @@
     box.append(deleteRow());
   }
 
+  // A summary line the daemon made from a mark with no words and no card.
+  function bareMark(line) {
+    return /^\d+ min · ★ mark$|^\d+분 · ★ 표시$/.test(String(line || "").trim());
+  }
+
   function wrapSummary(sheet, w, heading) {
     sheet.append(el("h3", "", heading));
     if (!w.summary.length) sheet.append(el("p", "mz-sub", tx("sumEmpty")));
+    // A line that is only a mark ("0 min · ★ mark") says nothing yet: dimmed, with one line on
+    // what to do and a button that removes them all.
+    const bare = w.summary.map((line, i) => (bareMark(line) ? i : -1)).filter((i) => i >= 0);
+    if (bare.length) {
+      const row = el("div", "mz-row mz-bare-note");
+      row.append(el("span", "mz-sub", tx("bareMarks", bare.length)), mbtn(tx("bareDel", bare.length), "mz-cap", () => {
+        w.summary = w.summary.filter((line) => !bareMark(line));
+        saveWrapSoon();
+        mrender();
+      }, { k: "sum-bare-rm" }));
+      sheet.append(row);
+    }
     const list = el("ul", "mz-rows");
     w.summary.forEach((line, i) => {
-      const li = el("li", "mz-cardrow");
-      const text = input("text", line, "", (v) => { w.summary[i] = v; saveWrapSoon(); }, { max: 560, k: "sum-" + i, aria: tx("sumAria", i + 1) });
+      const li = el("li", "mz-cardrow" + (bareMark(line) ? " mz-bare" : ""));
+      const text = input("text", line, "", (v) => { w.summary[i] = v; li.classList.toggle("mz-bare", bareMark(v)); saveWrapSoon(); }, { max: 560, k: "sum-" + i, aria: tx("sumAria", i + 1) });
       text.classList.add("mz-text-in");
       li.append(text, mbtn("", "mz-icon", () => { w.summary.splice(i, 1); saveWrapSoon(); mrender(); }, { icon: "trash", aria: tx("sumDel", i + 1), k: "sum-rm-" + i }));
       list.append(li);
