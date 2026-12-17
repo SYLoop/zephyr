@@ -99,6 +99,30 @@ skip` skips it with the rest when only Markdown outside `.github/`, `crates/` an
 changed. Its `results.json` and screenshots stay in the job's temp dir (`$RUNNER_TEMP/web-e2e`);
 the log names every failure.
 
+## Hint latency (`qa/hint-latency`)
+
+For **M1's model choice** (the design's check (3)): how fast and how well each candidate model
+gives the one-line hint, before any of it is wired into the app. `bench.mjs` (Node 22, no
+packages) takes every Stuck moment in `qa/scenarios` where an AI hint may show (a chat, or a
+practice with hints on; never a real interview or test), builds what M1 may send without the
+other person's consent (the cards, the card on now, the owner's typed notes, the minutes in;
+`--heard` adds their last line, for M3), and asks each model for `{"card", "line"}`: one line of
+at most 12 words with one `**keyword**`. Samples go round robin over the models, one request at
+a time; each records the time to the first token and to the whole line.
+
+```sh
+# models.json as models.example.json; each key in a file, read in-process, never on argv.
+node bench.mjs --models models.json --n 100 [--heard] [--out out]
+```
+
+`out/summary.md`: per model, the first-token and whole-line p50/p95, the share over 3 s (the
+design keeps the cue card past that) or failed, valid JSON, at most 12 words, exactly one
+keyword, and the right card (the scenario's expected card, or `none` where it expects the calm
+line). Always answering "the card on screen now", which the cue card already does without a model,
+gets the right card 24% of the time: a model has to beat that to earn its wait. The fixtures are
+fictional; still, they go to the model's provider. The bench measures from where it runs: run it
+where the daemon runs.
+
 ## Audio fixtures and the fake microphone (`qa/audio`)
 
 Groundwork for **M2 (microphone input)**: M0 and M1 use no audio. This layer makes the spoken

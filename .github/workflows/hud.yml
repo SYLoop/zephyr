@@ -1,0 +1,74 @@
+# The desktop HUD (hud/, docs/hud.md), on a PR or a push to any branch that changes it. Its own
+# crate and lock file sit outside the daemon's workspace, so ci.yml never builds Tauri. On GitHub's runners (the repo is public, so they are free; the owner's
+# runners have no Mac):
+#   linux  rustfmt and clippy against WebKitGTK, the code every platform shares
+#   macos  clippy with the macOS panel code, then an unsigned universal "Zephyr HUD.app", zipped as
+#          the run's artifact `zephyr-hud-macos` (14 days) for the owner to try on the Mac
+# No secrets and read-only: a fork's PR runs it as it is.
+name: hud
+on:
+  pull_request:
+    paths: ["hud/**", ".github/workflows/hud.yml"]
+  # Any branch: a HUD branch gets its Mac build before it has a PR.
+  push:
+    paths: ["hud/**", ".github/workflows/hud.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: hud-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  CARGO_TERM_COLOR: never
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: hud
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev \
+            libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev
+      - uses: dtolnay/rust-toolchain@035fceb3c12fb0c6a9461b52775e16473133e591 # 1.95
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: hud
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: hud
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@035fceb3c12fb0c6a9461b52775e16473133e591 # 1.95
+        with:
+          components: clippy
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: hud
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      # The CLI only bundles; its version is the tauri crate's.
+      - run: npx -y @tauri-apps/cli@2.13.1 build --ci --target universal-apple-darwin --bundles app -- --locked
+      - run: |
+          cd "target/universal-apple-darwin/release/bundle/macos"
+          ditto -c -k --keepParent "Zephyr HUD.app" "$GITHUB_WORKSPACE/zephyr-hud-macos.zip"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: zephyr-hud-macos
+          path: zephyr-hud-macos.zip
+          retention-days: 14
+          if-no-files-found: error
