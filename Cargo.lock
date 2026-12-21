@@ -2019,9 +2019,9 @@ dependencies = [
 
 [[package]]
 name = "rpi-ai"
-version = "1.0.1"
+version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2246652b493fb7155eaba2e7723a4cc37b2851db3adb551fd784e12f9569c8cc"
+checksum = "48acfd67f9a48a9e94506c5e38bd20d21f0de61d067ffe3fbfc2905b6cfc0432"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -2045,9 +2045,9 @@ dependencies = [
 
 [[package]]
 name = "rpi-plugin-sdk"
-version = "1.0.1"
+version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e02623cd814198115ccc86c15bcf1298670beb4a30fd46b85e1e885099ea6320"
+checksum = "35e41cc4ef3a48f5bb5e74a3b803051896faed1d0f2d0c4119ca989e245e92cd"
 dependencies = [
  "reqwest",
  "rpi-ai",
@@ -2058,9 +2058,9 @@ dependencies = [
 
 [[package]]
 name = "rpi-telemetry"
-version = "1.0.1"
+version = "1.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e0e19f71d36d6850ed14e1f1d3ea0578869f4bfec831aaf709e9b5edf4aae3a7"
+checksum = "5f6efb099f062770d846561ef761dc1165fad09bd75a9e4208b041b4b1d0e523"
 dependencies = [
  "async-trait",
  "serde",
@@ -2070,9 +2070,9 @@ dependencies = [
 
 [[package]]
 name = "rpi-tui"
-version = "1.0.1"
+version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2a30aa67087e4d04ceedefd8823d12a44cd5c0615f9498f602537841b44bddca"
+checksum = "7dcd1001be18f457f08f5a7bb8fe9396cb84d87b513f00ad073496919a5f1536"
 dependencies = [
  "base64 0.22.1",
  "crossterm",
