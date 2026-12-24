@@ -1542,7 +1542,7 @@
       // the list and the banner
       listTitle: "회의",
       newPrep: "새로 준비",
-      listSub: "소리를 듣지 않고, 아무것도 보내지 않아요. 내가 쓴 카드와 메모만 써요.",
+      listSub: "소리를 듣지 않고, 내가 확인하지 않으면 아무것도 보내지 않아요. 내가 쓴 카드와 메모만 써요.",
       phoneSwitch: "폰 리모컨 화면",
       phoneSwitchSub: "큰 막혔어 버튼을 아래에 둬요. 폰에서는 저절로 켜져요.",
       loadingList: "읽는 중…",
@@ -1925,7 +1925,7 @@
       resumeFail: "Couldn't resume. It may be more than 30 min since it ended.",
       listTitle: "Meetings",
       newPrep: "New prep",
-      listSub: "Nothing listens and nothing is sent. Only your own cards and notes.",
+      listSub: "Nothing listens, and nothing is sent unless you confirm it. Only your own cards and notes.",
       phoneSwitch: "Phone remote layout",
       phoneSwitchSub: "A big Stuck button at the bottom. On a phone it is on by itself.",
       loadingList: "Loading…",
@@ -4228,7 +4228,8 @@
 
   // Saves, then back to the list with "저장됨" (13).
   async function later() {
-    const text = tx("savedToList");
+    const mail = meet.m && wrapOf(meet.m).mail;
+    const text = tx(mail ? "saved" : "savedToList"); // the second says nothing was sent
     if (await saveWrap()) {
       toList();
       toast(text);

@@ -95,7 +95,7 @@ went cannot be sent again from there. When a send does not finish in 45 seconds 
 may have gone: look in your sent mail first. No copy is saved to a Sent folder (some providers keep
 one themselves); the meeting keeps what was sent.
 
-It uses the mail account the agent has ([Mail](vault-and-cards.md#the-vault)): himalaya's config
+It uses the mail account the agent has ([Mail](vault-and-cards.md#mail)): himalaya's config
 with an `smtp` part, the password in the vault as a `raw` token allowed for `himalaya`, and the mail
 server in `network.allow`. Then name the sender in `zephyr.toml` and `zephyr restart`:
 
