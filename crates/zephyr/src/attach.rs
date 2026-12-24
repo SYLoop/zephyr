@@ -85,6 +85,7 @@ pub const WEB_METHODS: &[&str] = &[
     "zephyr.meeting_wrap",
     "zephyr.meeting_delete",
     "zephyr.meeting_resume",
+    "zephyr.meeting_send",
 ];
 /// One subscription per connection, so the id is fixed.
 const SUB_ID: u64 = 1;
@@ -663,6 +664,7 @@ impl Conn {
                     _ => (vec![error(id, -32000, "gateway is shutting down")], true),
                 }
             }
+            "zephyr.meeting_send" if self.web.is_some() => self.meeting_send(id, params).await,
             "zephyr.web_challenge" if self.web.is_some() => self.web_challenge(id, params).await,
             "zephyr.settings_set" => {
                 // A client may send a number or a flag as such.
@@ -976,9 +978,34 @@ impl Conn {
                     current,
                 }
             }
+            Some("mail") => {
+                let (Some(n), Some(shown)) =
+                    (params["id"].as_i64(), params["mail_sha256"].as_str())
+                else {
+                    return refuse("id and mail_sha256 are required");
+                };
+                let cfg = self.cfgs.borrow().clone();
+                let draft = match crate::store::Store::open(&cfg.db_path()) {
+                    Ok(store) => crate::meeting::mailable(&store, n, crate::now()),
+                    Err(_) => return refuse("storage failed"),
+                };
+                let draft = match draft {
+                    Ok(draft) => draft,
+                    Err((_, why)) => return refuse(&why),
+                };
+                // Said before the owner signs, not after.
+                if let Err(why) = crate::mail::check(&cfg, &draft) {
+                    return refuse(why);
+                }
+                let digest = crate::meeting::mail_digest(&draft);
+                if data_encoding::HEXLOWER.encode(&digest) != shown {
+                    return refuse("the draft changed; look at it again");
+                }
+                Signed::Mail { meeting: n, digest }
+            }
             Some("desktop") if params["verb"] == "take" => Signed::Desktop,
             Some("desktop") if params["verb"] == "watch" => Signed::Watch,
-            _ => return refuse("op is decide, set or desktop"),
+            _ => return refuse("op is decide, set, mail or desktop"),
         };
         let cfg = self.cfgs.borrow().clone();
         // Only this session's own passkey may sign for it.
@@ -994,6 +1021,69 @@ impl Conn {
             "userVerification": "required",
             "allowCredentials": [{"type": "public-key", "id": b64(&own.cred_id)}]}});
         (vec![ok(id, result)], false)
+    }
+
+    /// `zephyr.meeting_send {id, challengeId, assertion}` (DESIGN §4.27), the web app's alone: sends
+    /// an ended chat's follow-up with himalaya, signed over exactly its recipient, subject and
+    /// text. The answer is `{"outcome": "sent" | "unsure" | "failed", "why"?, "meeting"}`. The send
+    /// runs on its own: a page that closes meanwhile does not cut it off.
+    async fn meeting_send(&mut self, id: &Value, params: &Value) -> Reply {
+        let refuse = |why: &str| (vec![error(id, -32602, why)], false);
+        let Some(n) = params["id"].as_i64() else {
+            return refuse("id is required");
+        };
+        if params["assertion"].is_null() {
+            return refuse("sign it with your passkey");
+        }
+        let digest = match self.signed(
+            params,
+            |s| matches!(s, Signed::Mail { meeting, .. } if *meeting == n),
+        ) {
+            Ok(Signed::Mail { digest, .. }) => digest,
+            Ok(_) => return refuse(OTHER_REQUEST),
+            Err(why) => return refuse(why),
+        };
+        let (router, cfg) = (self.router.clone(), self.cfgs.borrow().clone());
+        let sent = tokio::spawn(async move {
+            let ask = |method: &str, params: Value| {
+                let (tx, rx) = oneshot::channel();
+                let req = AttachRequest::Meeting {
+                    method: method.into(),
+                    params,
+                    reply: tx,
+                };
+                let router = &router;
+                async move {
+                    let down = || (-32000, "gateway is shutting down".to_string());
+                    router.send(req).await.map_err(|_| down())?;
+                    rx.await.map_err(|_| down())?
+                }
+            };
+            let digest = data_encoding::HEXLOWER.encode(&digest);
+            let draft = ask(
+                crate::meeting::MAIL_BEGIN,
+                json!({"id": n, "digest": digest}),
+            )
+            .await?;
+            let outcome = match serde_json::from_value(draft) {
+                Ok(draft) => crate::mail::send(&cfg, &draft).await,
+                Err(_) => crate::mail::Outcome::Failed("the draft could not be read".into()),
+            };
+            use crate::mail::Outcome;
+            let (state, why) = match outcome {
+                Outcome::Sent => ("sent", None),
+                Outcome::Unsure => ("unsure", None),
+                Outcome::Failed(why) => ("failed", Some(why)),
+            };
+            eprintln!("zephyr: a meeting's follow-up mail: {state}");
+            let meeting = ask(crate::meeting::MAIL_END, json!({"id": n, "state": state})).await?;
+            Ok::<_, (i64, String)>(json!({"outcome": state, "why": why, "meeting": meeting}))
+        });
+        match sent.await {
+            Ok(Ok(value)) => (vec![ok(id, value)], false),
+            Ok(Err((code, why))) => (vec![error(id, code, &why)], false),
+            Err(_) => (vec![error(id, -32000, "sending stopped")], false),
+        }
     }
 
     /// `zephyr.desktop` (DESIGN §4.3.3), the web app's alone: `{"verb": "take", challengeId,

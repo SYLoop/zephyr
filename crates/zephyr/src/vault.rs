@@ -1333,6 +1333,23 @@ pub fn exec_env(
     }
 }
 
+/// The environment for a program the daemon itself runs for the owner (`crate::mail`): every token
+/// granted to `program`. Only a `raw` one works for a mail server, which the proxy never sees: a
+/// stand-in would be sent to it as the password.
+pub fn program_env(cfg: &Config, program: &str) -> Result<Vec<(String, String)>, String> {
+    let vault = Vault::load(&path(cfg)).map_err(|e| format!("the vault: {e:#}"))?;
+    (vault.entries().iter())
+        .filter(|e| e.kind == Kind::Token && e.programs.iter().any(|p| p == program))
+        .map(|e| match e.raw || !crate::broker::on(cfg) {
+            true => Ok((e.name.clone(), e.value.clone())),
+            false => Err(format!(
+                "{program} needs the real {}: /vault raw {} on",
+                e.name, e.name
+            )),
+        })
+        .collect()
+}
+
 /// What a command gets for a token it may use (DESIGN §4.21): under the network floor its
 /// stand-in, which the proxy swaps on the token's hosts; the real value for a `raw` token, and
 /// under host networking, where there is no proxy to swap anything. Never the real value in

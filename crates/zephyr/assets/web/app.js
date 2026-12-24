@@ -1504,7 +1504,15 @@
       subject: "제목",
       draft: "초안",
       openMail: "메일 앱에서 열기",
-      mailNote: "메일 앱이 없으면 복사를 써요. 보내기는 직접 해요.",
+      mailNote: "보내기는 이 서버의 himalaya로 보내요. 복사하거나 메일 앱을 열어 직접 보내도 돼요.",
+      send: "보내기",
+      sendAria: "보내기 확인",
+      sendQ: (to) => to + "에게 이대로 보낼까요? 패스키로 확인해요.",
+      sendYes: "서명하고 보내기",
+      sending: "보내는 중…",
+      sentTo: (to, at) => at + "에 " + to + "에게 보냈어요.",
+      sendUnsure: "끝까지 확인하지 못했어요. 이미 갔을 수 있으니 보낸 편지함을 먼저 확인해요.",
+      sendFail: (why) => "보내지 못했어요: " + why,
       copy: "복사",
       copied: "초안을 복사했어요. 보내기는 직접 해요.",
       copyFail: "복사하지 못했어요. 글을 골라 두었으니 직접 복사해 주세요.",
@@ -1524,7 +1532,7 @@
       nextOne: "다음에 해 볼 것 하나",
       nextOnePh: "예: 내일 답 없이 다시 풀기",
       retryNoHints: "내일 답 없이 다시 풀기",
-      nothingSentChat: "아무것도 보내지 않아요. 복사하거나 메일 앱을 열어 직접 보내요.",
+      nothingSentChat: "직접 보내기를 누르고 패스키로 확인하기 전에는 아무것도 보내지 않아요.",
       nothingSent: "아무것도 보내지 않아요. 나만 보는 기록이에요.",
       resume: "다시 이어가기",
       resumeSub: "끝낸 지 30분 안에는 이어갈 수 있어요. 답·힌트와 편의 지원은 다시 켜야 해요.",
@@ -1881,7 +1889,15 @@
       subject: "Subject",
       draft: "Draft",
       openMail: "Open in my mail app",
-      mailNote: "No mail app? Use Copy. You send it yourself.",
+      mailNote: "Send goes out through himalaya on your server. Or copy it, or open your mail app, and send it yourself.",
+      send: "Send",
+      sendAria: "Confirm sending",
+      sendQ: (to) => "Send this as it is to " + to + "? You confirm with your passkey.",
+      sendYes: "Sign and send",
+      sending: "Sending…",
+      sentTo: (to, at) => "Sent to " + to + " at " + at + ".",
+      sendUnsure: "The send did not finish, so it may have gone. Check your sent mail before sending again.",
+      sendFail: (why) => "Not sent: " + why,
       copy: "Copy",
       copied: "Draft copied. You send it yourself.",
       copyFail: "Couldn't copy. The text is selected, so copy it yourself.",
@@ -1901,7 +1917,7 @@
       nextOne: "One thing to try next",
       nextOnePh: "e.g. Solve it again tomorrow without hints",
       retryNoHints: "Solve it again tomorrow without hints",
-      nothingSentChat: "Nothing is sent. Copy it or open your mail app and send it yourself.",
+      nothingSentChat: "Nothing is sent until you press Send and confirm it with your passkey.",
       nothingSent: "Nothing is sent. This record is yours alone.",
       resume: "Resume",
       resumeSub: "You can resume within 30 min of ending. Hints and accommodation need turning on again.",
@@ -1988,7 +2004,10 @@
     readAid: false,
     phone: matchMedia("(pointer: coarse)").matches,
     breaks: 0,
+    home: false, // the address asked for the Meetings screen: opened once connected
     confirmDel: false,
+    confirmSend: false, // the follow-up: "send this?" asked
+    sending: null, // the meeting whose follow-up is being signed and sent
     confirmEnd: null, // the data-k of the end button asking "회의를 끝낼까요?"
     live: null, // a live meeting's list row, for the banner on every screen
     saved: "",
@@ -2439,6 +2458,7 @@
     meet.faded = false;
     meet.overlay = false;
     meet.confirmDel = false;
+    meet.confirmSend = false;
     meet.confirmEnd = null;
     meet.saved = "";
     meet.readAid = false;
@@ -2475,6 +2495,7 @@
     meet.step = 0;
     meet.nameHint = false;
     meet.confirmDel = false;
+    meet.confirmSend = false;
     meet.prepSaved = "";
     drawPrepAlone();
     focusStep();
@@ -4361,13 +4382,80 @@
     sheet.append(field(tx("subject"), input("text", d.subject, "", (v) => { d.subject = v; refresh(); saveWrapSoon(); }, { max: 200, k: "subject" })));
     sheet.append(field(tx("draft"), input("textarea", d.body, "", (v) => { d.body = v; refresh(); saveWrapSoon(); }, { rows: 8, max: 16000, k: "body" })));
     refresh();
+    const mail = w.mail;
+    // What went is the record, and what is asked about or signed stays as it is shown.
+    if ((mail && mail.state === "sent") || meet.confirmSend || meet.sending === m.id) {
+      for (const node of sheet.querySelectorAll('[data-k="to"], [data-k="subject"], [data-k="body"]')) node.readOnly = true;
+    }
+    if (mail && mail.state === "sent") {
+      const row = el("div", "mz-row");
+      row.append(mbtn(tx("back"), "", () => goStep(2), { icon: "back", k: "to2b" }), el("p", "mz-sub mz-grow", tx("sentTo", mail.to, hhmm(mail.at))),
+        mbtn(tx("saveToList"), "mz-primary", later, { k: "later" }));
+      sheet.append(row);
+      return;
+    }
+    if (mail && mail.state === "unsure") sheet.append(el("p", "mz-sub mz-warn", tx("sendUnsure")));
     link.dataset.k = "mail";
     link.addEventListener("click", () => saveWrap());
+    if (meet.sending === m.id) {
+      sheet.append(el("p", "mz-sub", tx("sending")));
+      return;
+    }
+    if (meet.confirmSend) {
+      const ask = el("div", "mz-row");
+      ask.setAttribute("role", "group");
+      ask.setAttribute("aria-label", tx("sendAria"));
+      ask.append(el("span", "mz-grow", tx("sendQ", d.to.trim())),
+        mbtn(tx("cancel"), "", () => { meet.confirmSend = false; mrender(); }, { k: "send-no" }),
+        mbtn(tx("sendYes"), "mz-primary", () => sendMail(m), { k: "send-yes" }));
+      sheet.append(ask);
+      return;
+    }
     const foot = el("div", "mz-row");
     foot.append(mbtn(tx("back"), "", () => goStep(2), { icon: "back", k: "to2b" }), el("span", "mz-grow"),
-      mbtn(tx("saveToList"), "", later, { k: "later" }), mbtn(tx("copy"), "mz-primary", () => copyText((d.subject ? d.subject + "\n\n" : "") + d.body), { k: "copy" }), link);
+      mbtn(tx("saveToList"), "", later, { k: "later" }), mbtn(tx("copy"), "", () => copyText((d.subject ? d.subject + "\n\n" : "") + d.body), { k: "copy" }), link,
+      mbtn(tx("send"), "mz-primary", () => {
+        // An empty or misspelt address is the field's to say, before anything is signed.
+        const to = sheet.querySelector('[data-k="to"]');
+        if (!d.to.trim() || !to.checkValidity()) {
+          to.focus();
+          to.reportValidity();
+          if (!d.to.trim()) toast(tx("toPh"));
+          return;
+        }
+        meet.confirmSend = true;
+        mrender();
+      }, { k: "send" }));
     sheet.append(foot);
     sheet.append(el("p", "mz-sub", tx("mailNote")));
+  }
+
+  // Sends the follow-up: saved, read back as the daemon keeps it, signed over exactly that
+  // recipient, subject and text (`meeting::mail_digest`), then sent by the daemon.
+  async function sendMail(m) {
+    const same = () => meet.m && meet.m.id === m.id;
+    meet.confirmSend = false;
+    meet.sending = m.id;
+    mrender();
+    let note = "";
+    try {
+      if (!(await saveWrap())) return;
+      const d = wrapOf(m).draft;
+      Object.assign(d, (await rpc("zephyr.meeting_get", { id: m.id })).wrap.draft);
+      if (same()) mrender();
+      const hash = await sha256hex([d.to, d.subject, d.body].join("\n"));
+      const signed = await sign({ op: "mail", id: m.id, mail_sha256: hash });
+      const done = await rpc("zephyr.meeting_send", Object.assign({ id: m.id }, signed));
+      if (same()) meet.m = done.meeting;
+      if (done.outcome === "sent") note = tx("sentTo", d.to, hhmm(done.meeting.wrap.mail.at));
+      else note = done.outcome === "unsure" ? tx("sendUnsure") : tx("sendFail", done.why);
+    } catch (error) {
+      note = tx("sendFail", said(error));
+    } finally {
+      meet.sending = null;
+      if (same()) mrender();
+      if (note) toast(note);
+    }
   }
 
   async function copyText(text) {
@@ -4499,6 +4587,11 @@
 
   // A reconnect reads the open meeting again (one client a meeting; no pushes in M0).
   function meetingOnline() {
+    if (meet.home) {
+      meet.home = false;
+      showScreen("meeting");
+      return;
+    }
     if (meet.want) {
       const id = meet.want;
       showScreen("meeting");
@@ -4594,6 +4687,8 @@
     } else if (hash.startsWith("#meeting/")) {
       // Kept in the address: opened again once connected.
       meet.want = Number(hash.slice(9)) || null;
+    } else if (hash === "#meeting") {
+      meet.home = true; // the desktop HUD (hud/) starts at the meetings
     }
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("/sw.js").catch(() => null);

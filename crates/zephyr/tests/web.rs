@@ -5257,6 +5257,176 @@ async fn a_resumed_meeting_keeps_its_clock_play_and_labels() {
     gw.shutdown().await;
 }
 
+// ---- a chat's follow-up mail ----
+
+const MAIL_FROM: &str = "[mail]\nfrom = \"Me <me@x.org>\"\n";
+
+/// A stand-in for himalaya in `home`: it keeps its arguments and the message, and ends as the
+/// file `home/mail-fails` says, when there is one.
+fn mailer(home: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let path = home.join("himalaya");
+    let h = home.display();
+    let script = format!(
+        "#!/bin/sh\necho \"$@\" >> {h}/mail.args\ncat >> {h}/mail.eml\n\
+         if [ -e {h}/mail-fails ]; then echo 'Error: SASL PLAIN failed: 535' >&2; exit 1; fi\n"
+    );
+    std::fs::write(&path, script).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path
+}
+
+impl Ws {
+    /// An ended chat whose follow-up is `to`, `subject` and `body`: its id.
+    async fn ended_chat(&mut self, to: &str, subject: &str, body: &str) -> Value {
+        let m = self
+            .meeting("save", json!({"title": "Chat", "kind": "chat"}))
+            .await;
+        let id = m["id"].clone();
+        self.meeting("start", json!({"id": id})).await;
+        self.meeting("end", json!({"id": id})).await;
+        let draft = json!({"to": to, "subject": subject, "body": body});
+        self.meeting("wrap", json!({"id": id, "draft": draft}))
+            .await;
+        id
+    }
+}
+
+/// What the page signs for a follow-up.
+fn mail_op(id: &Value, to: &str, subject: &str, body: &str) -> Value {
+    let hash = sha256(format!("{to}\n{subject}\n{body}").as_bytes());
+    json!({"op": "mail", "id": id, "mail_sha256": data_encoding::HEXLOWER.encode(&hash)})
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_signed_follow_up_goes_out_once_exactly_as_signed() {
+    let home = new_home("mail-send");
+    let program = mailer(&home);
+    let gw = start_in(&home, free_port(), MAIL_FROM, |c| c.mail_program = program);
+    gw.up().await;
+    let phone = Authenticator::new("phone-cred");
+    let cookie = gw.enrol("phone", &phone).await;
+    let mut ws = gw.ws(&cookie).await;
+    let (to, subject, body) = ("kim@y.org", "감사했습니다", "Hi Kim,\nMAILQX7");
+    let id = ws.ended_chat(to, subject, body).await;
+
+    // The cookie alone sends nothing, nor does a signature for another text or meeting.
+    let bare = ws.rpc("zephyr.meeting_send", json!({"id": id})).await;
+    assert_eq!(bare["error"]["message"], "sign it with your passkey");
+    let other = ws
+        .rpc("zephyr.web_challenge", mail_op(&id, to, subject, "other"))
+        .await;
+    assert_eq!(
+        other["error"]["message"],
+        "the draft changed; look at it again"
+    );
+    let second = ws.ended_chat(to, subject, body).await;
+    let signed = ws.sign(&phone, mail_op(&id, to, subject, body)).await;
+    let crossed = with(signed, json!({"id": second}));
+    let answer = ws.rpc("zephyr.meeting_send", crossed).await;
+    assert_eq!(answer["error"]["code"], -32602, "{answer}");
+    // A draft edited after it was signed for is not what was signed.
+    let signed = ws.sign(&phone, mail_op(&id, to, subject, body)).await;
+    ws.meeting("wrap", json!({"id": id, "draft": {"body": "edited"}}))
+        .await;
+    let answer = ws
+        .rpc("zephyr.meeting_send", with(signed, json!({"id": id})))
+        .await;
+    assert_eq!(
+        answer["error"]["message"],
+        "the draft changed; look at it again"
+    );
+    ws.meeting("wrap", json!({"id": id, "draft": {"body": body}}))
+        .await;
+    assert!(!home.join("mail.eml").exists(), "nothing went yet");
+
+    // himalaya fails: its reason is shown and the draft stays as it was, to send again.
+    std::fs::write(home.join("mail-fails"), "").unwrap();
+    let signed = ws.sign(&phone, mail_op(&id, to, subject, body)).await;
+    let answer = ws
+        .rpc("zephyr.meeting_send", with(signed, json!({"id": id})))
+        .await;
+    assert_eq!(answer["result"]["outcome"], "failed", "{answer}");
+    assert_eq!(answer["result"]["why"], "himalaya: SASL PLAIN failed: 535");
+    assert!(answer["result"]["meeting"]["wrap"]["mail"].is_null());
+    std::fs::remove_file(home.join("mail-fails")).unwrap();
+    std::fs::remove_file(home.join("mail.eml")).unwrap();
+
+    let signed = ws.sign(&phone, mail_op(&id, to, subject, body)).await;
+    let answer = ws
+        .rpc("zephyr.meeting_send", with(signed, json!({"id": id})))
+        .await;
+    assert_eq!(answer["result"]["outcome"], "sent", "{answer}");
+    let mail = &answer["result"]["meeting"]["wrap"]["mail"];
+    assert_eq!((&mail["state"], &mail["to"]), (&json!("sent"), &json!(to)));
+    let sent = std::fs::read_to_string(home.join("mail.eml")).unwrap();
+    let (head, text) = sent.split_once("\r\n\r\n").unwrap();
+    assert!(head.starts_with("From: \"Me\" <me@x.org>\r\nTo: kim@y.org\r\nSubject: =?UTF-8?B?"));
+    let text = data_encoding::BASE64
+        .decode(text.replace("\r\n", "").as_bytes())
+        .unwrap();
+    assert_eq!(text, b"Hi Kim,\r\nMAILQX7");
+    let args = std::fs::read_to_string(home.join("mail.args")).unwrap();
+    assert_eq!(args.lines().last(), Some("message send --no-save"));
+
+    // It went: no second one, and the record of it does not change.
+    let again = ws
+        .rpc("zephyr.web_challenge", mail_op(&id, to, subject, body))
+        .await;
+    assert_eq!(again["error"]["message"], "it was already sent");
+    let kept = ws
+        .meeting("wrap", json!({"id": id, "draft": {"body": "rewritten"}}))
+        .await;
+    assert_eq!(kept["wrap"]["draft"]["body"], body);
+
+    // §4.27: none of it is in the audit or any process row the agent could be told of.
+    let audit = format!("{:?}", gw.store().audit_rows().unwrap());
+    assert!(!audit.contains("QX7") && !audit.contains(to), "{audit}");
+    assert_eq!(gw.ran(), vec![]);
+    gw.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_follow_up_that_cannot_be_sent_is_refused_before_it_is_signed() {
+    let (gw, _phone, mut ws) = signed_in("mail-off", "").await;
+    let id = ws.ended_chat("kim@y.org", "s", "b").await;
+    let answer = ws
+        .rpc("zephyr.web_challenge", mail_op(&id, "kim@y.org", "s", "b"))
+        .await;
+    let why = answer["error"]["message"].as_str().unwrap();
+    assert!(why.starts_with("mail is not set up"), "{answer}");
+    gw.shutdown().await;
+
+    let (gw, _phone, mut ws) = signed_in("mail-bad", MAIL_FROM).await;
+    for (to, subject, body, why) in [
+        (
+            "a@y.org, b@y.org",
+            "s",
+            "b",
+            "write one email address in To",
+        ),
+        ("", "s", "b", "write one email address in To"),
+        ("a@y.org", "", "b", "the subject or the text is empty"),
+    ] {
+        let id = ws.ended_chat(to, subject, body).await;
+        let answer = ws
+            .rpc("zephyr.web_challenge", mail_op(&id, to, subject, body))
+            .await;
+        assert_eq!(answer["error"]["message"], why, "{to:?}");
+    }
+    let m = ws
+        .meeting("save", json!({"title": "Prep", "kind": "chat"}))
+        .await;
+    let answer = ws
+        .rpc("zephyr.web_challenge", mail_op(&m["id"], "", "", ""))
+        .await;
+    assert_eq!(
+        answer["error"]["message"],
+        "only an ended chat has a follow-up"
+    );
+    gw.shutdown().await;
+}
+
 // ---- the browser tests' server (qa/web-e2e) ----
 
 /// Not a check of its own: the real router, web listener and fake child, with a passkey enrolled
@@ -5270,7 +5440,11 @@ async fn serve_for_e2e() {
     let Some(dir) = std::env::var_os("ZEPHYR_E2E_DIR").map(PathBuf::from) else {
         return;
     };
-    let gw = start_in(&new_home("e2e"), free_port(), "", |_| {});
+    // `ZEPHYR_E2E_MAIL` names a stand-in for himalaya, for a test that sends a follow-up.
+    let mailer = std::env::var_os("ZEPHYR_E2E_MAIL").map(PathBuf::from);
+    let gw = start_in(&new_home("e2e"), free_port(), MAIL_FROM, |c| {
+        c.mail_program = mailer.unwrap_or("/nonexistent/himalaya".into());
+    });
     gw.up().await;
     let cookie = gw.enrol("e2e", &Authenticator::new("e2e-cred")).await;
     std::fs::create_dir_all(&dir).unwrap();
@@ -5281,6 +5455,11 @@ async fn serve_for_e2e() {
     for _ in 0..14_400 {
         if dir.join("done").exists() {
             break;
+        }
+        // A test that adds a device of its own (the desktop HUD) asks for a code with a file.
+        if std::fs::remove_file(dir.join("want-code")).is_ok() {
+            let code = gw.enrol_code("hud").await;
+            std::fs::write(dir.join("code"), code).unwrap();
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
     }

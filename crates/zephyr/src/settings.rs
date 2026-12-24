@@ -838,6 +838,7 @@ pub static SETTINGS: &[Setting] = &[
     fixed("signal", "Signal", "The signal-cli adapter."),
     fixed("attach", "Attach", "The rpi --connect listener."),
     fixed("web", "Web app", "The web app's listener."),
+    fixed("mail", "Mail", "Who your own follow-up mail comes from."),
     fixed(
         "agent.env",
         "Agent environment",

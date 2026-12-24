@@ -45,6 +45,12 @@ pub struct Config {
     pub attach: Option<Attach>,
     /// The web app's listener (DESIGN §4.3.3). Off when absent.
     pub web: Option<Web>,
+    /// `[mail]`: the owner's own mail through himalaya (DESIGN §4.27). Without it nothing is sent.
+    #[serde(default)]
+    pub mail: Option<Mail>,
+    /// The himalaya that sends it, by full path. Not configurable; tests put their own here.
+    #[serde(skip, default = "mail_program")]
+    pub mail_program: PathBuf,
     /// Daily limits on rpi's reported usage (DESIGN §4.4). Off when absent.
     pub budget: Option<Budget>,
     /// `[tasks]`: how many background tasks run at once (DESIGN §4.12). Default 2 when absent.
@@ -292,6 +298,10 @@ fn voice_dir() -> PathBuf {
 
 fn voice_wait() -> std::time::Duration {
     std::time::Duration::from_secs(3 * 60)
+}
+
+fn mail_program() -> PathBuf {
+    "/usr/local/bin/himalaya".into()
 }
 
 fn web_lockout() -> std::time::Duration {
@@ -757,6 +767,15 @@ pub struct Web {
     pub tailnet_users: Vec<String>,
 }
 
+/// `[mail]`: who the owner's own mail comes from (`crate::mail`). The server and the password are
+/// in himalaya's own config.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Mail {
+    /// `me@x.org` or `My Name <me@x.org>`.
+    pub from: String,
+}
+
 impl Config {
     pub fn load(path: &Path) -> anyhow::Result<Self> {
         let text = std::fs::read_to_string(path)
@@ -769,7 +788,7 @@ impl Config {
 
     /// A reloaded file keeps the running daemon's values of the fields no file sets (`tick`,
     /// `stall_limit`, `min_until`, `job_timeout`, `exec_backstop`, `path`, `projects`,
-    /// `agent_browser`, `push_hosts`, `web_lockout`, `web_ping`, `voice_dir`, `voice_wait`, `disk`): a reload changes settings,
+    /// `agent_browser`, `push_hosts`, `web_lockout`, `web_ping`, `mail_program`, `voice_dir`, `voice_wait`, `disk`): a reload changes settings,
     /// never these (R30).
     pub fn keep_hidden(&mut self, running: &Config) {
         self.job_timeout = running.job_timeout;
@@ -787,6 +806,7 @@ impl Config {
         self.push_hosts = running.push_hosts.clone();
         self.web_off_floor = running.web_off_floor;
         self.web_lockout = running.web_lockout;
+        self.mail_program = running.mail_program.clone();
         self.web_ping = running.web_ping;
         self.telegram_api = running.telegram_api.clone();
         self.fcm_api = running.fcm_api.clone();
@@ -895,6 +915,9 @@ impl Config {
             if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
                 anyhow::bail!("agent.env {name:?}: use a variable name (letters, digits, '_')");
             }
+        }
+        if (self.mail.as_ref()).is_some_and(|m| crate::mail::sender(&m.from).is_none()) {
+            anyhow::bail!("[mail] from must be me@x.org or My Name <me@x.org>");
         }
         if let Some(at) = self.review_at() {
             if hh_mm(at).is_none() {
