@@ -4186,9 +4186,33 @@
 
   // The clock and its tone, and the break reminder of 편의 지원 (every 20 minutes, never after
   // the planned end).
+  // The live meeting on screen is read again on each tick: the HUD or the phone may have moved it.
+  // Not under someone's typing (a redraw would break a syllable being composed).
+  async function follow() {
+    const m = meet.m;
+    const typing = () => /^(INPUT|TEXTAREA)$/.test((document.activeElement || {}).tagName || "");
+    if (document.hidden || typing()) return;
+    let got;
+    try {
+      got = await rpc("zephyr.meeting_get", { id: m.id });
+    } catch (error) {
+      if (error && error.code === -32000 && meet.m === m) loadMeeting(); // deleted elsewhere
+      return; // else the next tick, or the reconnect, reads it
+    }
+    if (meet.m !== m || typing() || JSON.stringify(got) === JSON.stringify(m)) return;
+    if (got.phase !== "live") return enter(got);
+    // Only a rung opened elsewhere: "from the start" here stays at the start.
+    if (got.kind === "coding" && (got.rungs || 0) > (m.rungs || 0)) meet.rung = got.rungs;
+    meet.m = got;
+    if (meet.hint && ((meet.hint.src === "ladder" && !got.assist) || (meet.hint.src === "accom" && !got.accom))) closeHint();
+    if (!got.accom) meet.readAid = false;
+    mrender();
+  }
+
   function meetingTick() {
     const m = meet.m;
     if (!m || m.phase !== "live" || $("meeting").hidden) return;
+    follow();
     const s = timeState(m);
     for (const t of meet.times) {
       t.textContent = s.text;

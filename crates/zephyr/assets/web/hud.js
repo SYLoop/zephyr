@@ -565,7 +565,9 @@
     const box = $("pill");
     box.hidden = !p;
     if (!p) return;
-    box.className = p.tone + (p.late ? " late" : "") + (screen.notch ? " split" : "");
+    const split = screen.notch && !below();
+    document.body.classList.toggle("below", below());
+    box.className = p.tone + (p.late ? " late" : "") + (split ? " split" : "");
     const a = el("span", "half");
     a.append(el("span", "tag", p.tag));
     const b = el("span", "half");
@@ -580,7 +582,7 @@
       b.append(bar);
     }
     box.replaceChildren(a, ...(b.childNodes.length ? [b] : []));
-    if (screen.notch) {
+    if (split) {
       a.style.right = "calc(100vw - " + (screen.notch.left - 6) + "px)";
       box.style.width = "100%";
       b.style.left = screen.notch.left + screen.notch.width + 6 + "px";
@@ -658,7 +660,13 @@
   }
 
   // The screen as the core sees it: the menu bar's height, and the notch in the page's points.
-  const screen = { bar: 24, notch: null };
+  // `icons`: where the menu bar's first icon starts, when that is known.
+  const screen = { bar: 24, notch: null, icons: null };
+  // What the pill may take right of the middle (right of a notch) at its longest. Where the icons
+  // come nearer it goes right below the menu bar, whatever it says now, so it never jumps.
+  const ROOM = 200;
+  const ROOM_NOTCH = 270;
+  const below = () => screen.icons !== null && screen.icons < (screen.notch ? screen.notch.left + screen.notch.width + ROOM_NOTCH : window.innerWidth / 2 + ROOM);
   let drawn = "";
 
   function render() {
