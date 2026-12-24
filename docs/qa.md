@@ -175,7 +175,7 @@ listening (M2) the app cannot know which card is meant; the owner taps it in the
 ### Mac HUD tests (not implemented)
 
 The HUD's first version (`hud/`, [hud.md](hud.md)) is checked by hand on the owner's Mac first
-([hud.md, "First-week checks"](hud.md#first-week-checks-on-the-mac-by-hand)); the `hud`
+([hud.md, "Checks"](hud.md#checks-on-the-mac-by-hand)); the `hud`
 workflow only builds it. The automated tests below come once the checks have passed by hand.
 
 The Tauri HUD needs a real macOS session, so these run on a macOS runner (which one is the
@@ -185,7 +185,7 @@ hands-on check in the roadmap's M1 list.
 | Check | How |
 |---|---|
 | Focus is not stolen from Meet | With a browser window standing in for Meet, show the HUD and press Stuck. `NSWorkspace.frontmostApplication` and the AX focused element are unchanged, and a key typed next lands in the browser |
-| Global Stuck (⌥Space) | Post the key with `CGEvent` while the browser is frontmost; the HUD shows the hint and the browser's own text field receives nothing |
+| Global Stuck (⌥⇧Space) | Post the key with `CGEvent` while the browser is frontmost; the HUD shows the hint and the browser's own text field receives nothing |
 | Korean IME in the memo | Switch the input source to 2-Set Korean with the TIS APIs (`TISSelectInputSource`), type key codes into the WKWebView memo, and read back composed syllables (한글, not ㅎㅏㄴ) |
 | Visible in a screen share | Capture the display with ScreenCaptureKit while the HUD is up; the frame contains the HUD. The HUD must be visible to a share: this test fails if it is ever excluded |
 | VoiceOver smoke | With VoiceOver on, the AX tree exposes one Stuck button, the label and the current line, in that order |

@@ -35,6 +35,14 @@ pub const METHODS: &[&str] = &[
     "zephyr.meeting_resume",
 ];
 
+/// The daemon's own steps around sending a follow-up (`attach`, once the owner signed it). Not in
+/// `METHODS`: no client can ask for them.
+pub const MAIL_BEGIN: &str = "mail_begin";
+pub const MAIL_END: &str = "mail_end";
+/// A send still marked `sending` after this long was cut off (the daemon stopped): its outcome is
+/// unknown.
+const MAIL_STALE: i64 = 120;
+
 /// Bad params and rule refusals.
 pub const BAD: i64 = -32602;
 /// No such meeting or note, or the store failed.
@@ -151,6 +159,18 @@ pub struct Wrap {
     /// labelled after a resume relabels its line. Not in the JSON.
     #[serde(default)]
     pub from: Vec<i64>,
+    /// The follow-up as it was last handed to himalaya, if it was (`crate::mail`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mail: Option<Mailed>,
+}
+
+/// What became of the follow-up: `state` is `sending`, `sent` or `unsure` (it did not finish, so
+/// it may have gone). A send that failed leaves nothing here.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct Mailed {
+    pub state: String,
+    pub at: i64,
+    pub to: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -598,6 +618,7 @@ pub fn prefill(m: &Meeting) -> Wrap {
         draft,
         step: 1,
         from,
+        mail: None,
     }
 }
 
@@ -1035,6 +1056,8 @@ pub fn handle_at(store: &Store, method: &str, p: &Value, now: i64) -> Result<Val
             save(store, m)
         }
         "zephyr.meeting_wrap" => meeting_wrap(store, p),
+        MAIL_BEGIN => mail_begin(store, p, now),
+        MAIL_END => mail_end(store, p),
         "zephyr.meeting_delete" => match store.remove_meeting(id_of(p, "id")?).map_err(db)? {
             true => Ok(json!({})),
             false => Err(gone("meeting")),
@@ -1353,6 +1376,65 @@ fn meeting_ladder(store: &Store, p: &Value) -> Result<Value, Refusal> {
     Ok(rung.json(english(&m.lang)))
 }
 
+/// What a signature for a follow-up commits to, as the page computes it: SHA-256 of the
+/// recipient, the subject and the text on lines of their own (the first two hold no line break).
+pub fn mail_digest(d: &Draft) -> [u8; 32] {
+    crate::web::passkey::sha256(format!("{}\n{}\n{}", d.to, d.subject, d.body).as_bytes())
+}
+
+/// The follow-up of ended chat `id`, if it may be sent now: not while it is being sent, nor once
+/// it went. One whose outcome is unknown may be, by a new signature.
+pub fn mailable(store: &Store, id: i64, now: i64) -> Result<Draft, Refusal> {
+    let m = load(store, id)?;
+    let Some(w) = m.wrap.filter(|_| m.phase == "wrap" && m.kind == "chat") else {
+        return Err(bad("only an ended chat has a follow-up"));
+    };
+    match w.mail {
+        Some(s) if s.state == "sent" => Err(bad("it was already sent")),
+        Some(s) if s.state == "sending" && now - s.at < MAIL_STALE => Err(bad("it is being sent")),
+        _ => Ok(w.draft),
+    }
+}
+
+/// Marks the follow-up as being sent, before anything goes, so that two signatures or a restart
+/// never send it twice unasked. `{id, digest}`; the answer is the draft.
+fn mail_begin(store: &Store, p: &Value, now: i64) -> Result<Value, Refusal> {
+    let id = id_of(p, "id")?;
+    let draft = mailable(store, id, now)?;
+    if p["digest"] != data_encoding::HEXLOWER.encode(&mail_digest(&draft)) {
+        return Err(bad("the draft changed; look at it again"));
+    }
+    set_mail(
+        store,
+        id,
+        Some(Mailed {
+            state: "sending".into(),
+            at: now,
+            to: draft.to.clone(),
+        }),
+    )?;
+    Ok(json!(draft))
+}
+
+/// `{id, state: "sent" | "unsure" | "failed"}`: what became of it. The answer is the meeting.
+fn mail_end(store: &Store, p: &Value) -> Result<Value, Refusal> {
+    let id = id_of(p, "id")?;
+    let mail = load(store, id)?.wrap.and_then(|w| w.mail);
+    let mail = mail.filter(|_| p["state"] != "failed").map(|s| Mailed {
+        state: p["state"].as_str().unwrap_or("unsure").into(),
+        ..s
+    });
+    set_mail(store, id, mail)
+}
+
+fn set_mail(store: &Store, id: i64, mail: Option<Mailed>) -> Result<Value, Refusal> {
+    let mut m = load(store, id)?;
+    if let Some(w) = m.wrap.as_mut() {
+        w.mail = mail;
+    }
+    save(store, m)
+}
+
 fn meeting_wrap(store: &Store, p: &Value) -> Result<Value, Refusal> {
     let mut m = load(store, id_of(p, "id")?)?;
     if m.phase != "wrap" {
@@ -1402,7 +1484,9 @@ fn meeting_wrap(store: &Store, p: &Value) -> Result<Value, Refusal> {
         }
         wrap.actions = actions;
     }
-    if !p["draft"].is_null() {
+    // Once it is on its way or went, the draft is the record of what was sent.
+    let gone = (wrap.mail.as_ref()).is_some_and(|s| s.state != "unsure");
+    if !p["draft"].is_null() && !gone {
         let d = &p["draft"];
         if !d.is_object() {
             return Err(bad("draft must be an object"));

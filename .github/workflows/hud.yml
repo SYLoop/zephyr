@@ -1,17 +1,17 @@
 # The desktop HUD (hud/, docs/hud.md), on a PR or a push to any branch that changes it. Its own
 # crate and lock file sit outside the daemon's workspace, so ci.yml never builds Tauri. On GitHub's runners (the repo is public, so they are free; the owner's
 # runners have no Mac):
-#   linux  rustfmt and clippy against WebKitGTK, the code every platform shares
-#   macos  clippy with the macOS panel code, then an unsigned universal "Zephyr HUD.app", zipped as
+#   linux  rustfmt and clippy against WebKitGTK, the code every platform shares, and the tests
+#   macos  clippy and tests with the macOS panel and Secure Enclave code, then an unsigned universal "Zephyr HUD.app", zipped as
 #          the run's artifact `zephyr-hud-macos` (14 days) for the owner to try on the Mac
 # No secrets and read-only: a fork's PR runs it as it is.
 name: hud
 on:
   pull_request:
-    paths: ["hud/**", ".github/workflows/hud.yml"]
+    paths: ["hud/**", "mobile/test/vectors/webauthn.json", ".github/workflows/hud.yml"]
   # Any branch: a HUD branch gets its Mac build before it has a PR.
   push:
-    paths: ["hud/**", ".github/workflows/hud.yml"]
+    paths: ["hud/**", "mobile/test/vectors/webauthn.json", ".github/workflows/hud.yml"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -43,6 +43,7 @@ jobs:
           workspaces: hud
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
   macos:
     runs-on: macos-15
     timeout-minutes: 45
@@ -61,6 +62,7 @@ jobs:
         with:
           workspaces: hud
       - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
       # The CLI only bundles; its version is the tauri crate's.
       - run: npx -y @tauri-apps/cli@2.13.1 build --ci --target universal-apple-darwin --bundles app -- --locked
       - run: |

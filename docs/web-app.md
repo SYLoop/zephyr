@@ -28,7 +28,8 @@ A phone-first app the daemon serves itself, reached over your tailnet through `t
   own story cards for an interview, or a built-in practice problem for a coding test, with notes
   and a short wrap-up after. Hints and answers are only for practice, and say so on screen; real
   mode gives only your own notes (and, if a proctor allowed it, aids that never give answers). No
-  audio, no AI, nothing sent: the follow-up draft is copied or opened in your mail app. A meeting
+  audio, no AI. A coffee chat's follow-up is copied, opened in your mail app, or sent from your
+  server once you confirm it with your passkey ([below](#sending-a-follow-up)). A meeting
   is in English unless you pick Korean; press "Call started" when the call begins and the clock
   counts from then; a coding test can take the real problem's requirement lines instead of a
   built-in problem; an ended meeting can be resumed for 30 minutes. Meetings
@@ -85,6 +86,23 @@ A session lasts 30 days, or 7 days unused. `/web` lists the passkeys and session
 removes a passkey and signs its devices out (from any channel: use it for a lost phone), and
 `/web signout` ends every session. Five failed sign-in attempts in ten minutes close sign-in for
 15 minutes and you are told; devices already signed in keep working.
+
+<a id="sending-a-follow-up"></a>
+**Sending a follow-up.** After a coffee chat, step 3 of the wrap-up has **Send**: it shows who the
+mail goes to, takes your passkey over exactly that recipient, subject and text, and the daemon hands
+it to `himalaya`, once. Nothing goes without the passkey, the agent is not told, and a mail that
+went cannot be sent again from there. When a send does not finish in 45 seconds the screen says it
+may have gone: look in your sent mail first. No copy is saved to a Sent folder (some providers keep
+one themselves); the meeting keeps what was sent.
+
+It uses the mail account the agent has ([Mail](vault-and-cards.md#mail)): himalaya's config
+with an `smtp` part, the password in the vault as a `raw` token allowed for `himalaya`, and the mail
+server in `network.allow`. Then name the sender in `zephyr.toml` and `zephyr restart`:
+
+```toml
+[mail]
+from = "My Name <me@example.org>"
+```
 
 **Notifications.** On the app's Devices screen, "Turn on notifications" subscribes that device
 (on an iPhone, add the app to the Home Screen first: iOS offers notifications only there). You

@@ -82,6 +82,7 @@ entities, hex, a hash) is not caught; a bound host that needs a websocket, a ran
 be used (the request fails, nothing leaks); a remote connector's secret is still in `mcp.json`; and the agent can still *use* a bound token on the hosts you bound. So
 bind a token only to the API it is for, and grant it only to programs you trust with it.
 
+<a id="mail"></a>
 **Mail.** There is no mail channel, but the agent can read and send mail with `himalaya`. Save the
 password as a token (`zephyr vault add token MAIL_PASSWORD`, then `/vault raw MAIL_PASSWORD on`:
 himalaya speaks IMAP, which the proxy cannot swap a stand-in in) and have the agent write
@@ -90,22 +91,17 @@ himalaya speaks IMAP, which the proxy cannot swap a stand-in in) and have the ag
 ```toml
 [accounts.me]
 default = true
-email = "me@example.com"
-backend.type = "imap"
-backend.host = "imap.example.com"
-backend.port = 993
-backend.login = "me@example.com"
-backend.auth.type = "password"
-backend.auth.cmd = "printenv MAIL_PASSWORD"
-message.send.backend.type = "smtp"
-message.send.backend.host = "smtp.example.com"
-message.send.backend.port = 465
-message.send.backend.login = "me@example.com"
-message.send.backend.auth.type = "password"
-message.send.backend.auth.cmd = "printenv MAIL_PASSWORD"
+imap.server = "imaps://imap.example.com:993"
+imap.sasl.plain.username = "me@example.com"
+imap.sasl.plain.password.command = ["printenv", "MAIL_PASSWORD"]
+# or "smtp://smtp.example.com:587" with smtp.starttls = true
+smtp.server = "smtps://smtp.example.com:465"
+smtp.sasl.plain.username = "me@example.com"
+smtp.sasl.plain.password.command = ["printenv", "MAIL_PASSWORD"]
 ```
 
-The first `himalaya` command run with `secrets: ["MAIL_PASSWORD"]` asks you to allow
+Both servers go in `network.allow` (`imap.example.com:993, smtp.example.com:465`), and a message
+needs a `From:` header. The first `himalaya` command run with `secrets: ["MAIL_PASSWORD"]` asks you to allow
 `MAIL_PASSWORD` for `himalaya`.
 
 ## Virtual cards

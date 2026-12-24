@@ -197,6 +197,9 @@ pub enum Signed {
         until: Option<String>,
         current: Option<String>,
     },
+    /// Sending a meeting's follow-up: the digest of its recipient, subject and text
+    /// (`meeting::mail_digest`).
+    Mail { meeting: i64, digest: [u8; 32] },
     /// Taking the agent's desktop over. A signature for a card or a setting is none for this.
     Desktop,
     /// Watching the agent's desktop, looking only: not a takeover's signature, nor it this one's.
@@ -227,6 +230,13 @@ pub fn preimage(s: &Signed, nonce: &[u8; 16]) -> Vec<u8> {
             until,
             current,
         } => json!(["zephyr-web/1", "set", key, value, until, current, nonce]),
+        Signed::Mail { meeting, digest } => json!([
+            "zephyr-web/1",
+            "mail",
+            meeting,
+            HEXLOWER.encode(digest),
+            nonce
+        ]),
         Signed::Desktop => json!(["zephyr-web/1", "desktop", "take", nonce]),
         Signed::Watch => json!(["zephyr-web/1", "desktop", "watch", nonce]),
     };
