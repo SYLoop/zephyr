@@ -65,6 +65,15 @@ jobs:
       - run: cargo test --locked
       # The CLI only bundles; its version is the tauri crate's.
       - run: npx -y @tauri-apps/cli@2.13.1 build --ci --target universal-apple-darwin --bundles app -- --locked
+      # The app on this Mac's screen: the pill is there and the rest shows through.
+      - run: python3 macos/see-through.py "target/universal-apple-darwin/release/bundle/macos/Zephyr HUD.app" "$RUNNER_TEMP/screen"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: zephyr-hud-screen
+          path: ${{ runner.temp }}/screen
+          retention-days: 14
+          if-no-files-found: ignore
       - run: |
           cd "target/universal-apple-darwin/release/bundle/macos"
           ditto -c -k --keepParent "Zephyr HUD.app" "$GITHUB_WORKSPACE/zephyr-hud-macos.zip"
