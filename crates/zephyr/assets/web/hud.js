@@ -265,8 +265,8 @@
 
   function here(m) {
     const all = items(m);
-    ui.at.pos = Math.min(ui.at.pos, Math.max(0, all.length - 1));
-    return all[ui.at.pos];
+    // Only what is shown stops at the last: after a start the steps come later than the place.
+    return all[Math.min(ui.at.pos, all.length - 1)];
   }
 
   // The question being answered: what the owner typed while it was asked (in the app or on the

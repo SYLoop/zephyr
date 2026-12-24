@@ -72,7 +72,14 @@ async function hudPass(browser, server, out) {
     return { pill: seen("pill"), line: seen("line"), card: seen("card"), told: window.told };
   });
   const send = (key, down) => page.evaluate((detail) => window.dispatchEvent(new CustomEvent("zephyr:key", { detail })), { key, down });
-  const settle = () => page.waitForTimeout(120); // an answer over the socket
+  // Every request the page made is answered, and what the answers led to is too.
+  const settle = async () => {
+    for (let quiet = 0, i = 0; quiet < 3; i++) {
+      if (i > 400) throw new Error("a request was never answered");
+      await page.waitForTimeout(25);
+      quiet = (await page.evaluate(() => window.unanswered.size)) ? 0 : quiet + 1;
+    }
+  };
   const tap = async () => { await send("space", true); await page.clock.runFor(60); await send("space", false); await settle(); return look(); };
   const press = async (key) => { await send(key, true); await send(key, false); await settle(); return look(); };
   const hold = async () => { await send("space", true); await page.clock.runFor(400); return look(); };
@@ -103,6 +110,20 @@ async function hudPass(browser, server, out) {
     await page.addInitScript(() => {
       window.told = [];
       window.zephyrHud = { tell: (message) => window.told.push(message) };
+      window.unanswered = new Set();
+      window.WebSocket = class extends WebSocket {
+        constructor(...args) {
+          super(...args);
+          this.addEventListener("message", (frame) => window.unanswered.delete(JSON.parse(frame.data).id));
+          this.addEventListener("close", () => window.unanswered.clear());
+        }
+        send(text) {
+          // A slow answer: the ladder is asked when the check says so.
+          if (sessionStorage.getItem("late") && text.includes("meeting_ladder")) return void (window.late = () => this.send(text));
+          window.unanswered.add(JSON.parse(text).id);
+          super.send(text);
+        }
+      };
     });
     await page.goto(server.origin + "/hud.html");
     await page.locator("#pill").waitFor({ state: "visible", timeout: 10000 }).catch(() => failures.push(label + ": no pill"));
@@ -235,8 +256,12 @@ async function hudPass(browser, server, out) {
     await release();
     v = await wait(6 * 60 + 5);
     eq("too long on one step", v.pill.text, /12 min on this step/);
+    // Started again, with the steps slower than the first look at the meeting.
+    await page.evaluate(() => sessionStorage.setItem("late", "1"));
     await page.reload();
-    await page.locator("#pill").waitFor({ state: "visible" });
+    for (let i = 0; i < 200 && !(await page.evaluate(() => !!window.late)); i++) await page.waitForTimeout(25);
+    await page.clock.runFor(1500);
+    await page.evaluate(() => { sessionStorage.clear(); window.late(); });
     await settle();
     v = await tap();
     eq("a restart keeps the place", v.line.text, "If goal − x is in seen, return both places");
