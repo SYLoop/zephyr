@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Starts "Zephyr HUD.app" on a Mac and looks at the screen (CI, hud.yml): the pill is there, what is
-under the HUD shows through it, and nothing is left when it is hidden. Usage:
+under the HUD shows through it, nothing is left when it is hidden, and the pill is below the menu bar
+when icons fill its middle. Usage:
 see-through.py APP OUT. The app gets the real HUD page from a server here that says "sign in", so the
 pill needs no Zephyr. Writes hud.json, so it is for a machine nobody uses the HUD on."""
 import http.server, json, os, pathlib, struct, subprocess, sys, threading, time
@@ -25,6 +26,22 @@ class Web(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+
+def hide_or_show():
+    """Option+Shift+H, as from the keyboard."""
+    subprocess.run(["osascript", "-e", 'tell application "System Events" to key code 4 using {option down, shift down}'], check=True)
+    time.sleep(3)
+
+
+# A menu bar icon wide enough to reach past the middle, until it is ended. macOS hides one that does
+# not fit beside the front app's menus: on CI's 1024 points about 390 are free.
+WIDE_ICON = """ObjC.import('AppKit')
+const app = $.NSApplication.sharedApplication
+app.setActivationPolicy($.NSApplicationActivationPolicyAccessory)
+const item = $.NSStatusBar.systemStatusBar.statusItemWithLength(300)
+item.button.title = '||||||||||||||||||||||||||||||||||||||||'
+app.run"""
 
 
 def look(name):
@@ -65,6 +82,7 @@ before = look("before")
 points = subprocess.run(["osascript", "-l", "JavaScript", "-e", "ObjC.import('AppKit'); $.NSScreen.screens.objectAtIndex(0).frame.size.width"],
                         check=True, capture_output=True, text=True).stdout
 SCALE = before[0] / float(points)
+icon = None
 app = subprocess.Popen([os.path.join(APP, "Contents/MacOS/zephyr-hud")])
 failures = []
 try:
@@ -82,17 +100,31 @@ try:
     print(f"screen {before[0]}x{before[1]} at {SCALE:g}: pill {pill:.0%}, over the rest {over:.1%}")
     if over > 0.02:
         failures.append(f"the HUD covers what is under it ({over:.0%} of it changed)")
-    # Option+Shift+H, as from the keyboard: the screen is as it was.
-    subprocess.run(["osascript", "-e", 'tell application "System Events" to key code 4 using {option down, shift down}'], check=True)
-    time.sleep(3)
+    # Hidden: the screen is as it was.
+    hide_or_show()
     hidden = look("hidden")
     left = changed(before, hidden, 0.47, 0.53, 4, 20), changed(before, hidden, 0.7, 0.97, 60, 560)
     print(f"hidden: pill {left[0]:.0%}, over the rest {left[1]:.1%}")
     if max(left) > 0.02:
         failures.append("something of the HUD is left when it is hidden")
+    # Icons up to the middle: the pill covers none of them.
+    icon = subprocess.Popen(["osascript", "-l", "JavaScript", "-e", WIDE_ICON])
+    time.sleep(8)
+    crowded = look("crowded")
+    if changed(hidden, crowded, 0.55, 0.64, 4, 20) < 0.05:
+        failures.append("the wide icon did not come up, so the crowded menu bar was not tried")
+    hide_or_show()
+    under = look("under")
+    # Black on a black desktop, only the pill's words may differ.
+    pill = changed(crowded, under, 0.42, 0.7, 2, 22), changed(crowded, under, 0.47, 0.53, 30, 46)
+    print(f"crowded: {pill[0]:.0%} of the icons covered, pill below {pill[1]:.0%}")
+    if pill[0] > 0.02 or pill[1] < 0.1:
+        failures.append("the pill is not below a menu bar full of icons")
     if app.poll() is not None:
         failures.append(f"the app ended by itself ({app.returncode})")
 finally:
     app.terminate()
+    if icon:
+        icon.terminate()
 print("\n".join(failures) or "see-through: ok")
 sys.exit(1 if failures else 0)

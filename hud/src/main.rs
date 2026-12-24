@@ -90,6 +90,8 @@ struct State {
     /// What `Say` last said of each.
     live: Mutex<bool>,
     clicks: Mutex<Option<Place>>,
+    /// The screen as the HUD's page was last told.
+    screen: Mutex<serde_json::Value>,
 }
 
 fn config_dir(app: &AppHandle) -> Option<PathBuf> {
@@ -442,6 +444,18 @@ fn make_hud(app: &AppHandle, server: &Url) -> tauri::Result<()> {
         w.set_ignore_cursor_events(true)?;
     }
     place_hud(app);
+    // An icon more in the menu bar, or a full-screen call without one: the pill finds its place.
+    let app = app.clone();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_secs(3));
+        let main = app.clone();
+        if app
+            .run_on_main_thread(move || tell_screen(&main, false))
+            .is_err()
+        {
+            return;
+        }
+    });
     Ok(())
 }
 
@@ -472,6 +486,51 @@ fn screen_top() -> (f64, Option<(f64, f64)>) {
     (BAR, None)
 }
 
+/// Where the menu bar's icons start on the main screen, in points from its left; `None` when none
+/// is on show, as over a full-screen window. The window list tells places to any app; names and
+/// pictures, which need the owner's permission, are not asked for.
+#[cfg(target_os = "macos")]
+fn first_icon(bar: f64) -> Option<f64> {
+    use objc2_core_foundation::{CFDictionary, CFNumber, CFRetained, CFString, CFType, CGRect};
+    use objc2_core_graphics::{
+        kCGWindowBounds, kCGWindowLayer, CGRectMakeWithDictionaryRepresentation,
+        CGWindowListCopyWindowInfo, CGWindowListOption,
+    };
+    let all = CGWindowListCopyWindowInfo(CGWindowListOption::OptionOnScreenOnly, 0)?;
+    // SAFETY: documented as an array of dictionaries with string keys.
+    let all = unsafe { all.cast_unchecked::<CFDictionary<CFString, CFType>>() };
+    let place = |w: CFRetained<CFDictionary<CFString, CFType>>| {
+        // SAFETY: the system's constants, and a rect it fills in itself.
+        let (layer, bounds) = unsafe { (w.get(kCGWindowLayer)?, w.get(kCGWindowBounds)?) };
+        let layer = layer.downcast_ref::<CFNumber>()?.as_i64()?;
+        let mut at = CGRect::default();
+        let read = unsafe {
+            CGRectMakeWithDictionaryRepresentation(bounds.downcast_ref::<CFDictionary>(), &mut at)
+        };
+        read.then_some((layer, at.origin.x, at.origin.y, at.size.height))
+    };
+    nearest(all.iter().filter_map(place), bar)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn first_icon(_bar: f64) -> Option<f64> {
+    None
+}
+
+/// The leftmost of the menu bar's icons among windows given as (layer, x, y, height). The HUD is on
+/// their layer too, but far taller; a manager's hidden icons are left of the screen.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn nearest(windows: impl Iterator<Item = (i64, f64, f64, f64)>, bar: f64) -> Option<f64> {
+    /// `kCGStatusWindowLevel`
+    const ICONS: i64 = 25;
+    windows
+        .filter(|&(layer, x, y, h)| {
+            layer == ICONS && x >= 0.0 && (0.0..bar).contains(&y) && h <= bar + 8.0
+        })
+        .map(|(_, x, _, _)| x)
+        .reduce(f64::min)
+}
+
 /// Lays the HUD over the top of the main screen and tells its page the screen. On the main thread.
 fn place_hud(app: &AppHandle) {
     let (Some(w), Ok(Some(m))) = (app.get_webview_window(HUD), app.primary_monitor()) else {
@@ -484,13 +543,22 @@ fn place_hud(app: &AppHandle) {
     );
     let _ = w.set_size(LogicalSize::new(size.width, HUD_HEIGHT.min(size.height)));
     let _ = w.set_position(LogicalPosition::new(at.x, at.y));
+    tell_screen(app, true);
+}
+
+/// Tells the HUD's page the screen's top: when it changed, or `always`. On the main thread.
+fn tell_screen(app: &AppHandle, always: bool) {
     let (bar, notch) = screen_top();
     let notch = notch.filter(|(_, width)| *width > 0.0);
     let detail = serde_json::json!({
         "bar": bar,
         "notch": notch.map(|(left, width)| serde_json::json!({"left": left, "width": width})),
+        "icons": first_icon(bar),
     });
-    send(app, HUD, "zephyr:screen", &detail);
+    let before = std::mem::replace(&mut *lock(&app.state::<State>().screen), detail.clone());
+    if always || before != detail {
+        send(app, HUD, "zephyr:screen", &detail);
+    }
 }
 
 /// The web app's ordinary window: made when it is needed, brought to the front when it is there.
@@ -714,6 +782,18 @@ mod tests {
         ] {
             assert_eq!(go(never), Go::No, "{never}");
         }
+    }
+
+    #[test]
+    fn the_icons_start_at_the_leftmost_one_in_the_menu_bar() {
+        let hud = (25, 0.0, 0.0, 640.0);
+        let bar = (24, 0.0, 0.0, 24.0);
+        let hidden = (25, -4000.0, 0.0, 24.0);
+        let popup = (25, 300.0, 40.0, 20.0);
+        let icons = [(25, 900.0, 0.0, 24.0), (25, 838.0, 0.0, 24.0)];
+        let none = [hud, bar, hidden, popup];
+        assert_eq!(nearest(none.into_iter(), 24.0), None);
+        assert_eq!(nearest(none.into_iter().chain(icons), 24.0), Some(838.0));
     }
 
     #[test]

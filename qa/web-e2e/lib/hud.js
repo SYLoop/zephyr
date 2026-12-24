@@ -153,7 +153,15 @@ async function hudPass(browser, server, out) {
     const halves = await page.locator("#pill .half").evaluateAll((all) => all.map((n) => n.getBoundingClientRect()).map((r) => [r.left, r.right, r.top, r.bottom].map(Math.round)));
     eq("clear of the notch", [halves.length, halves[0][1] <= 620, halves[1][0] >= 820, halves.every((h) => h[2] >= 0 && h[3] <= 37)], [2, true, true, true]);
     await shot("notch");
-    await screen({ bar: 24, notch: null });
+    // The menu bar's icons reach the middle: right below the bar, with or without a notch.
+    for (const notch of [{ left: 620, width: 200 }, null]) {
+      await screen({ bar: 24, notch, icons: 838 });
+      const at = await look();
+      eq("clear of the icons", [at.pill.y, at.pill.h, Math.round(at.pill.x + at.pill.w / 2)], [26, 22, 720]);
+    }
+    await shot("below");
+    await screen({ bar: 24, notch: null, icons: 1000 });
+    eq("room enough: in the menu bar", (await look()).pill.y, 1);
     v = await tap();
     eq("a tap", v.line.text, "Your cue card Ask how the new team is going");
     eq("two lines, narrow", v.line.w <= 380 && v.line.h <= 130, true);
@@ -234,6 +242,13 @@ async function hudPass(browser, server, out) {
     v = await tap();
     v = await tap();
     eq("the usual key never opens a hint", (await rpc("get", { id: m.id })).rungs, 0);
+    // The Zephyr window, open beside the HUD all the while.
+    const beside = await newPage(browser, server, { clock: true });
+    await beside.goto(server.origin + "/#meeting/" + m.id);
+    await beside.reload();
+    const step = beside.getByText(/step \d\/5/).first();
+    await step.waitFor();
+    eq("the window before a hint", (await step.innerText()).match(/\d\/5/)[0], "0/5");
     const want = [["line", /^Nudge Work out a four-number example by hand first$/], ["card", /^Which method\? Hash map One pass, O\(n\) .*Two pointers/],
       ["line", /^Make an empty map called seen$/], ["card", /^Skeleton · fill the blanks .*if \? in seen/], ["card", /^Answer .*if goal - x in seen/]];
     for (const [i, [shape, text]] of want.entries()) {
@@ -244,6 +259,9 @@ async function hudPass(browser, server, out) {
     }
     v = await press("help");
     eq("no sixth", (await rpc("get", { id: m.id })).rungs, 5);
+    await beside.clock.runFor(6000);
+    await beside.getByText(/step 5\/5/).first().waitFor({ timeout: 3000 }).catch(() => failures.push(name + ": the window did not follow the HUD's hints"));
+    await beside.context().close();
     v = await tap();
     eq("the step is where it was", [v.line.text, v.pill.text], ["Make an empty map called seen", "Practice · hints on Code 1/5"]);
     await tap();
