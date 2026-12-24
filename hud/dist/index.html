@@ -21,13 +21,12 @@
 <body>
 <h1>Zephyr HUD · first-week checks</h1>
 <ol>
-  <li>Put Meet (or any browser tab) in front, full screen too. The HUD stays above it.</li>
-  <li>Click Meet, then press <b>⌥ ⇧ Space</b>: the count below goes up and Meet keeps the focus (its focus ring, typing in its chat still works).</li>
+  <li>Click another app, then tap <b>⌥ ⇧ Space</b>: the count goes up and that app keeps its caret.</li>
+  <li>Hold <b>⌥ ⇧ Space</b> for a second over a text field: the log says "up after 1000 ms" and no character lands in the field.</li>
+  <li><b>⌥ ⇧ /</b>, <b>⌥ ⇧ M</b> and <b>⌥ ⇧ G</b> over your editor: each shows in the log. A key your editor needs can be changed in hud.json.</li>
   <li>Click into the box below and type Korean (2-Set Korean): 회의 메모 테스트. Every syllable should compose and commit once.</li>
-  <li><b>⌥ ⇧ H</b> hides and shows the HUD. Drag it, quit, start again: it comes back where you left it.</li>
-  <li>Share your screen in Meet: note whether the HUD shows to the others (it is meant to).</li>
 </ol>
-<div id="hint">Stuck presses: <b id="n">0</b></div>
+<div id="hint">Taps: <b id="n">0</b></div>
 <div class="row">
   <span class="pill" id="focus">focus ?</span>
   <span class="pill" id="vis">visible ?</span>
@@ -39,7 +38,18 @@
   const $ = (id) => document.getElementById(id);
   const log = (s) => { const t = new Date().toTimeString().slice(0, 8); $("log").textContent = t + " " + s + "\n" + $("log").textContent; };
   let n = 0;
-  window.addEventListener("zephyr:stuck", () => { n += 1; $("n").textContent = n; log("stuck (document has focus: " + document.hasFocus() + ")"); });
+  // Every key of the HUD, pressed and let go: a tap and a hold tell by the time between.
+  const downs = {};
+  window.addEventListener("zephyr:key", ({ detail: { key, down } }) => {
+    if (down) {
+      if (downs[key]) return; // the system repeats a held key
+      downs[key] = Date.now();
+      if (key === "space") $("n").textContent = n += 1;
+      return log(key + " down (HUD has focus: " + document.hasFocus() + ")");
+    }
+    if (downs[key]) log(key + " up after " + (Date.now() - downs[key]) + " ms");
+    downs[key] = 0;
+  });
   const focus = () => { const f = document.hasFocus(); $("focus").textContent = f ? "HUD has focus" : "focus elsewhere"; $("focus").className = "pill " + (f ? "no" : "ok"); };
   const vis = () => { $("vis").textContent = document.visibilityState; };
   window.addEventListener("focus", () => { focus(); log("HUD took the focus"); });

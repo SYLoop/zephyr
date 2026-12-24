@@ -1192,6 +1192,7 @@
       PHASE: { prep: "준비 중", live: "진행 중", wrap: "정리" },
       TITLE_WORD: { chat: "커피챗", interview: "면접", coding: "코딩테스트" },
       RUNG: ["살짝", "힌트", "답"],
+      CODE_RUNG: ["살짝", "방법", "수도코드", "코드 뼈대", "답"],
       mix: "섞어서",
       labelAssist: "연습 모드 · 답·힌트 켜짐 · 화면을 공유하면 상대도 볼 수 있어요",
       labelAccom: "편의 지원 모드 · 감독관 허락 · 답·힌트 없음",
@@ -1242,6 +1243,7 @@
       qTime: "얼마나 할까요?",
       lengthAria: "길이",
       customMin: "직접 적기 (분)",
+      planAt: "시작 시각 (선택)",
       customMinAria: "길이 (분, 5–240)",
       qCardsChat: (p) => (p ? p + wa(p) + " 할 말" : "할 말"),
       qCardsIv: "내 이야기 카드",
@@ -1255,7 +1257,7 @@
       catIv: { main: "내 이야기" },
       catCode: { main: "내 메모" },
       catSub: { they_ask: "질문: 내 짧은 답, 한 줄로", my_q: "끝에 물어볼 것", promise: "진행 중 맨 위에 고정되고, 끝나면 할 일에 들어가요." },
-      cardPh: { chat: "예: 근황: 이직 후 팀 분위기", interview: "예: 어려웠던 프로젝트: 결제 장애, 3일 만에 복구", coding: "예: 입력이 비면 0부터 확인", they_ask: "예: 왜 우리 회사?: 결제 규모가 커서", my_q: "예: 팀이 요즘 가장 고민하는 것은?", promise: "예: 이력서 보내기" },
+      cardPh: { chat: "예: 근황: 이직 후 팀 분위기", interview: "예: 상황 / 할 일 / 한 일 / 결과", coding: "예: 내 순서: 빈 사전 만들기", they_ask: "예: 왜 우리 회사?: 결제 규모가 커서", my_q: "예: 팀이 요즘 가장 고민하는 것은?", promise: "예: 이력서 보내기" },
       me: "[나]",
       cardAria: (n) => "카드 " + n,
       kwPh: "굵게 볼 말 (선택)",
@@ -1282,8 +1284,8 @@
       realSubCode: "힌트가 꺼지고 남은 시간이 보여요",
       assistSubOn: "끄면 라벨도 사라져요",
       assistSubOff: '켜면 "답·힌트 켜짐"이 화면에 계속 보여요',
-      accomSubIv: "시간, 내 메모, 어디까지 했지, 쉬는 알림. 답·힌트는 없어요.",
-      accomSubCode: "시간, 쉬는 알림, 내 메모, 어디까지 했지, 읽기 도움, 요구사항 체크. 답·힌트는 없어요.",
+      accomSubIv: "시간, 내 메모, 어디까지 했지, 쉬는 알림. 허락받을 때 모두 말하세요. 답·힌트는 없어요.",
+      accomSubCode: "시간, 쉬는 알림, 미리 쓴 내 순서와 메모, 어디까지 했지, 읽기 도움, 요구사항 체크. 감독관에게 이 항목을 모두 허락받으세요. 답·힌트는 없어요.",
       titleField: (t) => "제목 (비우면 「" + t + "」)",
       back: "이전",
       list: "목록",
@@ -1338,7 +1340,7 @@
       recallAccomBasis: "근거: 내 메모와 시계 · 풀이 힌트 없음",
       lastMemo: (t, s) => "마지막 메모 " + t + ": " + s,
       noOwnNotes: "적어 둔 메모는 없어요",
-      recallCode: (title, r) => title + " · 열어 본 힌트 " + r + "/3단계 · ",
+      recallCode: (title, r) => title + " · 열어 본 힌트 " + r + "/5단계 · ",
       passed: " 지남",
       fromNote: (t) => "근거: 내 메모 " + t,
       fromClock: "근거: 시작 시각과 연 단계",
@@ -1363,7 +1365,7 @@
       calmBasis: "막혔을 때 쓰는 말 · AI 없음",
       offLabel: "연습 · 답·힌트 꺼짐",
       offKw: "답·힌트가 꺼져 있어요",
-      ladderLabel: (n, name) => "연습 " + n + "/3 · " + name,
+      ladderLabel: (n, of, name) => "연습 " + n + "/" + of + " · " + name,
       ladderBasisCode: "연습 문제 전용 · 실전에서는 켤 수 없어요",
       ladderBasisIv: "내 이야기 카드로 만듦 · 실전에서는 켤 수 없어요",
       writeStoryFirst: "이야기 카드를 먼저 써 주세요",
@@ -1378,7 +1380,7 @@
       timerOnly: "힌트 꺼짐 · 시간만",
       storyN: (i, n, s) => "내 이야기 " + i + "/" + n + " · " + s,
       noStories: "내 이야기 카드 없음",
-      stepN: (r) => " · 단계 " + r + "/3",
+      stepN: (r) => " · 단계 " + r + "/5",
       island: "힌트 아일랜드",
       stuck: "막혔어",
       endChat: "회의 끝 · 정리",
@@ -1519,7 +1521,7 @@
       timeUsed: "시간",
       usedOfPlan: (a, b) => a + "분 사용 (계획 " + b + "분)",
       hintsOpened: "열어 본 힌트",
-      rungsN: (n) => n + "/3단계",
+      rungsN: (n, of) => n + "/" + of + "단계",
       hints: "답·힌트",
       wasOff: "꺼져 있었어요",
       answerCode: "답 코드",
@@ -1582,6 +1584,7 @@
       PHASE: { prep: "Preparing", live: "Live", wrap: "Wrap-up" },
       TITLE_WORD: { chat: "Coffee chat", interview: "Interview", coding: "Coding test" },
       RUNG: ["Nudge", "Hint", "Answer"],
+      CODE_RUNG: ["Nudge", "Method", "Steps", "Skeleton", "Answer"],
       mix: "Mixed",
       labelAssist: "Practice mode · hints on · shows if you share your screen",
       labelAccom: "Accommodation mode · approved by proctor · no hints or answers",
@@ -1631,6 +1634,7 @@
       qTime: "How long is the call?",
       lengthAria: "Length",
       customMin: "Other (minutes)",
+      planAt: "Starts at (optional)",
       customMinAria: "Length (minutes, 5–240)",
       qCardsChat: (p) => (p ? "What to say with " + p : "What to say"),
       qCardsIv: "My story cards",
@@ -1644,7 +1648,7 @@
       catIv: { main: "My stories" },
       catCode: { main: "My notes" },
       catSub: { they_ask: "Question: your short answer, in one line", my_q: "To ask near the end", promise: "Pinned at the top during the call; they become to-dos after." },
-      cardPh: { chat: "e.g. Catch-up: how's the new team", interview: "e.g. Hard project: payment outage, fixed in 3 days", coding: "e.g. Check the empty input first", they_ask: "e.g. Why us?: your payments scale", my_q: "e.g. What's the team's biggest problem now?", promise: "e.g. Send my resume" },
+      cardPh: { chat: "e.g. Catch-up: how's the new team", interview: "e.g. Situation / task / action / result", coding: "e.g. My step: make an empty map", they_ask: "e.g. Why us?: your payments scale", my_q: "e.g. What's the team's biggest problem now?", promise: "e.g. Send my resume" },
       me: "[Me]",
       cardAria: (n) => "Card " + n,
       kwPh: "Word to bold (optional)",
@@ -1671,8 +1675,8 @@
       realSubCode: "Hints off; the time left shows",
       assistSubOn: "Turning it off removes the label",
       assistSubOff: 'Turn on and "hints on" stays on screen',
-      accomSubIv: "Time, your notes, where-was-I, break reminders. No hints or answers.",
-      accomSubCode: "Time, break reminders, your notes, where-was-I, reading aid, requirement checklist. No hints or answers.",
+      accomSubIv: "Time, your notes, where-was-I, break reminders. Name them all when you ask. No hints or answers.",
+      accomSubCode: "Time, break reminders, your own steps and notes written before, where-was-I, reading aid, requirement checklist. Ask the proctor to approve every one of these. No hints or answers.",
       titleField: (t) => "Title (empty = “" + t + "”)",
       back: "Back",
       list: "List",
@@ -1725,7 +1729,7 @@
       recallAccomBasis: "From your notes and the clock · no solution hints",
       lastMemo: (t, s) => "Last note " + t + ": " + s,
       noOwnNotes: "No notes written",
-      recallCode: (title, r) => title + " · hints opened " + r + "/3 · ",
+      recallCode: (title, r) => title + " · hints opened " + r + "/5 · ",
       passed: "",
       fromNote: (t) => "From your note at " + t,
       fromClock: "From the clock and the steps opened",
@@ -1750,7 +1754,7 @@
       calmBasis: "A steadying line · no AI",
       offLabel: "Practice · hints off",
       offKw: "Hints are off",
-      ladderLabel: (n, name) => "Practice " + n + "/3 · " + name,
+      ladderLabel: (n, of, name) => "Practice " + n + "/" + of + " · " + name,
       ladderBasisCode: "Practice problems only · can't be turned on in real",
       ladderBasisIv: "Made from your story card · can't be turned on in real",
       writeStoryFirst: "Write a story card first",
@@ -1764,7 +1768,7 @@
       timerOnly: "Hints off · time only",
       storyN: (i, n, s) => "My story " + i + "/" + n + " · " + s,
       noStories: "No story cards",
-      stepN: (r) => " · step " + r + "/3",
+      stepN: (r) => " · step " + r + "/5",
       island: "Hint island",
       stuck: "Stuck",
       endChat: "End · wrap up",
@@ -1904,7 +1908,7 @@
       timeUsed: "Time",
       usedOfPlan: (a, b) => a + " min used (planned " + b + ")",
       hintsOpened: "Hints opened",
-      rungsN: (n) => n + " of 3 steps",
+      rungsN: (n, of) => n + " of " + of + " steps",
       hints: "Hints",
       wasOff: "Off",
       answerCode: "Answer code",
@@ -2021,6 +2025,14 @@
   // ---- meeting: small helpers ----
 
   const now = () => Math.floor(Date.now() / 1000);
+  // A unix time as a datetime-local input takes it, in this device's zone.
+  function localTime(unix) {
+    if (!unix) return "";
+    const t = new Date(unix * 1000);
+    const two = (n) => String(n).padStart(2, "0");
+    return t.getFullYear() + "-" + two(t.getMonth() + 1) + "-" + two(t.getDate()) + "T" + two(t.getHours()) + ":" + two(t.getMinutes());
+  }
+
   const hhmm = (unix) => new Date(unix * 1000).toTimeString().slice(0, 5);
 
   // "12월 11일 (금) 오후 5:03" or "Fri, Dec 11, 5:03 PM"; `noTime` leaves the time out.
@@ -2491,7 +2503,7 @@
   function newMeeting() {
     meet.m = null;
     // All sessions so far are in English: the language starts there, asked on the first screen.
-    meet.d = { id: null, kind: null, play: null, title: "", person: "", purpose: "", lang: "en", minutes: 30, cards: [], problem_id: null, hadProblem: false, reqsText: "", reqsEdited: false, created: now() };
+    meet.d = { id: null, kind: null, play: null, title: "", person: "", purpose: "", lang: "en", minutes: 30, planAt: 0, cards: [], problem_id: null, hadProblem: false, reqsText: "", reqsEdited: false, created: now() };
     meet.step = 0;
     meet.nameHint = false;
     meet.confirmDel = false;
@@ -2506,7 +2518,7 @@
   function startDraft(m) {
     const d = {
       id: m.id, kind: m.kind, play: m.play, title: "", person: m.person || "", purpose: m.purpose || "",
-      lang: m.lang || "en", minutes: m.minutes || 30,
+      lang: m.lang || "en", minutes: m.minutes || 30, planAt: m.plan_at || 0,
       cards: (m.cards || []).map(draftCard),
       problem_id: builtIn(m) ? m.problem.id : null, hadProblem: builtIn(m),
       // The lines go back to the daemon only once edited here (a reopened prep keeps them).
@@ -2648,6 +2660,9 @@
       custom.min = "5";
       custom.max = "240";
       sheet.append(field(tx("customMin"), custom));
+      // When it begins, if known: the desktop HUD says so a little before.
+      const when = input("datetime-local", localTime(d.planAt), "", (v) => { d.planAt = v ? Math.floor(new Date(v).getTime() / 1000) || 0 : 0; }, { k: "plan-at" });
+      sheet.append(field(tx("planAt"), when));
     } else if (at === "cards") {
       drawCardsStep(sheet, q, d);
     } else if (at === "start") {
@@ -2888,7 +2903,7 @@
       .map((c, i) => [CAT_ORDER.indexOf(catOf(c)), i, c]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((x) => x[2]);
     const params = {
       title: titleOf(d).slice(0, 80), kind: d.kind, person: d.person.trim(), purpose: d.purpose.trim(),
-      lang: d.lang, minutes: d.minutes,
+      lang: d.lang, minutes: d.minutes, plan_at: d.planAt || 0,
       cards: said.map((c) => {
         const card = { text: c.text.trim(), who: c.who || "me", todo: !!c.todo };
         if (c.tag === "they_ask" || c.tag === "my_q") card.tag = c.tag;
@@ -3059,7 +3074,7 @@
       : [["own", tx("chipThisNote")], ...jumps, ["nextnote", tx("chipNextNote")]];
     if (f.code && f.real) return f.accom ? [["recall", tx("chipRecall")], ["rest", tx("chipRest")]] : [];
     if (f.code && !builtIn(m)) return [["recall", tx("chipRecall")]];
-    if (f.ladder) return [["next", tx(meet.rung === 2 ? "chipNextAnswer" : "chipNextHint")], ...jumps, ["recall", tx("chipRecall")]];
+    if (f.ladder) return [["next", tx(meet.rung === rungMax(m) - 1 ? "chipNextAnswer" : "chipNextHint")], ...jumps, ["recall", tx("chipRecall")]];
     if (f.code) return [["enable", tx("chipEnable")], ["recall", tx("chipRecall")]];
     return [["next", tx("chipStory")], ...jumps, ["recall", tx("chipRecall")]];
   }
@@ -3199,6 +3214,10 @@
     meet.faded = false;
   }
 
+  // A coding problem's ladder has five rungs (`meeting::CODE_RUNGS`), a story card's three.
+  const rungMax = (m) => (m.kind === "coding" ? 5 : 3);
+  const rungNames = (m) => tx(m.kind === "coding" ? "CODE_RUNG" : "RUNG");
+
   async function openRung(rung) {
     const m = meet.m;
     try {
@@ -3213,9 +3232,13 @@
       cur.rungs = Math.max(cur.rungs || 0, meet.rung);
       // Rule 4: the answer rung opens like the others, with no second question.
       const basis = tx(cur.kind === "coding" ? "ladderBasisCode" : "ladderBasisIv");
-      const name = mlang() === "en" ? tx("RUNG")[meet.rung - 1] : got.label || tx("RUNG")[meet.rung - 1];
-      showHint(hint("ladder", tx("ladderLabel", meet.rung, name),
-        { pre: got.pre || "", kw: got.kw || "", post: got.post || "" }, basis, got.code || ""), true);
+      const name = rungNames(cur)[meet.rung - 1];
+      const h = hint("ladder", tx("ladderLabel", meet.rung, rungMax(cur), name),
+        { pre: got.pre || "", kw: got.kw || "", post: got.post || "" }, basis, got.code || "");
+      // Two methods to choose from, or the steps after the one on the line.
+      const steps = (got.steps || []).map((s, i) => i + 1 + ". " + s.pre + s.kw + s.post).slice(1);
+      h.lines = (got.methods || []).map((w) => w.name + " · " + w.cost + " · " + w.why).concat(steps);
+      showHint(h, true);
       meet.chip = "next";
     } catch (error) {
       failed(error, rungRefused(error, meet.m || m));
@@ -3259,7 +3282,7 @@
     syncRung(m);
     if (id === "next" && f.ladder) {
       const open = meet.hint && meet.hint.src === "ladder";
-      openRung(open ? Math.min(3, meet.rung + 1) : Math.max(1, meet.rung));
+      openRung(open ? Math.min(rungMax(m), meet.rung + 1) : Math.max(1, meet.rung));
       return;
     }
     if (id === "nextnote") {
@@ -3425,7 +3448,7 @@
     if (h.src === "ladder") {
       const dots = el("span", "mz-dots");
       dots.setAttribute("aria-hidden", "true");
-      for (const n of [1, 2, 3]) dots.append(el("span", "mz-dot" + (n <= meet.rung ? " on" : "")));
+      for (let n = 1; n <= rungMax(m); n++) dots.append(el("span", "mz-dot" + (n <= meet.rung ? " on" : "")));
       label.append(dots);
     }
     const line = el("p", "mz-line");
@@ -3445,7 +3468,7 @@
   function chipsRow(m, withClose) {
     const row = el("div", "mz-chips");
     for (const [id, label] of chipDefs(m)) {
-      const done = id === "next" && flags(m).ladder && meet.rung >= 3 && meet.hint && meet.hint.src === "ladder";
+      const done = id === "next" && flags(m).ladder && meet.rung >= rungMax(m) && meet.hint && meet.hint.src === "ladder";
       if (done) row.append(...lastRung());
       else row.append(mbtn(label, "mz-cap", () => chip(id), { pressed: meet.chip === id && !!meet.hint, k: "chip-" + id }));
     }
@@ -3962,16 +3985,16 @@
     if (f.practice && p) {
       body.append(el("h3", "", tx("hintSteps")));
       const list = el("ol", "mz-list");
-      tx("RUNG").forEach((name, i) => {
+      rungNames(m).forEach((name, i) => {
         const opened = m.assist && i + 1 <= meet.rung;
         const li = el("li", opened && i + 1 < meet.rung ? "done" : "");
         if (opened && i + 1 === meet.rung) li.setAttribute("aria-current", "step");
         li.append(el("span", "mz-mark", opened && i + 1 < meet.rung ? "✓" : String(i + 1)),
-          el("span", "mz-text", name + " · " + tx(opened ? (i === 2 ? "rungAnswer" : "rungOpened") : m.assist ? "rungNotYet" : "rungOff")));
+          el("span", "mz-text", name + " · " + tx(opened ? (i === rungMax(m) - 1 ? "rungAnswer" : "rungOpened") : m.assist ? "rungNotYet" : "rungOff")));
         list.append(li);
       });
       body.append(list);
-      if (m.assist && meet.rung >= 3) {
+      if (m.assist && meet.rung >= rungMax(m)) {
         const end = el("div", "mz-row");
         end.append(...lastRung());
         body.append(end);
@@ -4478,9 +4501,9 @@
     const took = Math.floor(elapsed(m) / 60); // as the live timer counted it
     const facts = el("ul", "mz-facts");
     const rows = [[tx("timeUsed"), tx("usedOfPlan", took, m.minutes)]];
-    if (f.practice) rows.push([tx("hintsOpened"), tx("rungsN", m.rungs || 0)]);
+    if (f.practice) rows.push([tx("hintsOpened"), tx("rungsN", m.rungs || 0, rungMax(m))]);
     else rows.push([tx("hints"), tx("wasOff")]);
-    if (f.code && f.practice && builtIn(m)) rows.push([tx("answerCode"), tx((m.rungs || 0) >= 3 ? "seen" : "notSeen")]);
+    if (f.code && f.practice && builtIn(m)) rows.push([tx("answerCode"), tx((m.rungs || 0) >= rungMax(m) ? "seen" : "notSeen")]);
     const n = reqCount(m);
     if (f.code && n > 0) rows.push([tx("reqsChecked"), (m.reqs_done || []).length + "/" + n]);
     const marks = (m.notes || []).filter((x) => !(x.text || "").trim()).length;
@@ -4494,7 +4517,7 @@
     if (f.real) sheet.append(el("p", "mz-sub", tx(f.iv ? "realWrapSubIv" : "realWrapSubCode")));
     wrapSummary(sheet, w, tx(f.real ? "oneLine" : "myNotes"));
     if (!w.actions.length) {
-      w.actions.push({ text: f.code && f.practice && (m.rungs || 0) >= 3 ? tx("retryNoHints") : "", due: "", on: true });
+      w.actions.push({ text: f.code && f.practice && (m.rungs || 0) >= rungMax(m) ? tx("retryNoHints") : "", due: "", on: true });
     }
     const next = w.actions[0];
     const ph = f.iv ? (f.real ? "nextOnePhIvReal" : "nextOnePhIv") : f.real ? "nextOnePhCodeReal" : "nextOnePh";
@@ -4575,13 +4598,6 @@
         event.preventDefault();
         if (!event.repeat) press();
       }
-    });
-    // The desktop HUD's global shortcut (hud/, docs/hud.md) presses Stuck from anywhere, the call
-    // keeping the focus: its core dispatches this event, so the page gives the HUD no other way in.
-    window.addEventListener("zephyr:stuck", () => {
-      const m = meet.m;
-      if (!m || m.phase !== "live" || $("meeting").hidden || $("app").hidden || $("sheet").open) return;
-      press();
     });
     setInterval(meetingTick, 5000);
   }

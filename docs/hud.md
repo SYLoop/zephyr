@@ -1,32 +1,58 @@
 # Desktop HUD (M1)
 
-A small window that floats above the call and shows the web app's meeting screen, with a Stuck
-shortcut that works while the call has the focus. It is a Tauri app in `hud/`: a WebView for the
-same meeting screen as the web app (nothing is drawn twice) and a Rust core for what a browser
-tab cannot do. The plan is the meeting-helper design's M1 (owner's choice of Tauri, 2026-12-11).
+What the meeting helper shows over a call or an editor on a Mac: nothing but the mode, where you are
+and the time, until a key asks for the next words. It is a Tauri app in `hud/` with two windows:
 
-## What it does
+- **The HUD**: transparent, as wide as the screen, above the menu bar and a full-screen call, on
+  every Space. It shows the web app's `/hud.html` (`assets/web/hud.js`) and takes neither the focus
+  nor a click. The design is the owner's of 2026-12-24.
+- **Zephyr**: an ordinary window with the web app, to sign in, prepare, keep notes and wrap up. It
+  opens by itself when the HUD needs a sign-in and when a meeting ends, and from the tray menu.
 
-- **A panel, not an app window.** On macOS the window is a non-activating `NSPanel`
-  ([tauri-nspanel](https://github.com/ahkohd/tauri-nspanel)): it floats above other windows and
-  above a full-screen Meet, shows on every Space, has no Dock icon, and showing it or clicking it
-  does not take the focus from the browser. Elsewhere it is an always-on-top window that does not
-  take the focus when it opens.
-- **Stuck from anywhere.** Option+Shift+Space (configurable) presses Stuck in the page, the same
-  as Space in the page itself. Option+Shift+H shows or hides the HUD. Both are global shortcuts
-  (Tauri's plugin). Option+Space was the first default; launchers and assistants take it.
-- **Where you left it.** First start: top centre of the main screen, under the camera. After that,
-  the place and size it was left at (`hud-state.json`).
-- **A probe page.** With no server set, or from the tray menu, the HUD shows a bundled page for the
-  checks below: Stuck presses, where the focus is, a box for Korean input with its
-  composition events, and what the WebView offers for passkeys.
-- **The meeting screen.** With `url` set, the HUD loads the web app at its Meetings screen and
-  reconnects as the web app does. The shortcut reaches it as a DOM event the core dispatches
-  (`zephyr:stuck`, handled in `assets/web/app.js`); the remote page is granted no IPC at all.
-- **Its own key.** The HUD signs in, and confirms approvals and sends, with a key of its own
-  ([below](#signing-in)).
+## The three shapes
 
-Later: a signed and notarized build (now unsigned).
+| Shape | When | What |
+|---|---|---|
+| **Pill**, about 300 × 22 in the middle of the menu bar (split around a notch) | always, while a meeting is live | the mode, where you are, a bar of the time left |
+| **Two lines**, 380 wide right under the camera | a tap of Option+Shift+Space | the next thing to say, or one step of the code; a tap again goes on to the next |
+| **Card**, under the camera on a call, at the right edge over code | while Option+Shift+Space is held | where you are in the call or story; the requirements while reading, all the steps while writing |
+
+A line nobody presses again goes dim after 20 seconds and folds into the pill after a minute; a tap
+brings the same one back. Nothing moves, blinks or makes a sound. The HUD speaks English.
+
+**The keys**, all global (Tauri's plugin). The last three are taken only while a meeting is live, so
+your editor has them the rest of the time:
+
+| Key | Does |
+|---|---|
+| Option+Shift+Space | tap: the line, then the next one. Hold: the card, until you let go |
+| Option+Shift+/ | help, one step deeper each time. In a coding practice with hints on: nudge, two methods, pseudocode, code with blanks, answer. In an interview: words to buy time first, then the hints in practice. On a call: a sentence to ask again |
+| Option+Shift+M | a mark, for a thought to come back to; the pill says when |
+| Option+Shift+G | keeps the card open; the pointer works on it, so requirements can be checked off |
+| Option+Shift+H | hides or shows the HUD |
+
+**What it says unasked** is only what the clock knows, in the pill, for 20 seconds: the last 5 minutes
+(10 in a coding test) with what is still open, 12 minutes on one step, a break every 20 minutes, and
+a planned start 15 minutes before (set **Starts at** in the prep; the first words are a tap away, and
+a second tap starts the meeting).
+
+**The rules are the web app's** (DESIGN §4.27), and the daemon keeps them whatever the HUD asks: hints
+and answers only in practice with hints on, and the pill says so all the while. A real interview shows
+your own notes. A real test with the proctor's approval shows your own steps (the notes you wrote
+before), the stages, the requirements and the clock; ask for every one of these by name. A real test
+without it shows the time left, and no key does anything. Screen sharing shows the HUD as it is.
+
+**Writing for it.** A story card with ` / ` between its parts is shown part by part; four parts are
+named Situation, Task, Action, Result. In a coding test the notes are your steps, in order. Two or
+three words typed as a note while a question is asked (in the Zephyr window or on the phone) stay
+over your answer.
+
+The HUD keeps its place in a meeting (the step, since when) on the Mac; the card on now is the
+daemon's, so the phone and the HUD follow each other within 10 seconds.
+
+Later: a signed and notarized build (now unsigned), and the rest of the design's 42 items: what needs a
+model (syntax, an error explained) or the microphone, numbers of a story, picking a story, a check
+before handing in.
 
 ## Signing in
 
@@ -34,14 +60,14 @@ WKWebView gives an app like this no passkeys, so the HUD is its own, as the phon
 once, then sign in when a session has ended (30 days, or 7 unused):
 
 1. On the server, `zephyr web enrol hud` prints a one-time code (`ABCDE-FGHJK`), good for 10 minutes.
-2. In the HUD, open **Add this device**, type the code and press the button. Touch ID (or the
-   login password) confirms it, and the HUD is signed in.
+2. In the Zephyr window, open **Add this device**, type the code and press the button. Touch ID (or the
+   login password) confirms it, and both windows are signed in.
 3. Later, **Sign in with passkey** and Touch ID.
 
-How it works: `hud/src/page.js` runs before the web app's page and gives it
+How it works: `hud/src/page.js` runs before the web app's page in the Zephyr window and gives it
 `navigator.credentials`, so the page's own sign-in, approvals and sends work unchanged. A request
 leaves the page as a navigation to `zephyr-hud://`, which the core cancels and reads; the core
-signs (`hud/src/key.rs`) and hands the answer back. The core signs only for the server in
+signs (`hud/src/key.rs`) and hands the answer back. The HUD's own window can ask for nothing. The core signs only for the server in
 `hud.json`, only while its page is the one shown, and writes the origin itself, whatever the page
 says. The daemon checks the result like any passkey's.
 
@@ -58,12 +84,14 @@ file and nobody is asked.
 every key optional:
 
 ```json
-{ "url": "https://zephyr.example.ts.net/", "stuck_key": "Alt+Shift+Space", "toggle_key": "Alt+Shift+KeyH" }
+{ "url": "https://zephyr.example.ts.net/", "stuck_key": "Alt+Shift+Space", "toggle_key": "Alt+Shift+KeyH",
+  "help_key": "Alt+Shift+Slash", "mark_key": "Alt+Shift+KeyM", "pin_key": "Alt+Shift+KeyG" }
 ```
 
 `url` must be `https://` (or `http://127.0.0.1`/`localhost` for a local test). Keys use Tauri's
 shortcut names (`Alt` is Option, `Super` is Command). A change counts from the HUD's next start.
-Only the server's own pages load in the HUD: other links open in your browser or mail app.
+Only the server's own pages load in either window: other links open in your browser or mail app.
+Without a `url` there is only the Zephyr window, with a bundled page to try the keys on.
 
 ## Getting a build
 
@@ -73,7 +101,7 @@ artifact `zephyr-hud-macos` on the run's page, kept 14 days. On the Mac:
 
 ```sh
 unzip zephyr-hud-macos.zip && xattr -dr com.apple.quarantine "Zephyr HUD.app"
-open "Zephyr HUD.app"     # the HUD shows the probe page; the tray icon has the menu
+open "Zephyr HUD.app"     # the tray icon has the menu
 ```
 
 The first Option+Shift+Space may ask for nothing; if a shortcut does nothing, check System Settings ›
@@ -83,18 +111,19 @@ workflow lists the packages); build in a container.
 
 ## Checks (on the Mac, by hand)
 
-The design's M1 checks (1), (2) and (4). Each needs a real Mac, so CI cannot do them. Checks 1 to 4
-passed on the owner's Mac on 2026-12-24, over another app; over a real Meet call, 1 and 5 are open.
+Each needs a real Mac, so CI cannot do them. The first HUD window passed focus, hiding, full screen
+and Korean typing on the owner's Mac on 2026-12-24; the three shapes have not been on a Mac yet.
 
 | # | Check | How | Pass |
 |---|---|---|---|
-| 1 | The HUD does not take the focus | Meet in front (also full screen), click into Meet's chat, press Option+Shift+Space | The probe count goes up; Meet's chat keeps the caret; the probe says "focus elsewhere" |
-| 2 | Global shortcut | Same, with another app in front | Count goes up every press, once |
-| 3 | Korean input in the HUD | Click the probe's box, type 회의 메모 테스트 with 2-Set Korean | Every syllable composes and commits once; the candidate window shows above the HUD |
-| 4 | Stays put | Drag and resize, quit from the tray, open again | Same place and size |
-| 5 | Screen share | Share the screen (and the window) in Meet | Write down whether the HUD shows to the others. It is meant to: nothing hides it |
-| 6 | Signing in | Set `url`, start again, add the HUD with a code, then sign out and in | Touch ID asks each time; the Meetings screen opens; `zephyr web` on the server lists the key |
-| 7 | Stuck in a meeting | Start a practice meeting in the HUD, put another app in front, press Option+Shift+Space | The hint shows in the HUD and the other app keeps the focus |
+| 1 | The pill sits in the menu bar | Start a meeting; look with a full-screen Meet too, and at the notch if there is one | It is inside the menu bar and readable. If macOS keeps it out, it goes right below |
+| 2 | A tap and a hold type nothing | Caret in Meet's chat or an editor: tap Option+Shift+Space, then hold it for 2 seconds | The line, then the card while held; no character lands, and the caret stays |
+| 3 | The other keys fit your editor | Option+Shift+/, M and G in your editor with a practice live, then with none | Live: the HUD answers. None: the editor has them back. Else set another in `hud.json` |
+| 4 | Clicks go through | Click the call's buttons under the pill's row and beside a line | They work as if the HUD were not there |
+| 5 | A card kept open | Option+Shift+G in a coding practice, click a requirement, click beside the card | The first is checked off, the second reaches the app below |
+| 6 | Reading at a glance | A real call, 60 cm away | A line is read in one look, and the other side does not notice |
+| 7 | Screen share | Share the screen in Meet | Write down what the others see. Nothing hides the HUD |
+| 8 | Signing in | Sign out and in again in the Zephyr window | Touch ID asks; the HUD comes back by itself within seconds |
 
 If a check fails because Tauri cannot do it, the design's fallback is a small Swift sidecar for
 that part alone (the on-hold MagicW files), not a rewrite.
@@ -102,6 +131,6 @@ that part alone (the on-hold MagicW files), not a rewrite.
 ## Notes
 
 - `macOSPrivateApi` is on (the panel needs it), so the app can never go to the Mac App Store.
-- The HUD is an ordinary window: screen sharing shows it.
+- Nothing hides the HUD from a screen share.
 - The crate is its own workspace with its own `Cargo.lock`, so neither `ci.yml` nor `cargo deny`
   over the daemon covers it; the `hud` workflow runs its checks.

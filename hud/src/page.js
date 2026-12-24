@@ -17,11 +17,31 @@
   };
   const unb64 = (text) => Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0)).buffer;
 
+  const leave = (what, message) => {
+    location.href = "zephyr-hud://" + what + "/?" + encodeURIComponent(JSON.stringify(message));
+  };
   const ask = (request) => new Promise((resolve, reject) => {
     const id = next++;
     waiting.set(id, { resolve, reject });
-    location.href = "zephyr-hud://key/?" + encodeURIComponent(JSON.stringify(Object.assign({ id }, request)));
+    leave("key", Object.assign({ id }, request));
   });
+  // A navigation replaces one that has not left yet, so what is said in one go leaves as one
+  // message, and the next waits until this one is out.
+  let said = null;
+  let busy = false;
+  const speak = () => {
+    busy = !!said;
+    if (!said) return;
+    leave("ui", said);
+    said = null;
+    setTimeout(speak, 100);
+  };
+  const tell = (message) => {
+    said = Object.assign(said || {}, message);
+    if (busy) return;
+    busy = true;
+    setTimeout(speak, 0);
+  };
   const ids = (list) => (list || []).map((c) => b64(c.id));
 
   const credentials = {
@@ -57,6 +77,8 @@
   Object.defineProperty(navigator, "credentials", { value: credentials });
   Object.defineProperty(window, "zephyrHud", {
     value: Object.freeze({
+      // The HUD's own page (hud.js) says what it shows: `src/main.rs`, `Say`.
+      tell,
       answer(id, result, error) {
         const one = waiting.get(id);
         waiting.delete(id);

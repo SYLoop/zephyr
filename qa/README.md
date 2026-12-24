@@ -71,6 +71,8 @@ Chromium of the Playwright `mobile/package.json` pins (this package must pin the
 1. every scenario on a desktop page (1280x860) under Playwright's fake clock: the prep through
    its screens, then the timeline, with the rules checked after every step;
 2. every scenario again on a phone (390x844, touch): Stuck and its hint within the viewport;
+   then the desktop HUD's page (`lib/hud.js`): its three shapes and keys, the clock's notices, and
+   that a real test shows only the time; its screens (`hud-*.png`) stay in `E2E_OUT`;
 3. the press-to-hint latency, real clock: `E2E_PRESSES` (36) presses spread over the scenarios
    that have a Stuck button. If the p95 misses the gate, the whole sample is measured once more
    and the second decides; results.json keeps the first as `latency.first_attempt`.

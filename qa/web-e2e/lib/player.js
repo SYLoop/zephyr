@@ -190,7 +190,7 @@ function judge(s, expect, view, typed) {
   const has = (t) => !!t && text.includes(squash(t));
   if (expect.none) return !h;
   if (expect.calm) return !!h && [T.calmLabel, T.restLabel].includes(squash(h.label));
-  if (expect.rung) return !!h && squash(h.label).startsWith(`Practice ${expect.rung}/3`);
+  if (expect.rung) return !!h && squash(h.label).startsWith(`Practice ${expect.rung}/${s.kind === "coding" ? 5 : 3}`);
   if (expect.text) return has(expect.text);
   if (expect.own_notes) {
     // The owner's own lines in the hint itself: not a ladder rung, not a picker of one section.
