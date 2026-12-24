@@ -7,7 +7,7 @@
 // rewritten with E2E_UPDATE_BASELINE=1), E2E_PRESSES (latency presses in all, default 36).
 const fs = require("fs");
 const path = require("path");
-const { startServer, loadScenarios, launch, newPage, playScenario, slowListPass, phonePass, latencyPass, percentile } = require("./lib");
+const { hudPass, startServer, loadScenarios, launch, newPage, playScenario, slowListPass, phonePass, latencyPass, percentile } = require("./lib");
 
 const OUT = path.resolve(process.env.E2E_OUT || path.join(__dirname, "out"));
 const BASELINE = path.resolve(process.env.E2E_BASELINE || path.join(__dirname, "baseline.json"));
@@ -43,6 +43,10 @@ async function main() {
       results.phone.push(r);
       for (const f of r.failures) results.failures.push(`${s.id} (phone): ${f}`);
     }
+    // The desktop HUD's page; its screens stay in E2E_OUT to look at.
+    const hud = await hudPass(browser, server, OUT);
+    console.log(`  hud: ${hud.length} failures`);
+    for (const f of hud) results.failures.push(`hud ${f}`);
     const slow = await newPage(browser, server);
     for (const f of await slowListPass(slow)) results.failures.push(`slow list: ${f}`);
     await slow.context().close();

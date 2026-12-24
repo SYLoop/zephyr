@@ -4188,6 +4188,8 @@ name = "zephyr-hud"
 version = "0.1.0"
 dependencies = [
  "data-encoding",
+ "objc2",
+ "objc2-app-kit",
  "percent-encoding",
  "ring",
  "serde",

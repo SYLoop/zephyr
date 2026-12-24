@@ -103,6 +103,8 @@ pub struct Meeting {
     pub created: i64,
     pub started: Option<i64>,
     pub ended: Option<i64>,
+    /// When it is planned to begin, if the owner said.
+    pub plan_at: Option<i64>,
     /// When the owner pressed "call started"; the clock counts from it, else from `started`.
     pub call_at: Option<i64>,
     pub assist: bool,
@@ -403,14 +405,27 @@ pub fn problem(id: &str) -> Option<&'static Problem> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Rung {
     pub rung: i64,
+    /// What the screens call it: its place among its ladder's labels.
+    pub label: &'static str,
     pub pre: String,
     pub kw: String,
     pub post: String,
     pub code: String,
+    /// Coding, rung 2: the methods to choose from, the one that fits first.
+    pub methods: Vec<crate::guides::Method>,
+    /// Coding, rung 3: the pseudocode, step by step.
+    pub steps: Vec<crate::guides::Line>,
 }
 
 const RUNG_LABELS: [&str; 3] = ["살짝", "힌트", "답"];
 const RUNG_LABELS_EN: [&str; 3] = ["Nudge", "Hint", "Answer"];
+/// A coding problem's ladder goes in smaller steps: which way, then its steps, then the code with
+/// blanks, then the answer.
+const CODE_LABELS: [&str; 5] = ["살짝", "방법", "수도코드", "코드 뼈대", "답"];
+const CODE_LABELS_EN: [&str; 5] = ["Nudge", "Method", "Steps", "Skeleton", "Answer"];
+/// How many rungs a coding meeting's ladder has, and an interview's.
+pub const CODE_RUNGS: i64 = CODE_LABELS.len() as i64;
+pub const STORY_RUNGS: i64 = RUNG_LABELS.len() as i64;
 
 /// Whether a meeting in `lang` speaks English: every language but `ko` (`mix` included).
 pub fn english(lang: &str) -> bool {
@@ -418,25 +433,49 @@ pub fn english(lang: &str) -> bool {
 }
 
 impl Rung {
-    fn json(&self, en: bool) -> Value {
-        let labels = if en { RUNG_LABELS_EN } else { RUNG_LABELS };
+    fn json(&self) -> Value {
+        let methods: Vec<Value> = (self.methods.iter())
+            .map(|m| json!({"name": m.name, "cost": m.cost, "why": m.why}))
+            .collect();
+        let steps: Vec<Value> = (self.steps.iter())
+            .map(|(pre, kw, post)| json!({"pre": pre, "kw": kw, "post": post}))
+            .collect();
         json!({
-            "rung": self.rung,
-            "label": labels[(self.rung - 1) as usize],
+            "rung": self.rung, "label": self.label,
             "pre": self.pre, "kw": self.kw, "post": self.post, "code": self.code,
+            "methods": methods, "steps": steps,
         })
     }
 }
 
-/// A coding problem's rung `n` (1..=3), in English when `en`.
+/// A coding problem's rung `n` (1..=5), in English when `en`: a nudge, two methods, the
+/// pseudocode, the code with blanks, the answer (`crate::guides` holds the middle ones).
 pub fn problem_rung(p: &Problem, n: i64, en: bool) -> Rung {
-    let (pre, kw, post) = p.words(en).ladder[(n - 1) as usize];
+    let ladder = p.words(en).ladder;
+    let guide = crate::guides::guide(p.id);
+    let words = guide.words(en);
+    let (line, code) = match n {
+        1 => (ladder[0], String::new()),
+        2 => (ladder[1], String::new()),
+        3 => (words.steps[0], String::new()),
+        4 if en => (("Fill the ", "blanks", ""), guide.skeleton(p.code)),
+        4 => (("", "빈칸", "만 채우기"), guide.skeleton(p.code)),
+        _ => (ladder[2], p.code.to_string()),
+    };
+    let labels = if en { CODE_LABELS_EN } else { CODE_LABELS };
     Rung {
         rung: n,
-        pre: pre.into(),
-        kw: kw.into(),
-        post: post.into(),
-        code: if n == 3 { p.code.into() } else { String::new() },
+        label: labels[(n - 1) as usize],
+        pre: line.0.into(),
+        kw: line.1.into(),
+        post: line.2.into(),
+        code,
+        methods: if n == 2 {
+            words.methods.to_vec()
+        } else {
+            vec![]
+        },
+        steps: if n == 3 { words.steps.to_vec() } else { vec![] },
     }
 }
 
@@ -488,12 +527,16 @@ pub fn story_rung(card: &Card, n: i64, en: bool) -> Rung {
             (format!("{label}{before}"), kw, after)
         }
     };
+    let labels = if en { RUNG_LABELS_EN } else { RUNG_LABELS };
     Rung {
         rung: n,
+        label: labels[(n - 1) as usize],
         pre,
         kw,
         post,
         code: String::new(),
+        methods: vec![],
+        steps: vec![],
     }
 }
 
@@ -731,6 +774,7 @@ impl Meeting {
             created: now,
             started: None,
             ended: None,
+            plan_at: None,
             call_at: None,
             assist: false,
             accom: false,
@@ -817,6 +861,7 @@ impl Meeting {
             "person": self.person, "lang": self.lang, "purpose": self.purpose,
             "phase": self.phase, "minutes": self.minutes, "created": self.created,
             "started": self.started, "ended": self.ended, "call_at": self.call_at,
+            "plan_at": self.plan_at,
             "assist": self.assist, "accom": self.accom, "cur": self.cur, "problem": problem,
             "cards": cards, "notes": notes, "reqs_done": self.reqs_done,
             "reqs_custom": reqs_custom, "rungs": self.rungs, "wrap": wrap,
@@ -828,7 +873,7 @@ impl Meeting {
         json!({
             "id": self.id, "title": self.title, "kind": self.kind, "play": self.play,
             "phase": self.phase, "person": self.person, "created": self.created,
-            "started": self.started, "ended": self.ended,
+            "started": self.started, "ended": self.ended, "plan_at": self.plan_at,
         })
     }
 
@@ -1162,6 +1207,14 @@ fn meeting_save(store: &Store, p: &Value, now: i64) -> Result<Value, Refusal> {
     if let Some(n) = minutes {
         m.minutes = n;
     }
+    // `0` takes the time away.
+    match &p["plan_at"] {
+        Value::Null => {}
+        v => match v.as_i64().filter(|t| *t >= 0) {
+            Some(t) => m.plan_at = Some(t).filter(|t| *t > 0),
+            None => return Err(bad("plan_at must be a time")),
+        },
+    }
     if !p["cards"].is_null() {
         apply_cards(&mut m, &p["cards"])?;
     }
@@ -1353,8 +1406,12 @@ fn meeting_ladder(store: &Store, p: &Value) -> Result<Value, Refusal> {
         return Err(bad("assist is off"));
     }
     let n = id_of(p, "rung")?;
-    if !(1..=3).contains(&n) {
-        return Err(bad("rung must be 1, 2 or 3"));
+    let last = match m.kind == "coding" {
+        true => CODE_RUNGS,
+        false => STORY_RUNGS,
+    };
+    if !(1..=last).contains(&n) {
+        return Err(bad(format!("rung must be 1 to {last}")));
     }
     let rung = if m.kind == "coding" {
         let pr =
@@ -1373,7 +1430,7 @@ fn meeting_ladder(store: &Store, p: &Value) -> Result<Value, Refusal> {
         m.rungs = n;
         store.save_meeting(&mut m).map_err(db)?;
     }
-    Ok(rung.json(english(&m.lang)))
+    Ok(rung.json())
 }
 
 /// What a signature for a follow-up commits to, as the page computes it: SHA-256 of the
@@ -1564,8 +1621,15 @@ mod tests {
                     assert!(!kw.is_empty(), "{}", p.id);
                     assert!(!(pre.is_empty() && post.is_empty()), "{}", p.id);
                 }
-                assert!(problem_rung(p, 2, en).code.is_empty());
-                assert!(problem_rung(p, 3, en).code.contains("def "), "{}", p.id);
+                // Nothing of the answer before its rung: the skeleton holds blanks.
+                for n in 1..=3 {
+                    assert!(problem_rung(p, n, en).code.is_empty());
+                }
+                assert_eq!(problem_rung(p, 2, en).methods.len(), 2);
+                assert_eq!(problem_rung(p, 3, en).steps.len(), 5);
+                let bare = problem_rung(p, 4, en).code;
+                assert!(bare.contains(crate::guides::BLANK) && bare.contains("def "));
+                assert_eq!(problem_rung(p, 5, en).code, p.code);
             }
         }
     }
@@ -1807,7 +1871,7 @@ mod tests {
             "no rung before the start"
         );
         call(&s, "start", json!({"id": id})).unwrap();
-        let r = call(&s, "ladder", json!({"id": id, "rung": 3})).unwrap();
+        let r = call(&s, "ladder", json!({"id": id, "rung": 5})).unwrap();
         assert_eq!(r["label"], "Answer");
         assert!(r["code"].as_str().unwrap().contains("seen"));
         // Play is fixed once live, by either method; the same play is no change.
@@ -1822,7 +1886,7 @@ mod tests {
         let m = call(&s, "get", json!({"id": id})).unwrap();
         assert_eq!(
             (&m["play"], &m["assist"], &m["rungs"]),
-            (&json!("practice"), &json!(true), &json!(3))
+            (&json!("practice"), &json!(true), &json!(5))
         );
         // The end turns the switches off and closes the ladder and `set`.
         let m = call(&s, "end", json!({"id": id})).unwrap();

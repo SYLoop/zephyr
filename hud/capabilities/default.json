@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The bundled probe page only. The Zephyr page is remote and gets no IPC: the shortcut reaches it as a DOM event the core dispatches.",
-  "windows": ["hud"],
+  "description": "The bundled probe page only. The Zephyr page is remote and gets no IPC: the keys reach it as DOM events the core dispatches.",
+  "windows": ["app"],
   "permissions": ["core:default"]
 }

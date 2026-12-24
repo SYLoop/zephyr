@@ -172,7 +172,11 @@ async fn the_files_carry_the_security_headers() {
     assert_eq!(h("cache-control"), "no-cache");
     assert_eq!(h("content-type"), "text/html; charset=utf-8");
     let etag = h("etag");
-    assert_eq!(etag, format!("\"{}\"", env!("CARGO_PKG_VERSION")));
+    // Each file's own: a build between two releases must not leave a browser on the old page.
+    assert_eq!(etag.len(), 34, "{etag}");
+    let page = etag;
+    let etag = (gw.get("/app.js").await.headers()["etag"].to_str().unwrap()).to_string();
+    assert_ne!(etag, page);
     assert!(res.text().await.unwrap().contains("/app.js"));
 
     let again = (gw.req(reqwest::Method::GET, "/app.js"))
@@ -4598,10 +4602,40 @@ async fn a_meeting_ladder_gives_each_rung_and_records_the_highest() {
     // English by default, as the meeting is.
     let r2 = ws.meeting("ladder", json!({"id": cid, "rung": 2})).await;
     assert_eq!((&r2["kw"], &r2["code"]), (&json!("stack"), &json!("")));
+    assert_eq!(
+        (&r2["label"], &r2["methods"][0]["name"]),
+        (&json!("Method"), &json!("Stack"))
+    );
     let r3 = ws.meeting("ladder", json!({"id": cid, "rung": 3})).await;
+    assert_eq!(
+        (&r3["steps"][2]["kw"], &r3["code"]),
+        (&json!("push"), &json!(""))
+    );
+    let r4 = ws.meeting("ladder", json!({"id": cid, "rung": 4})).await;
+    assert!(r4["code"].as_str().unwrap().contains("if ____:"), "{r4}");
+    let r5 = ws.meeting("ladder", json!({"id": cid, "rung": 5})).await;
     assert!(
-        r3["code"].as_str().unwrap().contains("def balanced"),
-        "{r3}"
+        r5["code"].as_str().unwrap().contains("def balanced"),
+        "{r5}"
+    );
+    assert_eq!(
+        ws.meeting_err("ladder", json!({"id": cid, "rung": 6}))
+            .await,
+        -32602
+    );
+    // When it is planned for: kept, listed, and taken away with 0.
+    let m = ws
+        .meeting("save", json!({"id": cid, "plan_at": 1_800_000_000}))
+        .await;
+    assert_eq!(m["plan_at"], 1_800_000_000);
+    let list = ws.meeting("list", json!({})).await;
+    assert_eq!(list["meetings"][0]["plan_at"], 1_800_000_000);
+    let m = ws.meeting("save", json!({"id": cid, "plan_at": 0})).await;
+    assert!(m["plan_at"].is_null());
+    assert_eq!(
+        ws.meeting_err("save", json!({"id": cid, "plan_at": "soon"}))
+            .await,
+        -32602
     );
     let m = ws
         .meeting("set", json!({"id": cid, "req": {"index": 2, "on": true}}))
@@ -4616,7 +4650,7 @@ async fn a_meeting_ladder_gives_each_rung_and_records_the_highest() {
     let m = ws
         .meeting("set", json!({"id": cid, "req": {"index": 2, "on": false}}))
         .await;
-    assert_eq!((&m["reqs_done"], &m["rungs"]), (&json!([0]), &json!(3)));
+    assert_eq!((&m["reqs_done"], &m["rungs"]), (&json!([0]), &json!(5)));
     assert_eq!(
         ws.meeting_err("set", json!({"id": cid, "req": {"index": 9}}))
             .await,

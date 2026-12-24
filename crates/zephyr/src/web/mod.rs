@@ -72,6 +72,22 @@ pub(crate) const FILES: &[(&str, &str, &[u8])] = &[
         "text/css; charset=utf-8",
         include_bytes!("../../assets/web/meeting.css"),
     ),
+    // The desktop HUD's own page (hud/, docs/hud.md): a view of the live meeting, drawn over it.
+    (
+        "/hud.html",
+        "text/html; charset=utf-8",
+        include_bytes!("../../assets/web/hud.html"),
+    ),
+    (
+        "/hud.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../../assets/web/hud.js"),
+    ),
+    (
+        "/hud.css",
+        "text/css; charset=utf-8",
+        include_bytes!("../../assets/web/hud.css"),
+    ),
     (
         "/fonts/PretendardVariable.woff2",
         "font/woff2",
@@ -190,8 +206,12 @@ fn embedded(path: &str) -> Option<(&'static str, &'static [u8])> {
     app.or_else(|| NOVNC.iter().find(|f| f.0 == path).map(|f| (JS, f.1)))
 }
 
-/// The files' ETag: they change only with the binary.
-const ETAG: &str = concat!("\"", env!("CARGO_PKG_VERSION"), "\"");
+/// A file's ETag: its own bytes, not the version, so a build between two releases never leaves a
+/// browser on the old page.
+fn etag(bytes: &[u8]) -> String {
+    let hash = passkey::sha256(bytes);
+    format!("\"{}\"", data_encoding::HEXLOWER.encode(&hash[..16]))
+}
 
 /// What the listener and the router share: how many web sockets are open, and a counter that
 /// moves when a `/web` command ends sessions, so open sockets check theirs at once.
@@ -688,17 +708,20 @@ fn file_name(sent: &str) -> String {
 fn file(req: &Request<Incoming>, path: &str) -> Res {
     match embedded(path) {
         Some((kind, bytes)) => {
+            let etag = etag(bytes);
             let fresh = req
                 .headers()
                 .get(header::IF_NONE_MATCH)
-                .is_some_and(|v| v == ETAG);
+                .is_some_and(|v| v.as_bytes() == etag.as_bytes());
             let mut res = match fresh {
                 true => text(StatusCode::NOT_MODIFIED, ""),
                 false => Response::new(Full::new(Bytes::from_static(bytes))),
             };
             let h = res.headers_mut();
             h.insert(header::CONTENT_TYPE, HeaderValue::from_static(kind));
-            h.insert(header::ETAG, HeaderValue::from_static(ETAG));
+            if let Ok(tag) = HeaderValue::from_str(&etag) {
+                h.insert(header::ETAG, tag);
+            }
             res
         }
         None => text(StatusCode::NOT_FOUND, ""),
@@ -1076,6 +1099,16 @@ mod tests {
                 "{method} is closed to the web app"
             );
         }
+        // The desktop HUD's page speaks to the daemon with the same methods.
+        let hud = std::fs::read_to_string(dir.join("hud.js")).unwrap();
+        let called: Vec<String> = hud.split("rpc(\"").skip(1).map(name).collect();
+        assert!(called.len() >= 5, "{called:?}");
+        for method in &called {
+            assert!(
+                crate::attach::WEB_METHODS.contains(&method.as_str()),
+                "{method}"
+            );
+        }
         // The service worker's one call is a route, with the JSON type `admit` asks for.
         let sw = std::fs::read_to_string(dir.join("sw.js")).unwrap();
         assert!(
@@ -1091,7 +1124,7 @@ mod tests {
         // Every script that is served, noVNC's too.
         let app = FILES.iter().filter(|f| f.1 == JS).map(|f| (f.0, f.2));
         let scripts: Vec<_> = app.chain(NOVNC.iter().copied()).collect();
-        assert_eq!(scripts.len(), 2 + NOVNC.len());
+        assert_eq!(scripts.len(), 3 + NOVNC.len());
         for (name, js) in scripts {
             let js = std::str::from_utf8(js).unwrap();
             for banned in [

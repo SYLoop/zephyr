@@ -10,7 +10,7 @@ use crate::meeting::{Card as MeetingCard, Meeting, Note as MeetingNote};
 /// The columns `meeting_row` reads, in its order.
 const MEETING_COLS: &str = "id, title, kind, play, person, lang, purpose, phase, minutes, \
     created, started, ended, assist, accom, cur, problem, reqs_done, rungs, wrap, call_at, \
-    reqs_custom, wrap_note";
+    reqs_custom, wrap_note, plan_at";
 
 /// A `meetings` row read with `MEETING_COLS`, its cards and notes not yet.
 fn meeting_row(r: &rusqlite::Row) -> rusqlite::Result<Meeting> {
@@ -42,10 +42,11 @@ fn meeting_row(r: &rusqlite::Row) -> rusqlite::Result<Meeting> {
         call_at: r.get(19)?,
         reqs_custom: serde_json::from_str(&reqs_custom).unwrap_or_default(),
         wrap_note: r.get(21)?,
+        plan_at: r.get(22)?,
     })
 }
 
-const SCHEMA_VERSION: i64 = 25;
+const SCHEMA_VERSION: i64 = 26;
 
 /// Queued and running tasks allowed at once (DESIGN §4.12); a start past this is refused.
 pub const MAX_OPEN_TASKS: i64 = 64;
@@ -1374,6 +1375,13 @@ impl Store {
                  ALTER TABLE meetings ADD COLUMN wrap_note INTEGER NOT NULL DEFAULT 0;
                  ALTER TABLE meeting_cards ADD COLUMN tag TEXT; -- they_ask|my_q
                  PRAGMA user_version = 25;",
+            )?;
+        }
+        if version < 26 {
+            // When a meeting is planned to begin, for the desktop HUD's start signal.
+            db.execute_batch(
+                "ALTER TABLE meetings ADD COLUMN plan_at INTEGER;
+                 PRAGMA user_version = 26;",
             )?;
         }
         // The messages, posts and payments a run let go, by digest alone, so a second one the
@@ -3345,16 +3353,17 @@ impl Store {
             m.call_at,
             custom,
             m.wrap_note,
+            m.plan_at,
             m.id
         ];
         if m.id == 0 {
             tx.execute(
                 "INSERT INTO meetings(title, kind, play, person, lang, purpose, phase, minutes,
                     created, started, ended, assist, accom, cur, problem, reqs_done, rungs, wrap,
-                    call_at, reqs_custom, wrap_note)
+                    call_at, reqs_custom, wrap_note, plan_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-                    ?17, ?18, ?19, ?20, ?21)",
-                &values[..21],
+                    ?17, ?18, ?19, ?20, ?21, ?22)",
+                &values[..22],
             )?;
             m.id = tx.last_insert_rowid();
         } else {
@@ -3363,8 +3372,8 @@ impl Store {
                     purpose = ?6, phase = ?7, minutes = ?8, created = ?9, started = ?10,
                     ended = ?11, assist = ?12, accom = ?13, cur = ?14, problem = ?15,
                     reqs_done = ?16, rungs = ?17, wrap = ?18, call_at = ?19, reqs_custom = ?20,
-                    wrap_note = ?21
-                 WHERE id = ?22",
+                    wrap_note = ?21, plan_at = ?22
+                 WHERE id = ?23",
                 values,
             )?;
         }
@@ -5755,6 +5764,7 @@ mod tests {
         // Made at any version: every case drops it.
         const LET_THROUGH: &str = "DROP TABLE let_through;";
         const V25: &str = "ALTER TABLE meetings DROP COLUMN call_at; ALTER TABLE meetings DROP COLUMN reqs_custom; ALTER TABLE meetings DROP COLUMN wrap_note; ALTER TABLE meeting_cards DROP COLUMN tag;";
+        const V26: &str = "ALTER TABLE meetings DROP COLUMN plan_at;";
         const V24: &str =
             "DROP TABLE meetings; DROP TABLE meeting_cards; DROP TABLE meeting_notes;";
         const V23: &str =
@@ -5812,9 +5822,13 @@ mod tests {
             let v22 = if version < 22 { V22 } else { "" };
             let v23 = if version < 23 { V23 } else { "" };
             // Before v24 the meeting tables are not there at all, so v25's columns go with them.
-            let (v25, v24) = if version < 24 { ("", V24) } else { (V25, "") };
+            let (v26, v25, v24) = match version {
+                ..24 => ("", "", V24),
+                24 => (V26, V25, ""),
+                _ => (V26, "", ""),
+            };
             db.execute_batch(&format!(
-                "{LET_THROUGH} {v25} {v24} {v23} {v22} {v21} {v20} {v19} {v18} {v17} {v16} {v15} {v14} {undo} PRAGMA user_version = {version};"
+                "{LET_THROUGH} {v26} {v25} {v24} {v23} {v22} {v21} {v20} {v19} {v18} {v17} {v16} {v15} {v14} {undo} PRAGMA user_version = {version};"
             ))
             .unwrap();
             drop(db);

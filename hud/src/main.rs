@@ -1,50 +1,95 @@
-//! Zephyr HUD (M1, docs/hud.md): one small window that stays above the call, shows the web app's
-//! meeting screen (or, with no server set, the bundled probe page for the first-week checks), and
-//! a global Stuck shortcut that works while the call has the focus.
+//! Zephyr HUD (M1, docs/hud.md): what the meeting helper shows over a call or an editor. Two
+//! windows: the HUD itself, a transparent one as wide as the screen that shows the web app's
+//! `/hud.html` (the pill in the menu bar, two lines, a card) and takes neither the focus nor a
+//! click; and an ordinary one for the web app, where the owner signs in, prepares and wraps up.
 //!
-//! On macOS the window is a non-activating panel (tauri-nspanel): it floats over a full-screen
-//! Meet, shows on every Space, and showing it or clicking it does not take the focus from the
-//! browser. The shortcut reaches the page as a DOM event (`zephyr:stuck`) the core dispatches,
-//! so the remote page needs no IPC at all; it is granted none. The page signs in with the HUD's
-//! own key (`key.rs`): `page.js` asks for a signature with a navigation the core cancels.
+//! On macOS the HUD is a non-activating panel (tauri-nspanel) above the menu bar, over a
+//! full-screen call, on every Space. Its keys are global shortcuts the core passes to the page as
+//! DOM events (`zephyr:key`, with the key's press and its release), so the remote page needs no IPC
+//! at all; it is granted none. What a page has to say leaves as a navigation the core cancels
+//! (`page.js`): a signature asked of the HUD's own key (`key.rs`), or what the HUD shows (`Say`).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod key;
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
-use tauri::{AppHandle, Manager, Url, WebviewUrl, WindowEvent};
+use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Url, WebviewUrl, WindowEvent};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
-const LABEL: &str = "hud";
-const WIDTH: f64 = 460.0;
-const HEIGHT: f64 = 340.0;
-/// Option+Space alone is taken by launchers and assistants (Muse on the owner's Mac).
-const STUCK_KEY: &str = "Alt+Shift+Space";
-const TOGGLE_KEY: &str = "Alt+Shift+KeyH";
+/// The HUD's window, and the web app's.
+const HUD: &str = "hud";
+const APP: &str = "app";
+/// As far down as the HUD ever draws: the card beside the code.
+const HUD_HEIGHT: f64 = 640.0;
+/// The menu bar where the system does not say.
+const BAR: f64 = 24.0;
 
-/// `hud.json` in the app's config folder, all optional.
+/// The HUD's keys: what the page calls them, `hud.json`'s name for each and the default. Option
+/// with Space alone is taken by launchers and assistants (Muse on the owner's Mac).
+const KEYS: [(&str, &str, &str); 5] = [
+    ("space", "stuck_key", "Alt+Shift+Space"),
+    ("hide", "toggle_key", "Alt+Shift+KeyH"),
+    ("help", "help_key", "Alt+Shift+Slash"),
+    ("mark", "mark_key", "Alt+Shift+KeyM"),
+    ("pin", "pin_key", "Alt+Shift+KeyG"),
+];
+/// The first two always work; the rest are the owner's editor's again when no meeting is live, and
+/// in a real test without approved aids.
+const ALWAYS: usize = 2;
+
+/// `hud.json` in the app's config folder, all optional: `url`, the web app (`https://<host>/`;
+/// unset: the probe page), and a shortcut for each of `KEYS`.
 #[derive(Deserialize, Default)]
 #[serde(default)]
 struct Config {
-    /// The web app, `https://<host>/`. Unset: the probe page.
     url: Option<String>,
-    /// Stuck, from anywhere. Default Option+Shift+Space.
-    stuck_key: Option<String>,
-    /// Show or hide the HUD. Default Option+Shift+H.
-    toggle_key: Option<String>,
+    #[serde(flatten)]
+    rest: serde_json::Map<String, serde_json::Value>,
 }
 
-/// Where the owner left the window, kept between starts (`hud-state.json`).
-#[derive(Serialize, Deserialize, Clone, Copy)]
+impl Config {
+    fn key(&self, n: usize) -> Shortcut {
+        let (_, name, default) = KEYS[n];
+        (self.rest.get(name).and_then(|v| v.as_str()))
+            .and_then(|text| text.parse().ok())
+            .unwrap_or_else(|| default.parse().expect("default shortcut"))
+    }
+}
+
+/// Where the owner left the web app's window, kept between starts (`hud-state.json`).
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
 struct Place {
     x: f64,
     y: f64,
     w: f64,
     h: f64,
+}
+
+/// What the HUD's page says (`hud.js`, `core`): only what it names, each part optional.
+#[derive(Deserialize, Default, Debug)]
+#[serde(default)]
+struct Say {
+    /// It started, or a minute passed: place the window and tell it the screen.
+    ready: bool,
+    /// Bring the web app's window up: `app`, `signin` or `wrap` (with the meeting's `id`).
+    open: Option<String>,
+    id: Option<i64>,
+    /// Whether a meeting is live that has more than a clock: its keys work.
+    live: Option<bool>,
+    /// The part of the window that takes clicks: a card kept open. `null`: none.
+    clicks: Option<Place>,
+}
+
+#[derive(Default)]
+struct State {
+    /// What `Say` last said of each.
+    live: Mutex<bool>,
+    clicks: Mutex<Option<Place>>,
 }
 
 fn config_dir(app: &AppHandle) -> Option<PathBuf> {
@@ -60,14 +105,23 @@ fn load_config(app: &AppHandle) -> Config {
         .unwrap_or_default()
 }
 
-fn load_place(app: &AppHandle) -> Option<Place> {
-    let s = std::fs::read_to_string(config_dir(app)?.join("hud-state.json")).ok()?;
-    let p: Place = serde_json::from_str(&s).ok()?;
-    (p.w >= 200.0 && p.h >= 120.0).then_some(p)
+fn load_place(app: &AppHandle) -> Place {
+    let read = || {
+        let s = std::fs::read_to_string(config_dir(app)?.join("hud-state.json")).ok()?;
+        let p: Place = serde_json::from_str(&s).ok()?;
+        (p.w >= 400.0 && p.h >= 400.0).then_some(p)
+    };
+    // First start: beside the call, not under it.
+    read().unwrap_or(Place {
+        x: 60.0,
+        y: 80.0,
+        w: 560.0,
+        h: 820.0,
+    })
 }
 
 fn save_place(app: &AppHandle) {
-    let (Some(w), Some(dir)) = (app.get_webview_window(LABEL), config_dir(app)) else {
+    let (Some(w), Some(dir)) = (app.get_webview_window(APP), config_dir(app)) else {
         return;
     };
     let (Ok(pos), Ok(size), Ok(scale)) = (w.outer_position(), w.inner_size(), w.scale_factor())
@@ -87,23 +141,6 @@ fn save_place(app: &AppHandle) {
     }
 }
 
-/// First start: top centre of the main screen, just under the camera.
-fn default_place(app: &AppHandle) -> Place {
-    let (mut x, y) = (200.0, 40.0);
-    if let Ok(Some(m)) = app.primary_monitor() {
-        let scale = m.scale_factor();
-        let size = m.size().to_logical::<f64>(scale);
-        let pos = m.position().to_logical::<f64>(scale);
-        x = pos.x + (size.width - WIDTH) / 2.0;
-    }
-    Place {
-        x,
-        y,
-        w: WIDTH,
-        h: HEIGHT,
-    }
-}
-
 /// The configured server: `https://` anywhere, or plain `http://` on this machine for a test.
 fn server(cfg: &Config) -> Option<Url> {
     let url: Url = cfg.url.as_deref()?.trim().parse().ok()?;
@@ -112,12 +149,14 @@ fn server(cfg: &Config) -> Option<Url> {
     (url.scheme() == "https" || local).then_some(url)
 }
 
-/// The web app at its Meetings screen, or the probe page without a server.
-fn start_url(cfg: &Config) -> WebviewUrl {
-    match server(cfg) {
+/// The web app at its Meetings screen, or at one meeting; the probe page without a server.
+fn app_url(server: Option<&Url>, meeting: Option<i64>) -> WebviewUrl {
+    match server.cloned() {
         Some(mut url) => {
-            if url.fragment().is_none() {
-                url.set_fragment(Some("meeting"));
+            match meeting {
+                Some(id) => url.set_fragment(Some(&format!("meeting/{id}"))),
+                None if url.fragment().is_none() => url.set_fragment(Some("meeting")),
+                None => {}
             }
             WebviewUrl::External(url)
         }
@@ -125,13 +164,23 @@ fn start_url(cfg: &Config) -> WebviewUrl {
     }
 }
 
-/// What the page may do with an address (`Gate::admit`).
+fn hud_url(server: &Url) -> WebviewUrl {
+    let mut url = server.clone();
+    url.set_path("/hud.html");
+    url.set_query(None);
+    url.set_fragment(None);
+    WebviewUrl::External(url)
+}
+
+/// What a page may do with an address (`guard`).
 #[derive(Debug, PartialEq)]
 enum Go {
     /// The server's own pages and the bundled probe page load here.
     Here,
     /// The page asks for a signature.
     Key(String),
+    /// The HUD's page says something (`Say`).
+    Ui(String),
     /// A link elsewhere opens in the owner's browser or mail app.
     Out,
     No,
@@ -141,10 +190,12 @@ fn admit(server: Option<&Url>, to: &Url) -> Go {
     if server.is_some_and(|s| s.origin() == to.origin()) {
         return Go::Here;
     }
-    match to.scheme() {
-        "tauri" | "about" => Go::Here,
-        "zephyr-hud" if to.host_str() == Some("key") => Go::Key(to.query().unwrap_or("").into()),
-        "mailto" | "https" => Go::Out,
+    let query = || to.query().unwrap_or("").to_string();
+    match (to.scheme(), to.host_str()) {
+        ("tauri" | "about", _) => Go::Here,
+        ("zephyr-hud", Some("key")) => Go::Key(query()),
+        ("zephyr-hud", Some("ui")) => Go::Ui(query()),
+        ("mailto" | "https", _) => Go::Out,
         _ => Go::No,
     }
 }
@@ -163,27 +214,42 @@ fn open_outside(url: &Url) {
     }
 }
 
+fn message<T: serde::de::DeserializeOwned>(query: &str) -> Option<T> {
+    let text = percent_encoding::percent_decode_str(query).decode_utf8_lossy();
+    serde_json::from_str(&text).ok()
+}
+
+/// Whether window `label` shows a page of `server` now.
+fn ours(app: &AppHandle, label: &str, server: &Url) -> bool {
+    app.get_webview_window(label)
+        .is_some_and(|w| w.url().is_ok_and(|u| u.origin() == server.origin()))
+}
+
 /// Answers the page's request for a signature, off the main thread: the owner's finger may take
 /// its time. Only for the page of the configured server, as the window shows it now.
-fn sign(app: &AppHandle, keys: Arc<key::Authenticator>, server: &Url, query: &str) {
-    let text = percent_encoding::percent_decode_str(query).decode_utf8_lossy();
-    let Ok(ask) = serde_json::from_str::<key::Ask>(&text) else {
+fn sign(
+    app: &AppHandle,
+    label: &'static str,
+    keys: Arc<key::Authenticator>,
+    server: &Url,
+    query: &str,
+) {
+    let Some(ask) = message::<key::Ask>(query) else {
         return;
     };
     let (app, server) = (app.clone(), server.clone());
     std::thread::spawn(move || {
-        let Some(w) = app.get_webview_window(LABEL) else {
-            return;
-        };
-        let ours = || w.url().is_ok_and(|u| u.origin() == server.origin());
-        let (Some(host), true) = (server.host_str(), ours()) else {
+        let (Some(host), true) = (server.host_str(), ours(&app, label, &server)) else {
             return;
         };
         let (result, error) = match keys.answer(host, &ask) {
             Ok(value) => (value, serde_json::Value::Null),
             Err(why) => (serde_json::Value::Null, why.into()),
         };
-        if ours() {
+        if let Some(w) = app
+            .get_webview_window(label)
+            .filter(|_| ours(&app, label, &server))
+        {
             let _ = w.eval(format!(
                 "window.zephyrHud && window.zephyrHud.answer({}, {result}, {error})",
                 ask.id
@@ -192,12 +258,14 @@ fn sign(app: &AppHandle, keys: Arc<key::Authenticator>, server: &Url, query: &st
     });
 }
 
-/// What every window of the HUD gets: the page's side of the key, and the rule for addresses.
-fn guard(app: &AppHandle, cfg: &Config) -> (String, impl Fn(&Url) -> bool + Send + 'static) {
-    let server = server(cfg);
+/// What each of the two windows gets: the page's side of the key, and the rule for addresses.
+fn guard(
+    app: &AppHandle,
+    label: &'static str,
+    server: Option<Url>,
+) -> (String, impl Fn(&Url) -> bool + Send + 'static) {
     // The key signs for https servers alone, as the daemon requires.
     let origin = (server.as_ref())
-        .filter(|s| s.scheme() == "https")
         .map(|s| s.origin().ascii_serialization())
         .unwrap_or_default();
     let script = include_str!("page.js").replace("__ORIGIN__", &origin);
@@ -206,13 +274,25 @@ fn guard(app: &AppHandle, cfg: &Config) -> (String, impl Fn(&Url) -> bool + Send
     let rule = move |to: &Url| match admit(server.as_ref(), to) {
         Go::Here => true,
         Go::Key(query) => {
-            if let Some(server) = server.as_ref().filter(|s| s.scheme() == "https") {
-                sign(&app, keys.clone(), server, &query);
+            // Only the web app's window signs anything in or off.
+            let https = server.as_ref().filter(|s| s.scheme() == "https");
+            if let Some(server) = https.filter(|_| label == APP) {
+                sign(&app, label, keys.clone(), server, &query);
+            }
+            false
+        }
+        Go::Ui(query) => {
+            if let (HUD, Some(server), Some(say)) = (label, &server, message::<Say>(&query)) {
+                // Not from inside the web view's own callback, which waits for this answer.
+                let (app, server) = (app.clone(), server.clone());
+                std::thread::spawn(move || heard(&app, &server, say));
             }
             false
         }
         Go::Out => {
-            open_outside(to);
+            if label == APP {
+                open_outside(to);
+            }
             false
         }
         Go::No => false,
@@ -220,13 +300,85 @@ fn guard(app: &AppHandle, cfg: &Config) -> (String, impl Fn(&Url) -> bool + Send
     (script, rule)
 }
 
+/// Does what the HUD's page said.
+fn heard(app: &AppHandle, server: &Url, say: Say) {
+    if !ours(app, HUD, server) {
+        return;
+    }
+    if say.ready {
+        let main = app.clone();
+        let _ = app.run_on_main_thread(move || place_hud(&main));
+    }
+    if let Some(open) = &say.open {
+        let meeting = say.id.filter(|_| open == "wrap");
+        let (main, server) = (app.clone(), server.clone());
+        let _ = app.run_on_main_thread(move || open_app(&main, Some(&server), meeting));
+    }
+    if let Some(live) = say.live {
+        let state = app.state::<State>();
+        let changed = std::mem::replace(&mut *lock(&state.live), live) != live;
+        if changed {
+            let main = app.clone();
+            let _ = app.run_on_main_thread(move || meeting_keys(&main, live));
+        }
+        let before = std::mem::replace(&mut *lock(&state.clicks), say.clicks);
+        if before.is_none() && say.clicks.is_some() {
+            follow_pointer(app);
+        }
+    }
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// While a card is kept open: the HUD's window takes clicks when the pointer is on the card, and
+/// lets them through to what is under it everywhere else.
+fn follow_pointer(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let mut takes = false;
+        loop {
+            let card = *lock(&app.state::<State>().clicks);
+            let Some(w) = app.get_webview_window(HUD) else {
+                return;
+            };
+            let on = card.is_some_and(|card| {
+                let (Ok(at), Ok(origin), Ok(scale)) =
+                    (app.cursor_position(), w.outer_position(), w.scale_factor())
+                else {
+                    return false;
+                };
+                let (x, y) = (
+                    (at.x - f64::from(origin.x)) / scale,
+                    (at.y - f64::from(origin.y)) / scale,
+                );
+                within(card, x, y)
+            });
+            if on != takes {
+                takes = on;
+                let _ = w.set_ignore_cursor_events(!on);
+            }
+            if card.is_none() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(40));
+        }
+    });
+}
+
+fn within(p: Place, x: f64, y: f64) -> bool {
+    (p.x..p.x + p.w).contains(&x) && (p.y..p.y + p.h).contains(&y)
+}
+
 #[cfg(target_os = "macos")]
 mod panel {
     use tauri_nspanel::tauri_panel;
+    // Never the key window: the HUD has nothing to type into, and the call keeps its caret.
     tauri_panel! {
         panel!(HudPanel {
             config: {
-                can_become_key_window: true,
+                can_become_key_window: false,
                 can_become_main_window: false,
                 is_floating_panel: true
             }
@@ -234,43 +386,48 @@ mod panel {
     }
 }
 
-#[cfg(target_os = "macos")]
-fn make_window(app: &AppHandle, cfg: &Config, p: Place) -> tauri::Result<()> {
-    use tauri::{LogicalPosition, LogicalSize};
-    use tauri_nspanel::{CollectionBehavior, PanelBuilder, PanelLevel, StyleMask};
-    let (script, rule) = guard(app, cfg);
-    let panel = PanelBuilder::<_, panel::HudPanel>::new(app, LABEL)
-        .url(start_url(cfg))
-        .title("Zephyr")
-        .position(tauri::Position::Logical(LogicalPosition::new(p.x, p.y)))
-        .size(tauri::Size::Logical(LogicalSize::new(p.w, p.h)))
-        .min_size(tauri::Size::Logical(LogicalSize::new(280.0, 160.0)))
-        .level(PanelLevel::Floating)
-        .floating(true)
-        .hides_on_deactivate(false)
-        .has_shadow(true)
-        .resizable(true)
-        .add_style_mask(StyleMask::empty().nonactivating_panel().utility_window())
-        .collection_behavior(
-            CollectionBehavior::new()
-                .can_join_all_spaces()
-                .full_screen_auxiliary(),
-        )
-        .no_activate(true)
-        .with_window(move |w| w.initialization_script(script).on_navigation(rule))
-        .build()?;
-    panel.show();
-    Ok(())
-}
-
-#[cfg(not(target_os = "macos"))]
-fn make_window(app: &AppHandle, cfg: &Config, p: Place) -> tauri::Result<()> {
-    let (script, rule) = guard(app, cfg);
-    tauri::WebviewWindowBuilder::new(app, LABEL, start_url(cfg))
-        .title("Zephyr")
-        .position(p.x, p.y)
-        .inner_size(p.w, p.h)
-        .min_inner_size(280.0, 160.0)
+/// The HUD's window: transparent, above everything, deaf to the pointer.
+fn make_hud(app: &AppHandle, server: &Url) -> tauri::Result<()> {
+    let (script, rule) = guard(app, HUD, Some(server.clone()));
+    let url = hud_url(server);
+    let size = LogicalSize::new(1200.0, HUD_HEIGHT);
+    #[cfg(target_os = "macos")]
+    {
+        use tauri_nspanel::{CollectionBehavior, PanelBuilder, PanelLevel, StyleMask};
+        let panel = PanelBuilder::<_, panel::HudPanel>::new(app, HUD)
+            .url(url)
+            .title("Zephyr HUD")
+            .size(tauri::Size::Logical(size))
+            // One above the menu bar, whose middle holds the pill.
+            .level(PanelLevel::Status)
+            .floating(true)
+            .hides_on_deactivate(false)
+            .has_shadow(false)
+            .transparent(true)
+            .add_style_mask(StyleMask::empty().nonactivating_panel())
+            .collection_behavior(
+                CollectionBehavior::new()
+                    .can_join_all_spaces()
+                    .stationary()
+                    .ignores_cycle()
+                    .full_screen_auxiliary(),
+            )
+            .no_activate(true)
+            .with_window(move |w| {
+                w.decorations(false)
+                    .accept_first_mouse(true)
+                    .initialization_script(script)
+                    .on_navigation(rule)
+            })
+            .build()?;
+        panel.show();
+    }
+    #[cfg(not(target_os = "macos"))]
+    tauri::WebviewWindowBuilder::new(app, HUD, url)
+        .title("Zephyr HUD")
+        .inner_size(size.width, size.height)
+        .decorations(false)
+        .transparent(true)
         .always_on_top(true)
         .visible_on_all_workspaces(true)
         .skip_taskbar(true)
@@ -278,52 +435,133 @@ fn make_window(app: &AppHandle, cfg: &Config, p: Place) -> tauri::Result<()> {
         .initialization_script(script)
         .on_navigation(rule)
         .build()?;
+    if let Some(w) = app.get_webview_window(HUD) {
+        w.set_ignore_cursor_events(true)?;
+    }
+    place_hud(app);
     Ok(())
 }
 
-fn toggle(app: &AppHandle) {
-    let Some(w) = app.get_webview_window(LABEL) else {
+/// The menu bar's height on the main screen, and the notch's left edge and width, in points.
+#[cfg(target_os = "macos")]
+fn screen_top() -> (f64, Option<(f64, f64)>) {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::NSScreen;
+    let Some(screen) =
+        MainThreadMarker::new().and_then(|main| NSScreen::screens(main).firstObject())
+    else {
+        return (BAR, None);
+    };
+    let (all, free) = (screen.frame(), screen.visibleFrame());
+    let bar = (all.origin.y + all.size.height) - (free.origin.y + free.size.height);
+    let notch = (screen.safeAreaInsets().top > 0.0).then(|| {
+        let left = screen.auxiliaryTopLeftArea();
+        let right = screen.auxiliaryTopRightArea();
+        let from = left.origin.x + left.size.width;
+        (from - all.origin.x, right.origin.x - from)
+    });
+    // A menu bar that hides itself leaves no room of its own: the pill keeps the usual height.
+    (if bar > 0.0 { bar } else { BAR }, notch)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn screen_top() -> (f64, Option<(f64, f64)>) {
+    (BAR, None)
+}
+
+/// Lays the HUD over the top of the main screen and tells its page the screen. On the main thread.
+fn place_hud(app: &AppHandle) {
+    let (Some(w), Ok(Some(m))) = (app.get_webview_window(HUD), app.primary_monitor()) else {
         return;
     };
-    #[cfg(target_os = "macos")]
-    {
-        use tauri_nspanel::ManagerExt;
-        if let Ok(panel) = app.get_webview_panel(LABEL) {
-            if panel.is_visible() {
-                panel.hide();
-            } else {
-                panel.show();
+    let scale = m.scale_factor();
+    let (at, size) = (
+        m.position().to_logical::<f64>(scale),
+        m.size().to_logical::<f64>(scale),
+    );
+    let _ = w.set_size(LogicalSize::new(size.width, HUD_HEIGHT.min(size.height)));
+    let _ = w.set_position(LogicalPosition::new(at.x, at.y));
+    let (bar, notch) = screen_top();
+    let notch = notch.filter(|(_, width)| *width > 0.0);
+    let detail = serde_json::json!({
+        "bar": bar,
+        "notch": notch.map(|(left, width)| serde_json::json!({"left": left, "width": width})),
+    });
+    send(app, HUD, "zephyr:screen", &detail);
+}
+
+/// The web app's ordinary window: made when it is needed, brought to the front when it is there.
+fn open_app(app: &AppHandle, server: Option<&Url>, meeting: Option<i64>) {
+    if let Some(w) = app.get_webview_window(APP) {
+        // The meeting that ended may have ended right here: the page is left as it is.
+        let _ = w.show();
+        let _ = w.set_focus();
+        return;
+    }
+    let p = load_place(app);
+    let (script, rule) = guard(app, APP, server.cloned());
+    let made = tauri::WebviewWindowBuilder::new(app, APP, app_url(server, meeting))
+        .title("Zephyr")
+        .position(p.x, p.y)
+        .inner_size(p.w, p.h)
+        .min_inner_size(400.0, 400.0)
+        .initialization_script(script)
+        .on_navigation(rule)
+        .build();
+    match made {
+        Ok(w) => {
+            let _ = w.set_focus();
+        }
+        Err(e) => eprintln!("zephyr hud: the window did not open: {e}"),
+    }
+}
+
+/// A DOM event for window `label`'s page.
+fn send(app: &AppHandle, label: &str, name: &str, detail: &serde_json::Value) {
+    if let Some(w) = app.get_webview_window(label) {
+        let _ = w.eval(format!(
+            "window.dispatchEvent(new CustomEvent('{name}', {{ detail: {detail} }}))"
+        ));
+    }
+}
+
+/// Key `n` of `KEYS` went down or up. The probe page counts them in the other window.
+fn press(app: &AppHandle, n: usize, down: bool) {
+    let detail = serde_json::json!({"key": KEYS[n].0, "down": down});
+    for label in [HUD, APP] {
+        send(app, label, "zephyr:key", &detail);
+    }
+}
+
+/// Takes key `n` for the HUD. One another app holds is said, not fatal: the others still work.
+fn take_key(app: &AppHandle, cfg: &Config, n: usize) {
+    let taken = app
+        .global_shortcut()
+        .on_shortcut(cfg.key(n), move |app, _, e| {
+            press(app, n, e.state() == ShortcutState::Pressed);
+        });
+    if let Err(e) = taken {
+        eprintln!("zephyr hud: {} is not ours: {e}", KEYS[n].1);
+    }
+}
+
+/// The keys only a live meeting needs, taken as it starts and given back as it ends.
+fn meeting_keys(app: &AppHandle, live: bool) {
+    let cfg = load_config(app);
+    for n in ALWAYS..KEYS.len() {
+        match live {
+            true => take_key(app, &cfg, n),
+            false => {
+                let _ = app.global_shortcut().unregister(cfg.key(n));
             }
-            return;
         }
     }
-    if w.is_visible().unwrap_or(false) {
-        let _ = w.hide();
-    } else {
-        let _ = w.show();
-    }
-}
-
-/// Stuck from anywhere: the page's own Stuck, as the Space key would press it. The HUD comes
-/// back if it was hidden, without taking the focus.
-fn stuck(app: &AppHandle) {
-    let Some(w) = app.get_webview_window(LABEL) else {
-        return;
-    };
-    if !w.is_visible().unwrap_or(true) {
-        toggle(app);
-    }
-    let _ = w.eval("window.dispatchEvent(new CustomEvent('zephyr:stuck'))");
-}
-
-fn shortcut(text: Option<&str>, default: &str) -> Shortcut {
-    text.and_then(|t| t.parse().ok())
-        .unwrap_or_else(|| default.parse().expect("default shortcut"))
 }
 
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .manage(State::default())
         .setup(|app| {
             #[cfg(target_os = "macos")]
             {
@@ -332,45 +570,43 @@ fn main() {
                 app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             }
             let handle = app.handle().clone();
+            // Read once: a change of hud.json counts from the next start.
             let cfg = load_config(&handle);
-            let place = load_place(&handle).unwrap_or_else(|| default_place(&handle));
-            make_window(&handle, &cfg, place)?;
-            // The server is fixed while the HUD runs: a change of hud.json counts from the next start.
-            let home = start_url(&cfg);
+            let server = server(&cfg);
+            match &server {
+                Some(server) => make_hud(&handle, server)?,
+                // Nothing to show yet: the probe page, with every key, to try them on this Mac.
+                None => open_app(&handle, None, None),
+            }
+            let keys = if server.is_some() { ALWAYS } else { KEYS.len() };
+            for n in 0..keys {
+                take_key(&handle, &cfg, n);
+            }
 
-            let stuck_key = shortcut(cfg.stuck_key.as_deref(), STUCK_KEY);
-            let toggle_key = shortcut(cfg.toggle_key.as_deref(), TOGGLE_KEY);
-            let gs = handle.global_shortcut();
-            gs.on_shortcut(stuck_key, |app, _, e| {
-                if e.state() == ShortcutState::Pressed {
-                    stuck(app);
-                }
-            })?;
-            gs.on_shortcut(toggle_key, |app, _, e| {
-                if e.state() == ShortcutState::Pressed {
-                    toggle(app);
-                }
-            })?;
-
-            let show = MenuItem::with_id(app, "toggle", "Show or hide (⌥⇧H)", true, None::<&str>)?;
+            let open = MenuItem::with_id(app, "open", "Open Zephyr", true, None::<&str>)?;
+            let hide = MenuItem::with_id(app, "hide", "Show or hide the HUD", true, None::<&str>)?;
             let probe = MenuItem::with_id(app, "probe", "Probe page", true, None::<&str>)?;
-            let web = MenuItem::with_id(
-                app,
-                "web",
-                "Zephyr page",
-                server(&cfg).is_some(),
-                None::<&str>,
-            )?;
             let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show, &probe, &web, &quit])?;
+            let menu = Menu::with_items(app, &[&open, &hide, &probe, &quit])?;
             let mut tray = TrayIconBuilder::new().menu(&menu).tooltip("Zephyr HUD");
             if let Some(icon) = app.default_window_icon() {
                 tray = tray.icon(icon.clone());
             }
             tray.on_menu_event(move |app, e| match e.id().as_ref() {
-                "toggle" => toggle(app),
-                "probe" => navigate(app, WebviewUrl::App("index.html".into())),
-                "web" => navigate(app, home.clone()),
+                "open" => {
+                    // Back from the probe page, if that is what it shows.
+                    if let Some(server) = &server {
+                        if !ours(app, APP, server) {
+                            show(app, app_url(Some(server), None));
+                        }
+                    }
+                    open_app(app, server.as_ref(), None)
+                }
+                "hide" => press(app, 1, true),
+                "probe" => {
+                    open_app(app, server.as_ref(), None);
+                    show(app, app_url(None, None));
+                }
                 "quit" => {
                     save_place(app);
                     app.exit(0)
@@ -381,7 +617,7 @@ fn main() {
             Ok(())
         })
         .on_window_event(|w, e| {
-            if matches!(e, WindowEvent::Moved(_) | WindowEvent::Resized(_)) {
+            if w.label() == APP && matches!(e, WindowEvent::Moved(_) | WindowEvent::Resized(_)) {
                 save_place(w.app_handle());
             }
         })
@@ -389,8 +625,9 @@ fn main() {
         .expect("zephyr hud");
 }
 
-fn navigate(app: &AppHandle, url: WebviewUrl) {
-    let Some(w) = app.get_webview_window(LABEL) else {
+/// Loads `url` in the web app's window, if it is open.
+fn show(app: &AppHandle, url: WebviewUrl) {
+    let Some(w) = app.get_webview_window(APP) else {
         return;
     };
     let target = match url {
@@ -413,35 +650,45 @@ mod tests {
 
     #[test]
     fn the_default_shortcuts_parse_and_differ() {
-        let stuck: Shortcut = STUCK_KEY.parse().unwrap();
-        let toggle: Shortcut = TOGGLE_KEY.parse().unwrap();
-        assert_ne!(stuck, toggle);
-        let space = "Alt+Space".parse().unwrap();
-        assert_ne!(stuck, space, "Option+Space is other apps'");
-        assert_eq!(shortcut(None, STUCK_KEY), stuck);
-        assert_eq!(shortcut(Some("Alt+Space"), STUCK_KEY), space);
-        assert_eq!(shortcut(Some("no such key"), STUCK_KEY), stuck);
+        let cfg = Config::default();
+        let keys: Vec<Shortcut> = (0..KEYS.len()).map(|n| cfg.key(n)).collect();
+        for (i, a) in keys.iter().enumerate() {
+            assert!(keys.iter().skip(i + 1).all(|b| a != b), "{:?}", KEYS[i]);
+        }
+        let space: Shortcut = "Alt+Space".parse().unwrap();
+        assert!(!keys.contains(&space), "Option+Space is other apps'");
+        // The owner's own, and a misspelt one, which leaves the default.
+        let cfg = config(r#"{"stuck_key": "Alt+Space", "mark_key": "no such key"}"#);
+        assert_eq!((cfg.key(0), cfg.key(3)), (space, keys[3]));
     }
 
     #[test]
     fn the_server_opens_at_its_meetings_and_anything_else_is_the_probe_page() {
-        let opens = |url: &str| match start_url(&config(&format!(r#"{{"url": "{url}"}}"#))) {
+        let at = |url: &str| server(&config(&format!(r#"{{"url": "{url}"}}"#)));
+        let opens = |url: &str, id| match app_url(at(url).as_ref(), id) {
             WebviewUrl::External(u) => u.to_string(),
             _ => "probe".into(),
         };
-        assert_eq!(opens("https://z.ts.net/"), "https://z.ts.net/#meeting");
         assert_eq!(
-            opens("https://z.ts.net/#held/3"),
-            "https://z.ts.net/#held/3"
+            opens("https://z.ts.net/", None),
+            "https://z.ts.net/#meeting"
         );
         assert_eq!(
-            opens("http://localhost:8080"),
+            opens("https://z.ts.net/", Some(4)),
+            "https://z.ts.net/#meeting/4"
+        );
+        assert_eq!(
+            opens("http://localhost:8080", None),
             "http://localhost:8080/#meeting"
         );
         for other in ["http://z.ts.net/", "file:///etc/passwd", "z.ts.net", ""] {
-            assert_eq!(opens(other), "probe", "{other}");
+            assert_eq!(opens(other, None), "probe", "{other}");
         }
-        assert!(matches!(start_url(&config("{}")), WebviewUrl::App(_)));
+        assert!(server(&config("{}")).is_none());
+        let WebviewUrl::External(hud) = hud_url(&at("https://z.ts.net/x?y#z").unwrap()) else {
+            panic!("the HUD is the server's page");
+        };
+        assert_eq!(hud.as_str(), "https://z.ts.net/hud.html");
     }
 
     #[test]
@@ -451,6 +698,7 @@ mod tests {
         assert_eq!(go("https://z.ts.net/#meeting/4"), Go::Here);
         assert_eq!(go("tauri://localhost/index.html"), Go::Here);
         assert_eq!(go("zephyr-hud://key/?%7B%7D"), Go::Key("%7B%7D".into()));
+        assert_eq!(go("zephyr-hud://ui/?%7B%7D"), Go::Ui("%7B%7D".into()));
         // Another port of the same name is another app (the tailnet serves several).
         assert_eq!(go("https://z.ts.net:8449/"), Go::Out);
         assert_eq!(go("https://evil.example/"), Go::Out);
@@ -463,5 +711,23 @@ mod tests {
         ] {
             assert_eq!(go(never), Go::No, "{never}");
         }
+    }
+
+    #[test]
+    fn what_the_page_says_is_read_part_by_part() {
+        let say = |json: &str| {
+            let sent =
+                percent_encoding::utf8_percent_encode(json, percent_encoding::NON_ALPHANUMERIC);
+            message::<Say>(&sent.to_string())
+        };
+        assert!(say(r#"{"ready": true}"#).is_some_and(|s| s.ready && s.live.is_none()));
+        let s = say(r#"{"clicks": {"x": 10, "y": 20, "w": 30, "h": 40}, "live": true}"#).unwrap();
+        let card = s.clicks.unwrap();
+        assert!(within(card, 10.0, 20.0) && within(card, 39.0, 59.0));
+        assert!(!within(card, 40.0, 30.0) && !within(card, 9.0, 30.0));
+        assert!(say(r#"{"clicks": null, "live": false}"#).is_some_and(|s| s.clicks.is_none()));
+        let s = say(r#"{"open": "wrap", "id": 7}"#).unwrap();
+        assert_eq!((s.open.as_deref(), s.id), (Some("wrap"), Some(7)));
+        assert!(say("not json").is_none());
     }
 }
