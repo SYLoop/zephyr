@@ -414,7 +414,10 @@ fn make_hud(app: &AppHandle, server: &Url) -> tauri::Result<()> {
             )
             .no_activate(true)
             .with_window(move |w| {
+                // The panel's own `transparent` clears the window alone; the web view over it paints
+                // white unless it is told too.
                 w.decorations(false)
+                    .transparent(true)
                     .accept_first_mouse(true)
                     .initialization_script(script)
                     .on_navigation(rule)

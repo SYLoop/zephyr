@@ -111,8 +111,11 @@ workflow lists the packages); build in a container.
 
 ## Checks (on the Mac, by hand)
 
-Each needs a real Mac, so CI cannot do them. The first HUD window passed focus, hiding, full screen
-and Korean typing on the owner's Mac on 2026-12-24; the three shapes have not been on a Mac yet.
+Each needs the owner's Mac and eyes. The first HUD window passed focus, hiding, full screen
+and Korean typing on the owner's Mac on 2026-12-24; of the three shapes only the pill has been on a
+Mac. The `hud` workflow looks at a Mac's screen itself (`hud/macos/see-through.py`): the pill in the
+menu bar, everything else showing through, nothing left when hidden. Its screenshots are the run's
+artifact `zephyr-hud-screen`.
 
 | # | Check | How | Pass |
 |---|---|---|---|
