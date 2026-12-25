@@ -1,21 +1,58 @@
 #!/usr/bin/env python3
 """Starts "Zephyr HUD.app" on a Mac and looks at the screen (CI, hud.yml): the pill is right below the
 menu bar and covers none of it, what is under the HUD shows through, nothing is left when it is
-hidden, and over a full-screen window the pill is at the very top. Usage: see-through.py APP OUT.
+hidden, and over a full-screen window the pill is at the very top. Then that the HUD can be typed into
+over that window, that the keys 1 to 9 reach it, and that the window gets the keyboard back. Usage: see-through.py APP OUT.
 The app gets the real HUD page from a server here that says "sign in", so the pill needs no Zephyr.
 Writes hud.json and the app's defaults, so it is for a machine nobody uses the HUD on."""
-import http.server, json, os, pathlib, struct, subprocess, sys, threading, time
+import http.server, json, os, pathlib, struct, subprocess, sys, threading, time, urllib.parse
 
 APP, OUT = sys.argv[1], pathlib.Path(sys.argv[2])
 WEB = pathlib.Path(__file__).resolve().parents[2] / "crates/zephyr/assets/web"
 TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css"}
 
 
+# In place of the HUD's page for the last check: a field, and what reaches the page is told here.
+TYPED = b"""<!doctype html><input id=f autocomplete=off autocorrect=off spellcheck=false><script>
+const say = (what) => { new Image().src = "/said?" + encodeURIComponent(what); };
+f.oninput = () => say("typed " + f.value);
+addEventListener("zephyr:key", (e) => say("key " + e.detail.key + " " + e.detail.down));
+let last = "";
+setInterval(async () => {
+  const mode = await (await fetch("/mode")).text();
+  if (mode === last) return;
+  last = mode;
+  if (mode === "on") f.focus();
+  zephyrHud.tell({ live: true, numbers: mode === "on", type: mode === "on" });
+}, 500);
+</script>"""
+# The overlay itself, on a call and with approved aids: the pill at its two usual widths.
+WIDE = b"""<!doctype html><meta charset=utf-8><link rel=stylesheet href="/hud.css"><body class=over><div id=box></div><script src="/hud.js"></script><script>
+const card = { id: 1, text: "Payment outage", kw: "", tag: null, name: "Payment outage", fits: "" };
+const meeting = { id: 1, kind: KIND, play: PLAY, aids: AIDS, minutes: 45, started: Date.now() / 1000, call_at: null, person: "", purpose: "", cur: 0, cards: [card], notes: [], reqs_done: [] };
+const hud = ZephyrHud(document.getElementById("box"), { meeting });
+hud.screen(window.zephyrScreen);
+</script>"""
+PILLS = {360: (b'"chat"', b"null", b"[]"), 440: (b'"interview"', b'"real"', b'["breaks"]')}
+mode, said = None, []
+
+
+def wide(points):
+    kind, play, aids = PILLS[points]
+    return WIDE.replace(b"KIND", kind).replace(b"PLAY", play).replace(b"AIDS", aids)
+
+
 class Web(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         name = self.path.split("?")[0].lstrip("/")
         page = WEB / name
-        if name in ("hud.html", "hud.js", "hud.css"):
+        if name == "said":
+            said.append(urllib.parse.unquote(self.path.split("?")[1]))
+        if mode in PILLS and name == "hud.html":
+            code, kind, body = 200, "text/html", wide(mode)
+        elif mode in ("on", "off") and name in ("hud.html", "mode"):
+            code, kind, body = 200, "text/html", TYPED if name == "hud.html" else mode.encode()
+        elif name in ("hud.html", "hud.js", "hud.css"):
             code, kind, body = 200, TYPES[page.suffix], page.read_bytes()
         elif name == "":
             code, kind, body = 200, "text/html", b"<!doctype html><title>Zephyr</title>Sign in"
@@ -110,6 +147,28 @@ try:
     print(f"hidden: {left:.1%} left")
     expect(left < 0.02, "something of the HUD is left when it is hidden")
 
+    # The pill at its two usual widths: its first and last words are inside, and nothing past its ends.
+    for mode in PILLS:
+        app.terminate()
+        app.wait()
+        app = subprocess.Popen([os.path.join(APP, "Contents/MacOS/zephyr-hud")])
+        time.sleep(10)
+        seen = look(f"pill-{mode}")
+        middle, half = points / 2, mode / 2
+        part = lambda x0, x1, y0=bar + 6, y1=bar + 32: changed(before, seen, (middle + x0) / points, (middle + x1) / points, y0, y1)
+        first, final = part(-half + 12, -half + 60), part(half - 70, half - 12)
+        past = max(part(-half - 60, -half - 26), part(half + 26, half + 60))
+        covered = part(-half, half, 1, bar - 2)
+        print(f"pill {mode}: first words {first:.0%}, minutes {final:.0%}, past its ends {past:.1%}, menu bar covered {covered:.1%}")
+        expect(first > 0.05 and final > 0.05, f"the {mode} wide pill is not whole")
+        expect(past < 0.02 and covered < 0.01, f"the {mode} wide pill covers more than its place")
+    mode = None
+    app.terminate()
+    app.wait()
+    app = subprocess.Popen([os.path.join(APP, "Contents/MacOS/zephyr-hud")])
+    time.sleep(10)
+    hide_or_show()
+
     # A full-screen window has no menu bar, and an empty TextEdit is white.
     page = OUT / "full.txt"
     page.write_text("")
@@ -122,10 +181,34 @@ try:
     hide_or_show()
     time.sleep(3)
     full = look("full")
-    top, under = changed(alone, full, *MIDDLE, 3, 20), changed(alone, full, *MIDDLE, bar + 4, bar + 20)
+    top, under = changed(alone, full, *MIDDLE, 3, 20), changed(alone, full, *MIDDLE, bar + 14, bar + 30)
     print(f"full screen: pill at the top {top:.0%}, below {under:.0%}")
     expect(top > 0.5 and under < 0.02, "the pill is not at the top of a full-screen window")
     expect(app.poll() is None, f"the app ended by itself ({app.returncode})")
+
+    # Typing the question: into the HUD while it asks, into the window below it before and after.
+    app.terminate()
+    app.wait()
+    mode = "on"
+    app = subprocess.Popen([os.path.join(APP, "Contents/MacOS/zephyr-hud")])
+    time.sleep(10)
+    keys = lambda what: subprocess.run(["osascript", "-e", f'tell application "System Events" to {what}'], check=True, capture_output=True, text=True).stdout.strip()
+    text = lambda: keys('get value of text area 1 of scroll area 1 of window 1 of process "TextEdit"')
+    keys('keystroke "hello"')
+    keys("key code 18 using {option down, shift down}")
+    time.sleep(2)
+    front = keys("get name of first process whose frontmost is true")
+    look("typing")
+    below = text()
+    mode = "off"
+    time.sleep(3)
+    keys('keystroke "back"')
+    time.sleep(2)
+    print(f"typing: the page heard {said}, below it {below!r} then {text()!r}, in front: {front}")
+    expect("typed hello" in said and below == "", "the HUD was not typed into")
+    expect("key 1 true" in said, "the key 1 did not reach the HUD")
+    expect(front == "TextEdit", "typing brought the HUD's app to the front")
+    expect(text() == "back" and "typed hellob" not in said, "the window below did not get the keyboard back")
 finally:
     app.terminate()
     subprocess.run(["killall", "TextEdit"], stderr=subprocess.DEVNULL)

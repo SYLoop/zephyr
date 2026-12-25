@@ -9,26 +9,28 @@
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/icon-192.png">
 <link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/hud.css">
 <link rel="stylesheet" href="/meeting.css">
+<script src="/hud.js" defer></script>
+<script src="/meeting.js" defer></script>
 <script src="/app.js" defer></script>
 </head>
 <body>
 
-<main id="signin" hidden>
-  <h1>zephyr</h1>
+<main id="signin" class="zw" hidden>
+  <div id="signin-home" class="page hello">
+    <h1>Zephyr</h1>
+    <p class="sub">Your lines, on your screen, while you talk.</p>
+    <button id="signin-go" type="button" class="go big">Sign in with passkey</button>
+    <button id="enrol-open" type="button" class="link">This is a new device</button>
+  </div>
+  <div id="enrol" class="page" hidden>
+    <h1>Add this device</h1>
+    <p class="sub">Get a code first: type <b>/web enrol</b> in <b>zephyr chat</b>, on the computer Zephyr runs on.</p>
+    <div class="box"><label>Code <input id="enrol-code" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCDE-FGHJK"></label></div>
+    <div class="foot"><button id="enrol-back" type="button">Back</button><button id="enrol-go" type="button" class="go">Add this device</button></div>
+  </div>
   <p id="signin-note" class="note" role="status"></p>
-  <button id="signin-go" type="button" class="primary">Sign in with passkey</button>
-  <details id="enrol">
-    <summary>Add this device</summary>
-    <p class="hint">Type <code>/web enrol</code> in <code>zephyr chat</code> or <code>zephyr attach</code>, then open its link here or type its code.</p>
-    <label>Code
-      <input id="enrol-code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCDE-FGHJK">
-    </label>
-    <label>Name for this device
-      <input id="enrol-name" autocomplete="off" spellcheck="false" maxlength="32" placeholder="phone">
-    </label>
-    <button id="enrol-go" type="button" class="primary">Add this device</button>
-  </details>
 </main>
 
 <div id="app" hidden>
@@ -112,7 +114,7 @@
     <ul id="push-list" class="rows"></ul>
   </section>
 
-  <section id="meeting" class="screen" lang="en" aria-label="Meeting helper" hidden></section>
+  <section id="meeting" class="screen zw" lang="en" aria-label="Meeting helper" hidden></section>
 
   <section id="desktop" class="screen" hidden>
     <h2>Desktop</h2>

@@ -2,7 +2,7 @@
   "id": "coding-practice-hints",
   "kind": "coding",
   "play": "practice",
-  "accom": false,
+  "aids": [],
   "assist": true,
   "lang": "en",
   "minutes": 45,
@@ -52,18 +52,14 @@
       "at": "20:00",
       "type": "stuck",
       "expect": {
-        "own_notes": true
+        "rung": 4
       },
-      "taps": [
-        "chip:recall"
-      ],
       "note": "where-was-I in practice: does it show my own note?"
     },
     {
       "at": "40:30",
       "type": "clock",
-      "expect": "5 min left",
-      "tone": "soon"
+      "expect": "4 min"
     },
     {
       "at": "44:00",

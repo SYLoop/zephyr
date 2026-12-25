@@ -749,6 +749,9 @@ async fn doctor(cfg: &Config) -> anyhow::Result<()> {
             ok &= check(&label, good);
         }
     }
+    if let Some((label, good)) = zephyr::hints::doctor(cfg).await {
+        ok &= check(&label, good);
+    }
     if let Some(d) = &cfg.discord {
         let label = format!("env {} is set (discord token)", d.token_env);
         ok &= check(&label, env_set(&d.token_env));

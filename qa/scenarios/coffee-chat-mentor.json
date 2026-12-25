@@ -2,7 +2,7 @@
   "id": "coffee-chat-mentor",
   "kind": "chat",
   "play": null,
-  "accom": false,
+  "aids": [],
   "assist": false,
   "lang": "en",
   "minutes": 30,
@@ -88,10 +88,7 @@
       "type": "stuck",
       "expect": {
         "card": "t1"
-      },
-      "taps": [
-        "chip:they"
-      ]
+      }
     },
     {
       "at": "22:30",
@@ -117,15 +114,11 @@
       "type": "stuck",
       "expect": {
         "card": "t2"
-      },
-      "taps": [
-        "chip:they"
-      ]
+      }
     },
     {
       "at": "26:00",
-      "type": "mark",
-      "label": "missed"
+      "type": "mark"
     },
     {
       "at": "29:17",
@@ -138,30 +131,24 @@
       "type": "stuck",
       "expect": {
         "card": "t3"
-      },
-      "note": "sim 29:17: not pressed; a single press shows the card on now"
+      }
     },
     {
       "at": "30:20",
       "type": "clock",
-      "expect": "Planned time reached",
-      "tone": "over"
+      "expect": "+0 min"
     },
     {
       "at": "31:00",
       "type": "stuck",
       "expect": {
         "card": "q1"
-      },
-      "taps": [
-        "chip:myq"
-      ]
+      }
     },
     {
       "at": "32:30",
       "type": "clock",
-      "expect": "+2 min",
-      "tone": "over"
+      "expect": "+2 min"
     },
     {
       "at": "33:00",
@@ -173,7 +160,6 @@
     }
   ],
   "rules": [
-    "english_only",
-    "promise_pinned"
+    "english_only"
   ]
 }

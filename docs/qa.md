@@ -6,10 +6,10 @@ How the meeting helper (DESIGN.md §4.27) is tested and what a person still has 
 ## Goals
 
 1. **The hard rules never break.** No hint in a real session, the label on screen while hints are
-   on, accommodation aids never a hint, meeting text nowhere but the meeting tables.
+   on, in a real session only what was approved and never a hint, meeting text nowhere but the meeting tables.
 2. **The screen helps at the stuck moment.** The M0 simulation found the first build helped at
    about 3 of 27 stuck moments. That is now measured on every change (the help ratio, below).
-3. **It is fast enough to read at a glance.** The cue card shows within 0.1 s of the press.
+3. **It is fast enough to read at a glance.** The line shows within 0.1 s of the press.
 4. **Automate what a machine can judge and name the rest.**
 
 ## The layers
@@ -54,24 +54,22 @@ GitHub's runners, which fetch theirs, when `ZEPHYR_CI` is `hosted`.
 
 Playwright drives the real web app, served by the real router and web listener with a fake rpi and
 an enrolled passkey (the ignored test `serve_for_e2e` in `tests/web.rs`, behind a TLS proxy that
-answers as `https://zephyr.test` with the headers `tailscale serve` adds), at two sizes: desktop
-(1280x860) and the phone (390x844, touch). Each scenario in `qa/scenarios` is played on the desktop
-page under Playwright's fake clock, then started again on the phone.
+answers as `https://zephyr.test` with the headers `tailscale serve` adds). Each scenario in
+`qa/scenarios` is prepared and played on the phone (390x844, touch) under Playwright's fake clock:
+the remote there runs the overlay's own code. Then every window is opened, light at the smallest
+width and dark at a usual one, and the desktop HUD's page is gone through key by key.
 
 - **Proves:**
-  - each scenario's `rules` after every step: the hints-on label while `assist` is on and the
-    accommodation label while `accom` is on (and no hints-on label otherwise), no hint ladder and
-    no `[AI]` line in a real session, no Stuck and no hint in a timer-only coding test, a promise
-    card pinned, no Hangul in an English session;
-  - the clock: the call's start sets it to 0, `clock` events read the expected text and tone
-    ("5 min left" turning `soon`, "Planned time reached", "+2 min" turning `over`), a break
-    reminder every 20 minutes with accommodation and none without it, past the planned end or in
-    the 25 minutes after the end;
-  - the wrap-up: a chat's English follow-up draft, a test's review saved to the list;
-  - on the phone, Stuck and the hint it opens are in the viewport without scrolling;
-  - press to hint visible, **p95 < 100 ms** over at least 30 presses (36 by default, real clock),
-    from the input event to the first frame with the hint drawn;
-  - the help ratio of each scenario; and no console or page error.
+  - each scenario's `rules` after every step: the AI label while `assist` is on, the aids label while
+    anything is approved, no hint in a real session, the time alone in a real test with nothing
+    approved, no Hangul in an English session;
+  - on the HUD's page, a real test with **each aid by itself**: every key is pressed, and nothing of
+    the five others may show; the same for a real interview's three;
+  - the clock: `clock` events read the expected minutes, a line dims after 20 s and folds after two
+    minutes, a break reminder every 20 minutes where approved and none elsewhere or past the end;
+  - the wrap-up: a chat's promises, its thank-you, and what the list says is left; a test's one line;
+  - press to line visible, **p95 < 100 ms** over at least 30 presses (36 by default, real clock);
+  - no window wider than itself, no console or page error, and the help ratio of each scenario.
 - **Cannot:** judge whether a line reads well or anything about a real call. Its latency is a
   local server's, not the tailnet's. Chromium only: Safari on the owner's phone is not covered.
 - **Gates:** every rule assertion passes; the latency gate holds; no scenario's help ratio is
@@ -108,7 +106,7 @@ ignored / hurt and lists rule findings. Models, caps and commands are in `qa/REA
   mistakes of their own, so each finding is checked against the app.
 - **Gate:** the run fails only when a scenario could not be played or when the page itself broke a
   hard rule, found by the deterministic checks on the screen (Korean on screen, a hint ladder or
-  an `[AI]` line in a real session, a missing hints-on or accommodation label). A violation the
+  an `[AI]` line in a real session, a missing AI or aids label). A violation the
   judge cites is a finding in the trend, not a failure. The judged help ratio and the findings
   per scenario are the trend.
 - **Flakes:** model output varies, so one bad night is noise (the regression rule below). A
@@ -117,28 +115,30 @@ ignored / hurt and lists rule findings. Models, caps and commands are in `qa/REA
 ## Scenarios and the help ratio
 
 A scenario (`qa/scenarios/<id>.json`, schema in `qa/README.md`) is one fixed English session:
-`kind`, `play`, `accom`, `assist`, `minutes`, a `setup` paragraph, the `prep` (cards with `key`,
+`kind`, `play`, `aids`, `assist`, `minutes`, a `setup` paragraph, the `prep` (cards with `key`,
 `tag`, `todo`, an optional `kw`; a coding test's `reqs_custom`), a `timeline` and the `rules` it
 must keep. There are eight: two coffee chats, interview practice with hints, a real interview, a
-real interview with accommodation, a real coding test with accommodation and pasted requirements,
+real interview with approved aids, a real coding test with approved aids and pasted requirements,
 a timer-only real coding test, and coding practice with hints. They include the simulation's
 blank-out moments.
 
-Timeline events, each with an `at` time: `call_start`, `say`, `silence`, `stuck`, `mark` (with an
-optional `missed` / `follow` label), `next` (the next card), `go` (jump to a card), `note` (a memo
-line), `clock` (what the clock reads, and its tone), `end` and `wrap` (the wrap-up). A `stuck` can
-press Stuck more than once (`presses`) and then tap chips or pick cards (`taps`, such as
-`chip:they` or `pick:c3`). Its `expect` is one of: a card (`{"card": "c1"}`), the owner's own
-notes, the calm line, nothing, a ladder rung (`{"rung": 2}`, practice only) or a text on the hint.
+Timeline events, each with an `at` time: `call_start`, `say`, `silence`, `stuck`, `mark`, `next` (the next
+line), `note`, `clock` (the minutes left), `end` and `wrap` (the wrap-up). A `stuck`'s `expect` is one of: a
+card (`{"card": "c1"}`), the owner's own notes, words to say now, nothing, a hint (`{"rung": 2}`, practice
+only) or a text on screen.
 
 **Help ratio** = stuck moments where the expected thing showed ÷ all stuck moments of the
 scenario.
 
-- **In E2E it is deterministic.** The test moves the clock to `at`, presses Stuck and asserts what
+- **In E2E it is deterministic.** The test moves the clock to `at`, presses for help and asserts what
   is on screen.
 - **In persona runs it is judged.** The judge reads each stuck moment and answers whether what
   showed would have helped this candidate, with a one-line reason. It is reported beside the
   deterministic number, never in place of it.
+
+A stuck moment counts as helped when what the scenario expects is on screen after one press for help
+or, for a line of the owner's own, after opening the whole list: two presses at most. It says the words
+can be reached, not that the app knew which were meant: without listening (M2) it cannot.
 
 **Baseline.** `qa/web-e2e/baseline.json` holds each scenario's deterministic ratio; the first run
 writes it and it is committed.
@@ -146,29 +146,6 @@ writes it and it is committed.
 **Regression rule.** E2E: a scenario below its baseline fails the PR. Persona: a scenario whose
 judged ratio is more than 0.15 below the median of the 7 runs before, 3 runs in a row, is a
 regression to look at (the nightly summary lists it). One night is not.
-
-## Known findings from the first E2E baseline
-
-The first E2E run missed three kinds of stuck moment, and `qa/web-e2e/baseline.json` recorded the
-ratios as they were. All three are fixed, and the baseline raised with them:
-
-1. **Stuck repeated the last chip** (fixed). A faded hint now counts as closed: a press after the
-   20 s shows the line for now (the current card, own note or where-was-I), as a first press does.
-   Within the 20 s a press still shows the basis, then the chip again.
-2. **Practice with hints never showed the calm line** (fixed). In an interview practice a press
-   gives the card's own words (its keyword, rung 2, then the example answer), never the general
-   nudge. In practice and accommodation, a press that would only repeat help already seen this call
-   (the same card or where-was-I, in the same part of the clock: before the last 5 minutes, in them,
-   over time) is most likely a blank-out off the cards, so it shows the Steady line; a second press
-   within 20 s shows the card. The coding ladder is unchanged.
-3. **"Where was I" left out the owner's own notes** (fixed). In an interview (practice, or real with
-   accommodation) it shows the minutes in, the last few notes moved through up to the one on now,
-   and the last typed memo; in coding practice, the owner's notes and last memo under the problem
-   line, as accommodation coding already did.
-
-Still missed, by design: a moment where the conversation is on another card than the one on now
-(`interview-real` 21:20, `coffee-chat-mentor` 29:20, `coffee-chat-referral` 8:10). Without
-listening (M2) the app cannot know which card is meant; the owner taps it in the list.
 
 ## M1 plans
 
@@ -231,7 +208,7 @@ replaced by any test.
   call, can say whether the line was read. Recorded after each real call.
 - **The owner's real calls.** Two real video coffee chats per milestone. Models playing both
   sides miss what real people do.
-- **A proctor accepting the accommodation label.** How a person in authority reads the label is
+- **A proctor accepting the aids label.** How a person in authority reads the label is
   that person's judgment, and getting it wrong costs the owner a test. Shown to a real person
   before first use.
 - **Comfort.** Whether the helper lowers or raises anxiety. No direct evidence says cue cards

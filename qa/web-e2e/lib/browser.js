@@ -15,7 +15,7 @@ function launch(server) {
 // A signed-in page on the app, its console errors collected in `page.errors`. `clock`: install
 // Playwright's fake clock (at the real time) before the app loads, so a test moves time itself.
 async function newPage(browser, server, opts = {}) {
-  const ctx = await browser.newContext({ ...VIEWPORTS[opts.view || "desktop"], ignoreHTTPSErrors: true, serviceWorkers: "block", locale: "en-US" });
+  const ctx = await browser.newContext({ ...VIEWPORTS[opts.view || "desktop"], ...opts.context, ignoreHTTPSErrors: true, serviceWorkers: "block", locale: "en-US" });
   const value = server.cookie.replace(/^__Host-zephyr=/, "");
   await ctx.addCookies([{ name: "__Host-zephyr", value, url: server.origin + "/", secure: true, httpOnly: true, sameSite: "Strict" }]);
   const page = await ctx.newPage();

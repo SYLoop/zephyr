@@ -3667,6 +3667,7 @@ impl FcmStub {
                                         200,
                                         r#"{"access_token":"tok-1","expires_in":3599}"#.into(),
                                     ),
+                                    "/v1/messages" => (200, model_says(&body)),
                                     _ => said.lock().unwrap().clone(),
                                 };
                                 let _ = tx.send((path, head.headers, body));
@@ -3699,6 +3700,200 @@ impl FcmStub {
             .expect("a request in time")
             .unwrap()
     }
+}
+
+/// What the stub's `/v1/messages` answers, as Anthropic would: by what is asked, from the words
+/// in the request. A card with `MADE UP` gets a story of the model's own, one with `REFUSED` no
+/// answer.
+fn model_says(body: &[u8]) -> String {
+    let body: Value = serde_json::from_slice(body).unwrap();
+    let asked = body["messages"][0]["content"].as_str().unwrap();
+    let line = |line: &str, bold: &str| json!({"line": line, "bold": bold});
+    let said = if asked.contains("<requirements>") {
+        json!({"nudge": "Count a short list by hand",
+            "methods": [{"name": "One pass", "cost": "O(n)", "why": "Fits: any order"},
+                        {"name": "Sort first", "cost": "O(n log n)", "why": "Catch: slower"}],
+            "steps": [line("Start a count at 0", "count"), line("Add 1 for each one", "each one")],
+            "code": "def ones(a):\n    n = 0\n    for x in a:\n        n += x == 1\n    return n",
+            "skeleton": "def ones(a):\n    n = 0\n    for x in a:\n        n += ____\n    return n"})
+    } else if asked.contains("<error>") {
+        line("IndexError: the loop goes one too far", "one too far")
+    } else if asked.contains("MADE UP") {
+        line(
+            "Cause found → monitoring added → nobody complained",
+            "monitoring",
+        )
+    } else if asked.contains("<card>") {
+        line("Two teams → split the release", "split the release")
+    } else {
+        line("for i, x in enumerate(nums):", "enumerate")
+    };
+    let stop = if asked.contains("REFUSED") {
+        "refusal"
+    } else {
+        "end_turn"
+    };
+    json!({"type": "message", "stop_reason": stop,
+        "content": [{"type": "text", "text": said.to_string()}]})
+    .to_string()
+}
+
+/// The vault with a `hints` service.
+const HINTS_VAULT: &str =
+    "[[service]]\nname = \"hints\"\nprovider = \"anthropic\"\nkey = \"test-key-of-no-account\"\n";
+
+/// Hints from a model only in a live practice with hints on; without one, or with one that tells
+/// a story of its own, the built-in hint; and the owner's own problem has all five rungs.
+#[tokio::test(flavor = "multi_thread")]
+async fn practice_hints_come_from_the_model_and_only_in_practice() {
+    let stub = FcmStub::start().await;
+    let origin = stub.origin.clone();
+    let home = new_home("hints");
+    let gw = start_in(&home, free_port(), "", move |cfg| cfg.hints_api = origin);
+    gw.up().await;
+    let mut ws = gw.ws(&gw.cookie("phone")).await;
+    let live = |kind: &str, play: &str, rest: Value| {
+        let mut p = json!({"title": "t", "kind": kind, "play": play});
+        for (k, v) in rest.as_object().unwrap() {
+            p[k] = v.clone();
+        }
+        p
+    };
+    let cards = json!({"cards": [
+        {"text": "Two teams wanted one day / I split the release in two", "kw": "split the release"},
+        {"text": "MADE UP Two teams / I split it", "kw": "split it"},
+        {"text": "REFUSED Two teams / I split it", "kw": "split it"}]});
+    let m = ws
+        .meeting("save", live("interview", "practice", cards.clone()))
+        .await;
+    let id = m["id"].clone();
+    ws.meeting("set", json!({"id": id, "assist": true})).await;
+    ws.meeting("start", json!({"id": id})).await;
+    // No key yet: the built-in hint, and nothing was asked.
+    let plain = ws
+        .meeting("ladder", json!({"id": id, "rung": 2, "q": 0}))
+        .await;
+    assert_eq!(
+        (&plain["kw"], &plain["ai"]),
+        (&json!("split the release"), &Value::Null)
+    );
+    std::fs::write(home.join("vault.toml"), HINTS_VAULT).unwrap();
+    let got = ws
+        .meeting("ladder", json!({"id": id, "rung": 2, "q": 0}))
+        .await;
+    assert_eq!(
+        (
+            &got["pre"],
+            &got["kw"],
+            &got["ai"],
+            &got["rung"],
+            &got["label"]
+        ),
+        (
+            &json!("Two teams → "),
+            &json!("split the release"),
+            &json!(true),
+            &json!(2),
+            &json!("Hint")
+        )
+    );
+    let (path, headers, body) = stub.next().await;
+    assert_eq!(path, "/v1/messages");
+    assert_eq!(headers["x-api-key"], "test-key-of-no-account");
+    let body: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(body["model"], "claude-haiku-5-5");
+    for q in [1, 2] {
+        let got = ws
+            .meeting("ladder", json!({"id": id, "rung": 2, "q": q}))
+            .await;
+        assert_eq!(
+            (&got["kw"], &got["ai"]),
+            (&json!("split it"), &Value::Null),
+            "{q}"
+        );
+        stub.next().await;
+    }
+
+    // The owner's own problem, asked for once.
+    let own = json!({"reqs_custom": ["Count the ones"]});
+    let m = ws
+        .meeting("save", live("coding", "practice", own.clone()))
+        .await;
+    let id = m["id"].clone();
+    ws.meeting("start", json!({"id": id})).await;
+    assert_eq!(
+        ws.meeting_err("ladder", json!({"id": id, "rung": 1})).await,
+        -32602,
+        "hints off"
+    );
+    let ask = json!({"id": id, "want": "error", "text": "IndexError: list index out of range"});
+    assert_eq!(
+        ws.meeting_err("ask", ask.clone()).await,
+        -32602,
+        "hints off"
+    );
+    ws.meeting("set", json!({"id": id, "assist": true})).await;
+    let rungs = [
+        ("post", json!("Count a short list by hand")),
+        (
+            "methods",
+            json!([{"name": "One pass", "cost": "O(n)", "why": "Fits: any order"},
+                           {"name": "Sort first", "cost": "O(n log n)", "why": "Catch: slower"}]),
+        ),
+        (
+            "steps",
+            json!([{"pre": "Start a ", "kw": "count", "post": " at 0"},
+                         {"pre": "Add 1 for ", "kw": "each one", "post": ""}]),
+        ),
+        (
+            "code",
+            json!("def ones(a):\n    n = 0\n    for x in a:\n        n += ____\n    return n"),
+        ),
+        (
+            "code",
+            json!("def ones(a):\n    n = 0\n    for x in a:\n        n += x == 1\n    return n"),
+        ),
+    ];
+    for (n, (key, want)) in rungs.iter().enumerate() {
+        let got = ws.meeting("ladder", json!({"id": id, "rung": n + 1})).await;
+        assert_eq!(
+            (&got[key], &got["ai"]),
+            (want, &json!(true)),
+            "rung {}",
+            n + 1
+        );
+    }
+    stub.next().await;
+    let got = ws.meeting("ask", ask.clone()).await;
+    assert_eq!(got["kw"], "one too far");
+    let m = ws.meeting("get", json!({"id": id})).await;
+    assert_eq!(
+        (&m["rungs"], &m["error"]["kw"]),
+        (&json!(5), &json!("one too far"))
+    );
+    stub.next().await;
+    let step = json!({"id": id, "want": "syntax", "text": "Walk the list once"});
+    assert_eq!(ws.meeting("ask", step).await["kw"], "enumerate");
+    stub.next().await;
+    ws.meeting("end", json!({"id": id})).await;
+    assert_eq!(ws.meeting_err("ask", ask).await, -32602, "over");
+
+    // Never in a real one, with aids or not, and nothing is asked.
+    for (kind, rest) in [("interview", cards), ("coding", own)] {
+        let m = ws.meeting("save", live(kind, "real", rest)).await;
+        let id = m["id"].clone();
+        ws.meeting("set", json!({"id": id, "aids": ["place"]}))
+            .await;
+        ws.meeting("start", json!({"id": id})).await;
+        let ladder = json!({"id": id, "rung": 1, "q": 0});
+        assert_eq!(ws.meeting_err("ladder", ladder).await, -32602);
+        let ask = json!({"id": id, "want": "error", "text": "KeyError: 7"});
+        assert_eq!(ws.meeting_err("ask", ask).await, -32602);
+    }
+    let mut got = stub.got.lock().await;
+    assert!(got.try_recv().is_err(), "a refused hint asks nobody");
+    drop(got);
+    gw.shutdown().await;
 }
 
 /// A gateway whose vault holds an `fcm` service (test key) and whose Google is `stub`.
@@ -4043,8 +4238,8 @@ async fn meetings_are_made_read_changed_listed_and_deleted() {
         "chat forces play null, and English is the default: {m}"
     );
     assert_eq!(
-        (&m["assist"], &m["accom"], &m["cur"]),
-        (&json!(false), &json!(false), &json!(0))
+        (&m["assist"], &m["aids"], &m["cur"]),
+        (&json!(false), &json!([]), &json!(0))
     );
     assert_eq!(m["cards"][0]["kw"], "팀 분위기");
     assert_eq!(m["cards"][1]["who"], "ai");
@@ -4329,7 +4524,7 @@ async fn the_meeting_rules_are_kept_by_the_server() {
         -32602
     );
     assert_eq!(
-        ws.meeting_err("set", json!({"id": chat, "accom": true}))
+        ws.meeting_err("set", json!({"id": chat, "aids": ["place"]}))
             .await,
         -32602
     );
@@ -4338,19 +4533,29 @@ async fn the_meeting_rules_are_kept_by_the_server() {
             .await,
         -32602
     );
-    // Rule 2: accom in real only.
-    let m = ws.meeting("set", json!({"id": id, "accom": true})).await;
-    assert_eq!((&m["accom"], &m["assist"]), (&json!(true), &json!(false)));
+    // Rule 2: aids in real only, each by its name.
+    let m = ws
+        .meeting("set", json!({"id": id, "aids": ["place"]}))
+        .await;
+    assert_eq!(
+        (&m["aids"], &m["assist"]),
+        (&json!(["place"]), &json!(false))
+    );
+    assert_eq!(
+        ws.meeting_err("set", json!({"id": id, "aids": ["everything"]}))
+            .await,
+        -32602
+    );
     let m = ws
         .meeting("set", json!({"id": id, "play": "practice"}))
         .await;
     assert_eq!(
-        (&m["play"], &m["accom"]),
-        (&json!("practice"), &json!(false)),
-        "practice turns accom off"
+        (&m["play"], &m["aids"]),
+        (&json!("practice"), &json!([])),
+        "practice takes the aids away"
     );
     assert_eq!(
-        ws.meeting_err("set", json!({"id": id, "accom": true}))
+        ws.meeting_err("set", json!({"id": id, "aids": ["place"]}))
             .await,
         -32602
     );
@@ -4359,11 +4564,14 @@ async fn the_meeting_rules_are_kept_by_the_server() {
     let m = ws.meeting("save", json!({"id": id, "play": "real"})).await;
     assert_eq!(m["assist"], false);
     assert_eq!(
-        ws.meeting_err("set", json!({"id": id, "accom": true, "cur": 9}))
+        ws.meeting_err("set", json!({"id": id, "aids": ["place"], "cur": 9}))
             .await,
         -32602
     );
-    assert_eq!(ws.meeting("get", json!({"id": id})).await["accom"], false);
+    assert_eq!(
+        ws.meeting("get", json!({"id": id})).await["aids"],
+        json!([])
+    );
     // No rung while assist is off, nor before the start even with it on.
     assert_eq!(
         ws.meeting_err("ladder", json!({"id": id, "rung": 1})).await,
@@ -4417,18 +4625,23 @@ async fn the_meeting_rules_are_kept_by_the_server() {
         -32602,
         "real stays real"
     );
-    let m = ws.meeting("set", json!({"id": real, "accom": true})).await;
-    assert_eq!((&m["play"], &m["accom"]), (&json!("real"), &json!(true)));
+    let m = ws
+        .meeting("set", json!({"id": real, "aids": ["breaks"]}))
+        .await;
+    assert_eq!(
+        (&m["play"], &m["aids"]),
+        (&json!("real"), &json!(["breaks"]))
+    );
     // The end turns both switches off, closes the ladder and freezes `set`.
     let ended = ws.meeting("end", json!({"id": id})).await;
     assert_eq!(
-        (&ended["assist"], &ended["accom"]),
-        (&json!(false), &json!(false))
+        (&ended["assist"], &ended["aids"]),
+        (&json!(false), &json!([]))
     );
     let ended = ws.meeting("end", json!({"id": real})).await;
     assert_eq!(
-        (&ended["assist"], &ended["accom"]),
-        (&json!(false), &json!(false))
+        (&ended["assist"], &ended["aids"]),
+        (&json!(false), &json!([]))
     );
     assert_eq!(
         ws.meeting_err("ladder", json!({"id": id, "rung": 1})).await,
@@ -4436,7 +4649,7 @@ async fn the_meeting_rules_are_kept_by_the_server() {
     );
     for p in [
         json!({"id": id, "assist": true}),
-        json!({"id": real, "accom": false}),
+        json!({"id": real, "aids": []}),
         json!({"id": id, "cur": 0}),
     ] {
         assert_eq!(ws.meeting_err("set", p.clone()).await, -32602, "{p}");
@@ -4452,7 +4665,7 @@ async fn the_meeting_rules_are_kept_by_the_server() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_real_coding_meeting_without_accom_sends_no_problem_text() {
+async fn a_real_coding_meeting_sends_only_what_was_approved() {
     let (gw, mut ws) = meeting_ws("meeting-timer-only").await;
     let m = ws
         .meeting(
@@ -4474,13 +4687,24 @@ async fn a_real_coding_meeting_without_accom_sends_no_problem_text() {
         keys(&ws.meeting("get", json!({"id": id})).await),
         ["id", "level", "minutes", "n_reqs", "title"]
     );
-    // 편의 지원 brings the text and the requirements back; switching it off takes them away.
-    let on = ws.meeting("set", json!({"id": id, "accom": true})).await;
+    // Each aid brings its own part and no other.
+    let on = ws
+        .meeting("set", json!({"id": id, "aids": ["reading"]}))
+        .await;
     assert!(
-        on["problem"]["text"].is_string() && on["problem"]["reqs"].is_array(),
+        on["problem"]["text"].is_string() && on["problem"]["example"].is_array(),
         "{on}"
     );
-    let off = ws.meeting("set", json!({"id": id, "accom": false})).await;
+    let on = ws
+        .meeting("set", json!({"id": id, "aids": ["breaks", "reqs"]}))
+        .await;
+    assert!(
+        on["problem"]["reqs"].is_array()
+            && on["problem"]["text"].is_null()
+            && on["problem"]["example"].is_null(),
+        "{on}"
+    );
+    let off = ws.meeting("set", json!({"id": id, "aids": []})).await;
     assert!(
         off["problem"]["text"].is_null() && off["problem"]["reqs"].is_null(),
         "{off}"
@@ -4488,6 +4712,77 @@ async fn a_real_coding_meeting_without_accom_sends_no_problem_text() {
     let ended = ws.meeting("end", json!({"id": id})).await;
     assert!(ended["problem"]["text"].is_null(), "{ended}");
     assert_eq!(ended["problem"]["n_reqs"], 5, "{ended}");
+    // The owner's own steps and checks, live: only the ones ticked.
+    let cards = json!([{"text": "Read it twice"}, {"text": "Empty input", "tag": "check"}]);
+    let own = json!({"title": "o", "kind": "coding", "play": "real", "cards": cards});
+    let own = ws.meeting("save", own).await;
+    assert_eq!(own["cards"].as_array().unwrap().len(), 2, "theirs to edit");
+    let id = own["id"].clone();
+    let texts = |m: &Value| -> Vec<String> {
+        (m["cards"].as_array().unwrap().iter())
+            .map(|c| c["text"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let live = ws.meeting("start", json!({"id": id})).await;
+    assert!(texts(&live).is_empty(), "{live}");
+    for (aids, want) in [
+        (json!(["steps"]), vec!["Read it twice"]),
+        (json!(["checks"]), vec!["Empty input"]),
+        (json!(["place", "breaks", "reqs", "reading"]), vec![]),
+    ] {
+        let m = ws.meeting("set", json!({"id": id, "aids": aids})).await;
+        assert_eq!(texts(&m), want);
+    }
+    // The rest of what an unticked aid has: the marks, the stages, the checks made, the lines.
+    let lines = json!(["Return a pair", "Keep order"]);
+    ws.meeting("save", json!({"id": id, "reqs_custom": lines}))
+        .await;
+    ws.meeting(
+        "set",
+        json!({"id": id, "stage": "Read", "req": {"index": 0}}),
+    )
+    .await;
+    ws.meeting("note", json!({"id": id, "text": "A thought"}))
+        .await;
+    for (aids, notes, stages, done, reqs, read) in [
+        (json!([]), 0, 0, 0, false, false),
+        (json!(["breaks", "steps", "checks"]), 0, 0, 0, false, false),
+        (json!(["place"]), 1, 1, 0, false, false),
+        (json!(["reqs"]), 0, 0, 1, true, false),
+        (json!(["reading"]), 0, 0, 0, false, true),
+    ] {
+        ws.meeting("set", json!({"id": id, "aids": aids})).await;
+        let m = ws.meeting("get", json!({"id": id})).await;
+        let n = |key: &str| m[key].as_array().unwrap().len();
+        assert_eq!(
+            (n("notes"), n("stages"), n("reqs_done")),
+            (notes, stages, done),
+            "{aids}: {m}"
+        );
+        let p = &m["problem"];
+        assert_eq!(
+            (p["reqs"].is_array(), p["lines"].is_array()),
+            (reqs, read),
+            "{aids}: {m}"
+        );
+        assert_eq!(m["reqs_custom"].is_array(), reqs, "{aids}: {m}");
+        let all = m.to_string();
+        assert_eq!(all.contains("Keep order"), reqs || read, "{aids}: {m}");
+    }
+    let ended = ws.meeting("end", json!({"id": id})).await;
+    assert_eq!(texts(&ended).len(), 2, "nothing is lost: {ended}");
+    assert_eq!(ended["notes"].as_array().unwrap().len(), 1, "{ended}");
+    // The HUD reads a planned one the same way; the window it is written in has it whole.
+    let plan = json!({"title": "p", "kind": "coding", "play": "real", "cards": cards,
+                      "reqs_custom": lines});
+    let id = ws.meeting("save", plan).await["id"].clone();
+    let whole = ws.meeting("get", json!({"id": id})).await;
+    assert_eq!(texts(&whole).len(), 2, "{whole}");
+    let hud = ws.meeting("get", json!({"id": id, "view": "hud"})).await;
+    assert!(
+        texts(&hud).is_empty() && hud["reqs_custom"].is_null() && hud["problem"]["reqs"].is_null(),
+        "{hud}"
+    );
     // Practice keeps the whole problem.
     let p = ws
         .meeting(
@@ -5032,7 +5327,7 @@ async fn a_coding_meeting_takes_its_own_requirement_lines() {
         )
         .await;
     let id = m["id"].clone();
-    // Real without accom: in prep the lines are the owner's to edit; once live, no lines,
+    // Real with nothing approved: in prep the lines are the owner's to edit; once live, no lines,
     // only their count, and no problem title.
     assert_eq!(m["reqs_custom"].as_array().map(Vec::len), Some(3), "{m}");
     let live = ws.meeting("start", json!({"id": id})).await;
@@ -5041,7 +5336,7 @@ async fn a_coding_meeting_takes_its_own_requirement_lines() {
         live["problem"],
         json!({"id": null, "title": null, "level": null, "minutes": null, "n_reqs": 3})
     );
-    let on = ws.meeting("set", json!({"id": id, "accom": true})).await;
+    let on = ws.meeting("set", json!({"id": id, "aids": ["reqs"]})).await;
     let want = json!(["Read the input list", "Return the pair", "Keep order"]);
     assert_eq!((&on["reqs_custom"], &on["problem"]["reqs"]), (&want, &want));
     assert!(on["problem"]["text"].is_null() && on["problem"]["title"].is_null());
@@ -5062,7 +5357,7 @@ async fn a_coding_meeting_takes_its_own_requirement_lines() {
         (&m["problem"]["n_reqs"], &m["reqs_done"]),
         (&json!(2), &json!([]))
     );
-    let off = ws.meeting("set", json!({"id": id, "accom": false})).await;
+    let off = ws.meeting("set", json!({"id": id, "aids": []})).await;
     assert!(off["problem"]["reqs"].is_null() && off["reqs_custom"].is_null());
     assert_eq!(off["problem"]["n_reqs"], 2);
     // No problem and no lines: no problem at all; a built-in problem can be taken away.
@@ -5109,9 +5404,9 @@ async fn a_meeting_resumes_within_thirty_minutes_of_its_end() {
             &back["phase"],
             &back["ended"],
             &back["assist"],
-            &back["accom"]
+            &back["aids"]
         ),
-        (&json!("live"), &Value::Null, &json!(false), &json!(false)),
+        (&json!("live"), &Value::Null, &json!(false), &json!([])),
         "the switches stay off: {back}"
     );
     assert_eq!(back["notes"].as_array().unwrap().len(), 1);
@@ -5171,7 +5466,7 @@ async fn a_real_coding_meetings_own_lines_survive_a_reopened_prep() {
     assert_eq!(saved["reqs_custom"], lines);
     let live = ws.meeting("start", json!({"id": id})).await;
     assert!(live["reqs_custom"].is_null(), "hidden once live: {live}");
-    let on = ws.meeting("set", json!({"id": id, "accom": true})).await;
+    let on = ws.meeting("set", json!({"id": id, "aids": ["reqs"]})).await;
     assert_eq!(
         (&on["reqs_custom"], &on["problem"]["reqs"]),
         (&lines, &lines)
@@ -5476,8 +5771,11 @@ async fn serve_for_e2e() {
     };
     // `ZEPHYR_E2E_MAIL` names a stand-in for himalaya, for a test that sends a follow-up.
     let mailer = std::env::var_os("ZEPHYR_E2E_MAIL").map(PathBuf::from);
-    let gw = start_in(&new_home("e2e"), free_port(), MAIL_FROM, |c| {
+    let model = FcmStub::start().await;
+    let (home, hints) = (new_home("e2e"), model.origin.clone());
+    let gw = start_in(&home, free_port(), MAIL_FROM, |c| {
         c.mail_program = mailer.unwrap_or("/nonexistent/himalaya".into());
+        c.hints_api = hints;
     });
     gw.up().await;
     let cookie = gw.enrol("e2e", &Authenticator::new("e2e-cred")).await;
@@ -5494,6 +5792,11 @@ async fn serve_for_e2e() {
         if std::fs::remove_file(dir.join("want-code")).is_ok() {
             let code = gw.enrol_code("hud").await;
             std::fs::write(dir.join("code"), code).unwrap();
+        }
+        // And one that wants hints from a model, the key for the stub in its vault.
+        if std::fs::remove_file(dir.join("want-hints")).is_ok() {
+            std::fs::write(home.join("vault.toml"), HINTS_VAULT).unwrap();
+            std::fs::write(dir.join("hints"), "").unwrap();
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
     }

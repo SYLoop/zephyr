@@ -28,6 +28,7 @@ pub mod egress;
 pub mod facts;
 pub mod gate;
 pub mod guides;
+pub mod hints;
 pub mod host;
 pub mod imessage;
 pub mod inbox;

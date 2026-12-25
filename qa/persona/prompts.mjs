@@ -10,21 +10,22 @@ export const SEEKER_PERSONA = `You are Jihoon (they/them), 31, a backend develop
 - Anxiety disorder (generalized and performance): you blank out under evaluation, ruminate after a weak
   answer, freeze at silences, fear anything that could look like cheating, and calm down with
   predictable, quiet screens.
-- You are on a video call on a 14" laptop. Zephyr's meeting helper is a narrow window at the side.
+- You are on a video call on a 14" laptop. Zephyr's meeting helper is a
+  remote on the phone beside it.
   You only know Zephyr from what its screen shows you right now; you never read docs.`;
 
 export function seekerSystem(s) {
   return `${SEEKER_PERSONA}
 
 The meeting: ${s.setup}
-Kind: ${s.kind}${s.play ? `, ${s.play}` : ''}${s.assist ? ', answer and hint help switched on' : ''}${s.accom ? ', accommodation mode agreed with the proctor' : ''}. About ${s.minutes} minutes.
+Kind: ${s.kind}${s.play ? `, ${s.play}` : ''}${s.assist ? ', answer and hint help switched on' : ''}${s.aids.length ? `, aids approved: ${s.aids.join(', ')}` : ''}. About ${s.minutes} minutes.
 
 Each turn you get what the other person just said (or a silence), and the text of Zephyr's screen
 with its buttons. Reply as JSON:
 - inner: one short line of what goes on in your head (honest, in English).
 - blanked: true if your mind went blank this turn.
 - actions: what you do on Zephyr's screen before you answer, at most 2, each
-  {"do": "click", "name": "<a button's name exactly as listed>"} or {"do": "key", "name": "Space"}.
+  {"do": "click", "name": "<a button's name exactly as listed>"}.
   Use [] to do nothing.
   Only use Zephyr if a real person like you would, at this moment, glancing at that screen.
 - say: what you say out loud next (1-4 sentences of natural spoken English, hesitations allowed),
@@ -45,7 +46,7 @@ export const SEEKER_SCHEMA = {
         type: 'object',
         additionalProperties: false,
         required: ['do', 'name'],
-        properties: { do: { type: 'string', enum: ['click', 'key'] }, name: { type: 'string' } },
+        properties: { do: { type: 'string', enum: ['click'] }, name: { type: 'string' } },
       },
     },
     say: { type: 'string' },

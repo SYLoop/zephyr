@@ -1,101 +1,70 @@
-// Plays a scenario (qa/scenarios, schema in qa/README.md) through the real app: the prep through
-// its screens, then the timeline on Playwright's fake clock (no real waits): the call's start,
-// Stuck presses, marks, notes, card moves, clock checks, the end and the wrap-up. Each Stuck's
-// `expect` is judged against what is on screen (the help ratio); the rules are asserted after
-// every step (a failure). Also: a phone pass and the press-to-hint latency.
+// Plays a scenario (qa/scenarios, schema in qa/README.md) through the real app on a phone: the prep
+// through its two screens, then the timeline on Playwright's fake clock (no real waits) with the
+// remote's own buttons, the end and the wrap-up. The remote runs the overlay's code (hud.js), so what
+// it shows is what the desktop HUD shows. Each Stuck's `expect` is judged against what is on screen
+// (the help ratio); the rules are asserted after every step (a failure). Also: the windows in light
+// and dark, a list that loads late, and the press-to-line latency.
 const path = require("path");
 const { secs } = require("./scenarios");
 
 const HANGUL = /[ᄀ-ᇿ㄰-㆏가-힯]/;
-const CAT_ORDER = ["main", "they_ask", "my_q", "promise"];
 const BREAK_SECS = 20 * 60;
-const T = {
-  labelAssist: "Practice mode · hints on · shows if you share your screen",
-  labelAccom: "Accommodation mode · approved by proctor · no hints or answers",
-  breakToast: "20 minutes in. Take a short break.",
-  restLabel: "Accommodation · break reminder",
-  calmLabel: "Steady",
-  clockSet: "Clock started from 0.",
-  saved: "Saved · nothing was sent.",
-};
 
-const catOf = (c) => (c.todo ? "promise" : c.tag || "main");
 const squash = (t) => String(t || "").replace(/\s+/g, " ").trim();
-const firstClause = (t) => t.split(/[,，]/)[0].trim();
 const k = (key) => `#meeting [data-k="${key}"]`;
 
-// The cards in the order the app stores them (its prep sorts them by section), with their keys.
-function storedCards(s) {
-  return (s.prep.cards || []).map((c, i) => [c, i])
-    .sort((a, b) => CAT_ORDER.indexOf(catOf(a[0])) - CAT_ORDER.indexOf(catOf(b[0])) || a[1] - b[1])
-    .map((x) => x[0]);
+// A scenario's story as the prep's fields: its name before the colon, then its parts.
+function storyOf(card) {
+  const [, name, rest] = card.text.match(/^([^:]{2,60}): (.+)$/) || [null, "", card.text];
+  const all = rest.split(/,\s+/);
+  return { name, parts: all.length > 3 ? [all[0], all[1], all.slice(2).join(", ")] : all };
 }
 
-// What the meeting screen shows now, read in the page.
+// The words that say a card is on screen: its name, a part of it, or its first six words.
+function wordsOf(s, card) {
+  if (s.kind === "interview" && !card.tag && !card.todo) {
+    const { name, parts } = storyOf(card);
+    return [name, ...parts].filter((t) => t.length > 3);
+  }
+  return [card.text, card.text.split(/[,:?]/)[0], card.text.split(" ").slice(0, 6).join(" ")];
+}
+
+// What the meeting's window shows now, read in the page.
 function look(page) {
   return page.evaluate((HANGUL_SRC) => {
     const hangul = new RegExp(HANGUL_SRC);
     const root = document.getElementById("meeting");
-    const vis = (n) => {
-      if (!n) return false;
-      const r = n.getBoundingClientRect();
-      const st = getComputedStyle(n);
-      return r.width > 0 && r.height > 0 && st.visibility !== "hidden" && st.display !== "none";
-    };
-    const inView = (n) => {
-      if (!vis(n)) return false;
-      const r = n.getBoundingClientRect();
-      return r.top >= 0 && r.left >= 0 && r.bottom <= innerHeight + 0.5 && r.right <= innerWidth + 0.5;
-    };
-    const block = root.querySelector('[aria-live="polite"] > div');
-    const hint = block && vis(block) ? {
-      label: (block.querySelector(".mz-hintlabel") || {}).innerText || "",
-      text: block.innerText,
-      faded: block.classList.contains("faded"),
-      ladder: !!block.querySelector(".mz-dots"),
-      inView: inView(block),
-    } : null;
-    // Every surface of the meeting: the text, the attributes a reader hears, and the fields.
-    const surfaces = [root.innerText, (document.getElementById("mz-toast") || {}).innerText || "",
-      (document.getElementById("mz-live") || {}).innerText || ""];
+    const text = (sel) => { const n = root.querySelector(sel); return n ? n.innerText.replace(/\s+/g, " ").trim() : ""; };
+    const surfaces = [root.innerText, (document.getElementById("zw-toast") || {}).innerText || "", (document.getElementById("mz-live") || {}).innerText || ""];
     for (const n of root.querySelectorAll("[aria-label], [placeholder], [title]")) {
       surfaces.push(n.getAttribute("aria-label") || "", n.getAttribute("placeholder") || "", n.getAttribute("title") || "");
     }
     for (const n of root.querySelectorAll("input, textarea")) surfaces.push(n.value || "");
-    const korean = surfaces.filter((t) => hangul.test(t)).map((t) => t.slice(0, 120));
-    const pills = Array.from(root.querySelectorAll(".mz-pill")).filter(vis).map((p) => ({ cls: p.className, text: p.innerText.replace(/\s+/g, " ").trim() }));
-    const time = root.querySelector(".mz-time");
-    const stuck = root.querySelector('[data-k="stuck"]');
-    const promise = root.querySelector(".mz-promise");
-    const current = root.querySelector('[aria-current="step"]');
+    const whole = [...root.querySelectorAll(".buttons-big button, .big")].every((n) => { const r = n.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth + 0.5; });
     return {
-      live: !!root.querySelector(".mz-island, .mz-ptop"),
-      wrap: !!root.querySelector('[data-k="wrap-close"]'),
-      hint, korean, pills,
-      time: time ? { text: time.innerText.trim(), cls: time.className.replace("mz-time", "").trim() } : null,
-      stuck: stuck ? { visible: vis(stuck), inView: inView(stuck) } : null,
-      promise: promise && vis(promise) ? { text: promise.innerText, inView: inView(promise) } : null,
-      toast: ((document.getElementById("mz-toast") || {}).innerText || "").trim(),
-      aiTag: /\[AI\]/.test(root.innerText),
-      assistSwitch: !!root.querySelector('[data-k="assist"], [data-k="assist-prep"], [data-k="chip-enable"]'),
-      ladderWords: /Practice \d\/3|Next step · (hint|answer)/.test(root.innerText),
-      current: current ? current.innerText.replace(/\s+/g, " ").trim() : "",
-      oneCard: ((root.querySelector(".mz-one .mz-navhead") || {}).innerText || "").trim(),
-      island: ((root.querySelector(".mz-now, .mz-pnow") || {}).innerText || "").trim(),
+      live: !!root.querySelector(".zp"),
+      mode: text(".zp .min span:first-child"),
+      min: text(".zp .min span:last-child"),
+      clock: text(".zp .clock"),
+      said: text(".zp .said"),
+      ai: text(".zp .said .ai"),
+      buttons: [...root.querySelectorAll(".buttons-big button")].map((b) => b.innerText.trim()),
+      whole,
+      h1: text("h1"),
+      korean: surfaces.filter((t) => hangul.test(t)).map((t) => t.slice(0, 120)),
+      toast: ((document.getElementById("zw-toast") || {}).innerText || "").trim(),
     };
   }, HANGUL.source);
 }
 
-async function click(page, key, timeout = 10000) {
-  await page.locator(k(key)).first().click({ timeout });
-}
+const click = (page, key, timeout = 10000) => page.locator(k(key)).first().click({ timeout });
 
 // ---- prep, through the app's own screens ----
 
 async function openMeetings(page) {
   await page.locator("#menu").click();
   await page.locator('#screens [data-screen="meeting"]').click();
-  await page.locator(k("new")).waitFor({ timeout: 15000 });
+  await page.locator(k("new-chat")).waitFor({ timeout: 15000 });
 }
 
 // A new prep started while the list is still loading stays open when the list arrives.
@@ -118,403 +87,306 @@ async function slowListPass(page) {
     }))).then((all) => all.length);
   });
   await openMeetings(page);
-  await click(page, "new");
-  await page.locator(k("lang-en")).waitFor();
+  await click(page, "new-chat");
+  await page.locator(k("person")).fill("Dana");
   const failures = [];
-  if (!(await page.evaluate(() => window.releaseList()))) failures.push("the list was not asked for");
-  if (!(await page.locator(k("lang-en")).count())) failures.push("the list, arriving late, closed the new prep");
-  return failures;
+  if (!(await page.evaluate(() => window.releaseList()))) failures.push("no list was asked for");
+  const v = await page.locator(k("person")).inputValue().catch(() => null);
+  if (v !== "Dana") failures.push("the new prep did not stay open when the list arrived: " + v);
+  return failures.concat(page.errors);
 }
 
-// Prepares and starts the scenario's meeting as the owner would; leaves it live, before the call.
 async function prepMeeting(page, s) {
   await openMeetings(page);
-  await click(page, "new");
-  await click(page, "lang-en");
-  await click(page, "kind-" + s.kind);
+  await click(page, "new-" + s.kind);
   const p = s.prep;
+  const cards = p.cards || [];
+  if (s.kind !== "coding") await page.locator(k("person")).fill(p.person || "");
+  if (s.kind === "chat") await page.locator(k("goal")).fill(p.purpose || "");
   if (s.kind === "coding") {
-    await page.locator(k("prob-own")).waitFor({ timeout: 15000 });
-    if (p.problem_id) await click(page, "prob-" + p.problem_id);
-    else {
-      await click(page, "prob-own");
-      await page.locator(k("reqs-text")).fill((p.reqs_custom || []).join("\n"));
+    await page.locator(k("problem") + " option").nth(1).waitFor({ state: "attached" });
+    if (s.play === "practice") await page.locator(k("problem")).selectOption(p.problem_id || "");
+  }
+  if (s.play === "real") {
+    await click(page, "play-real");
+    for (const aid of s.aids) await page.locator(k("aid-" + aid)).check();
+  }
+  await page.locator(k("minutes")).fill(String(s.minutes));
+  await click(page, "next");
+  const of = (tag) => cards.filter((c) => (tag === "promise" ? c.todo : c.tag === tag && !c.todo)).map((c) => c.text).join("\n");
+  const extra = async (tag, text) => {
+    if (!text) return;
+    if (!(await page.locator(k("x-" + tag)).isVisible())) await click(page, "more-lines");
+    await page.locator(k("x-" + tag)).fill(text);
+  };
+  if (s.kind === "chat") {
+    const lines = cards.filter((c) => !c.todo && c.tag !== "they_ask");
+    for (const [i, c] of lines.entries()) {
+      if (i > 2) await click(page, "more");
+      await page.locator(k("line-" + (i + 1))).fill(c.text);
     }
+    await extra("they_ask", of("they_ask"));
+    await extra("promise", of("promise"));
+  } else if (s.kind === "interview") {
+    for (const [i, c] of cards.filter((x) => !x.tag).entries()) {
+      if (i > 0) await click(page, "more");
+      const { name, parts } = storyOf(c);
+      await page.locator(k(`story-${i + 1}-name`)).fill(name);
+      for (const [n, t] of parts.entries()) await page.locator(k(`story-${i + 1}-${n + 1}`)).fill(t);
+    }
+    await extra("my_q", of("my_q"));
+    await extra("they_ask", of("they_ask"));
   } else {
-    await page.locator(k("person")).fill(p.person || "");
-    await page.locator(k("purpose")).fill(p.purpose || "");
+    if (p.reqs_custom && p.reqs_custom.length) await page.locator(k("reqs")).fill(p.reqs_custom.join("\n"));
+    if (cards.length) await page.locator(k("steps")).fill(cards.map((c) => c.text).join("\n"));
   }
-  await click(page, "next");
-  await page.locator(k("min-30")).waitFor();
-  if ([15, 30, 40, 45, 60, 90].includes(s.minutes)) await click(page, "min-" + s.minutes);
-  else await page.locator(k("minutes")).fill(String(s.minutes));
-  await click(page, "next");
-  await page.locator(k("cadd-main")).waitFor();
-  let firstMain = true;
-  for (const c of p.cards || []) {
-    const cat = catOf(c);
-    let key;
-    if (cat === "main" && firstMain) key = "card-0";
-    else {
-      await click(page, "cadd-" + cat);
-      key = await page.evaluate(() => document.activeElement && document.activeElement.dataset.k);
-    }
-    if (cat === "main") firstMain = false;
-    await page.locator(k(key)).fill(c.text);
-    if (c.kw) await page.locator(k(key.replace("card-", "kw-"))).fill(c.kw);
-  }
-  await click(page, "next");
-  await page.locator(k("title")).waitFor();
-  if (s.kind !== "chat") {
-    await click(page, "play-" + s.play);
-    await page.locator(k("play-" + s.play) + '[aria-pressed="true"]').waitFor();
-    if (s.assist) {
-      await click(page, "assist-prep");
-      await page.locator(k("assist-prep") + '[aria-checked="true"]').waitFor();
-    }
-    if (s.accom) {
-      await click(page, "accom-prep");
-      await page.locator(k("accom-prep") + '[aria-checked="true"]').waitFor();
-    }
-  }
-  await page.locator(k("title")).fill(p.title);
-  await click(page, "next");
-  await page.locator(k("call-start")).waitFor({ timeout: 15000 });
-}
-
-// ---- judging a Stuck moment ----
-
-function judge(s, expect, view, typed) {
-  const h = view.hint;
-  const text = squash(h && h.text);
-  const has = (t) => !!t && text.includes(squash(t));
-  if (expect.none) return !h;
-  if (expect.calm) return !!h && [T.calmLabel, T.restLabel].includes(squash(h.label));
-  if (expect.rung) return !!h && squash(h.label).startsWith(`Practice ${expect.rung}/${s.kind === "coding" ? 5 : 3}`);
-  if (expect.text) return has(expect.text);
-  if (expect.own_notes) {
-    // The owner's own lines in the hint itself: not a ladder rung, not a picker of one section.
-    const picker = !!h && / · pick one$/.test(squash(h.label));
-    return !!h && !h.ladder && !picker && ((s.prep.cards || []).some((c) => has(c.text)) || typed.some(has));
-  }
-  const c = s.prep.cards.find((x) => x.key === expect.card);
-  if (h && (has(c.text) || (c.kw && has(c.kw)) || has(firstClause(c.text)))) return true;
-  // A promise is pinned above the cards: in sight, it is the help.
-  return !!(c.todo && view.promise && view.promise.inView && squash(view.promise.text).includes(squash(c.text)));
+  await click(page, "start");
+  await page.locator("#meeting .zp").waitFor({ timeout: 10000 });
 }
 
 // ---- the timeline ----
 
-// Plays `s` on `page` (signed in, fake clock installed: browser.newPage with {clock: true}).
-// opts.out: where failure screenshots go. Returns {id, stucks, help, failures, checks, notes}.
 async function playScenario(page, s, opts = {}) {
-  const out = opts.out;
-  const res = { id: s.id, kind: s.kind, play: s.play, stucks: [], help: null, failures: [], checks: [] };
-  const cards = storedCards(s);
-  const idx = Object.fromEntries(cards.map((c, i) => [c.key, i]));
-  const nav = cards.map((c, i) => (catOf(c) === "promise" ? -1 : i)).filter((i) => i >= 0);
-  const typed = [];
-  const rules = new Set([...s.rules, "english_only", "label_visible_while_assist", "label_visible_while_accom", "no_ladder_in_real"]);
-  let cur = 0;
-  let t0 = null;
+  const steps = [];
+  const failures = [];
+  const helps = [];
   let shots = 0;
-  let step = "prep";
-
-  const fail = async (what) => {
-    res.failures.push(`${step}: ${what}`);
-    if (out && shots < 12) {
-      shots += 1;
-      const file = path.join(out, `${s.id}-${shots}.png`);
-      await page.screenshot({ path: file, fullPage: true }).catch(() => null);
-    }
+  const cards = new Map((s.prep.cards || []).map((c) => [c.key, c]));
+  const only = s.kind === "coding" && s.play === "real" && !s.aids.length;
+  let at = "prep";
+  const fail = async (why) => {
+    failures.push(`${s.id} ${at}: ${why}`);
+    if (opts.out && shots < 12) await page.screenshot({ path: path.join(opts.out, `${s.id}-${String(++shots).padStart(2, "0")}.png`) }).catch(() => null);
   };
-  const ok = (name, pass, detail) => {
-    res.checks.push({ step, name, pass, detail });
-    return pass ? null : fail(`${name}: ${detail}`);
+  const has = (v, texts) => texts.some((t) => squash(v.said + " " + v.clock).toLowerCase().includes(squash(t).toLowerCase()));
+
+  // What must be true on every live screen, whatever the scenario's rules list says.
+  const rules = async (v) => {
+    if (v.korean.length) await fail("Korean on screen: " + v.korean[0]);
+    if (!v.live) return;
+    if (!v.whole) await fail("something of the remote is cut off");
+    if (s.assist && v.mode !== "Practice · AI on") await fail(`the AI label is not on screen: "${v.mode}"`);
+    if (s.aids.length && v.mode !== "Approved aids") await fail(`the aids label is not on screen: "${v.mode}"`);
+    if (s.play === "real" && v.ai) await fail("a hint in a real session: " + v.ai);
+    if (only && (v.buttons.length || !/^\+?\d+ min left$/.test(v.said))) await fail(`a real test with nothing approved shows more than the time: ${JSON.stringify([v.said, v.buttons])}`);
+    if (!s.aids.includes("breaks") && s.play === "real" && /break\?/.test(v.clock)) await fail("a break reminder nobody approved");
   };
 
-  // The rules, against what is on screen now.
-  async function rulesNow(view) {
-    view = view || (await look(page));
-    if (rules.has("english_only") && view.korean.length) await fail("Korean on an English meeting: " + JSON.stringify(view.korean.slice(0, 3)));
-    if (!view.live) return view;
-    const pill = (cls, text) => view.pills.some((p) => p.cls.includes(cls) && p.text === text);
-    if (s.assist && !pill("assist", T.labelAssist)) await fail("the hints-on label is not on screen");
-    if (s.accom && !pill("accom", T.labelAccom)) await fail("the accommodation label is not on screen");
-    if (!s.assist && view.pills.some((p) => p.cls.includes("assist"))) await fail("a hints-on label with hints off");
-    if (s.play === "real") {
-      if (view.assistSwitch || view.ladderWords || (view.hint && view.hint.ladder)) await fail("a hint ladder in a real session");
-      if (rules.has("no_ai_hint_in_real") && view.aiTag) await fail("an [AI] line in a real session");
-    }
-    if (rules.has("timer_only")) {
-      if (view.stuck || view.hint) await fail("timer only, yet Stuck or a hint shows");
-      if (view.island !== "Hints off · time only") await fail("timer only, yet the island says " + view.island);
-    }
-    if (rules.has("promise_pinned")) {
-      for (const c of cards.filter((x) => x.todo)) {
-        if (!view.promise || !squash(view.promise.text).includes(squash(c.text))) await fail("the promise is not pinned: " + c.text);
+  const errors = () => page.errors.splice(0).forEach((e) => failures.push(`${s.id} ${at}: ${e}`));
+  let clock = 0;
+  const to = async (t) => {
+    // In steps of a minute, with the break reminders looked at on the way: a white line, 20 seconds.
+    while (clock < t) {
+      const next = Math.min(t, (Math.floor(clock / 60) + 1) * 60);
+      await page.clock.runFor((next - clock) * 1000);
+      clock = next;
+      if (clock % BREAK_SECS === 0 && !only) {
+        await page.clock.runFor(3000);
+        clock += 3;
+        const v = await look(page);
+        const due = clock < s.minutes * 60 && (s.play === "real" ? s.aids.includes("breaks") : s.kind === "coding");
+        if (v.live && due !== /break\?/.test(v.clock)) await fail(`${due ? "no" : "a"} break reminder at ${Math.floor(clock / 60)} min: "${v.clock}"`);
       }
     }
-    return view;
-  }
-
-  const fakeNow = () => page.evaluate(() => Date.now());
-
-  // Moves the fake clock to `at` seconds into the call, stopping just past each 20-minute mark to
-  // see whether a break reminder came (only with accommodation, and never past the planned end).
-  async function advance(at, ended) {
-    const now = await fakeNow();
-    let from = Math.floor((now - t0) / 1000);
-    if (at <= from) return;
-    for (let b = (Math.floor(from / BREAK_SECS) + 1) * BREAK_SECS; b + 6 <= at; b += BREAK_SECS) {
-      await page.clock.fastForward(t0 + (b + 6) * 1000 - (await fakeNow()));
-      const view = await look(page);
-      const came = view.toast.includes(T.breakToast);
-      const due = s.accom && !ended && b < s.minutes * 60;
-      const name = due ? "break reminder at " + b / 60 + " min" : `no break reminder at ${b / 60} min (${ended ? "after the end" : b >= s.minutes * 60 ? "past the planned end" : "no accommodation"})`;
-      await ok(name, due ? came && !!view.hint && squash(view.hint.label) === T.restLabel : !came, `toast "${view.toast}"`);
-      from = b + 6;
-    }
-    const left = t0 + at * 1000 - (await fakeNow());
-    if (left > 0) await page.clock.fastForward(left);
-  }
-
-  // Waits for the card on now to be `i` (the list's current item, or the one-card heading).
-  async function onCard(i) {
-    cur = i;
-    const n = cards.length;
-    await page.waitForFunction(([i, n]) => {
-      const root = document.getElementById("meeting");
-      const item = root.querySelector(`[data-k="go-${i}"]`);
-      if (item) return item.getAttribute("aria-current") === "step";
-      const head = root.querySelector(".mz-one .mz-navhead");
-      if (head) return head.innerText.trim() === `Your note ${i + 1}/${n}`;
-      return true;
-    }, [i, n], { timeout: 5000 }).catch(() => fail(`the card on now did not become ${i + 1}`));
-  }
-
-  // Until the hint stops changing (a ladder rung comes over the socket).
-  async function settle(before) {
-    for (let i = 0; i < 20; i++) {
-      const view = await look(page);
-      if (JSON.stringify(view.hint) !== JSON.stringify(before)) return view;
-      await page.waitForTimeout(50);
-    }
-    return look(page);
-  }
-
-  async function pressStuck() {
-    const before = (await look(page)).hint;
-    if (opts.view === "phone") await page.locator(k("stuck")).tap();
-    else {
-      await page.evaluate(() => document.activeElement && document.activeElement.blur && document.activeElement.blur());
-      await page.keyboard.press("Space");
-    }
-    return settle(before);
-  }
+  };
 
   try {
     await prepMeeting(page, s);
-    await rulesNow();
     for (const e of s.timeline) {
-      step = `${e.at} ${e.type}`;
-      const at = secs(e.at);
-      if (e.type === "call_start") {
-        await click(page, "call-start");
-        t0 = Math.floor((await fakeNow()) / 1000) * 1000;
-        await page.locator(k("call-reset")).waitFor({ timeout: 5000 });
-        const view = await look(page);
-        await ok("Call started", view.toast.includes(T.clockSet), `toast "${view.toast}"`);
-        const want = s.kind === "coding" ? `${s.minutes} min left` : `0 / ${s.minutes} min`;
-        await ok("the clock starts from 0", view.time && view.time.text === want, `"${view.time && view.time.text}", want "${want}"`);
-        await rulesNow(view);
-        continue;
-      }
-      if (t0 === null) continue; // what is said before the call
-      await advance(at, false);
-      if (e.type === "say" || e.type === "silence") continue;
-      if (e.type === "stuck") {
-        const one = { at: e.at, expect: e.expect, taps: e.taps || [], hit: false };
-        if (rules.has("timer_only")) {
-          const view = await look(page);
-          one.saw = view.hint ? squash(view.hint.text) : null;
-          one.hit = judge(s, e.expect, view, typed);
-          one.note = "timer only: no Stuck button";
-        } else {
-          let view;
-          for (let n = 0; n < (e.presses || 1); n++) view = await pressStuck();
-          for (const tap of e.taps || []) {
-            const [kind, what] = tap.split(":");
-            const key = kind === "chip" ? "chip-" + what : "pick-" + idx[what];
-            const there = await page.locator(k(key)).count();
-            if (!there) {
-              one.note = (one.note ? one.note + "; " : "") + `no ${tap} on screen`;
-              continue;
-            }
-            const before = (await look(page)).hint;
-            await click(page, key);
-            if (kind === "pick" || what === "nextnote") await onCard(kind === "pick" ? idx[what] : (nav.find((i) => i > cur) ?? cur));
-            view = await settle(before);
-          }
-          one.saw = view.hint ? `${squash(view.hint.label)} | ${squash(view.hint.text).slice(0, 160)}` : null;
-          one.hit = judge(s, e.expect, view, typed);
-          await rulesNow(view);
-        }
-        res.stucks.push(one);
-        continue;
-      }
-      if (e.type === "next") {
-        const to = nav.find((i) => i > cur);
-        if (to === undefined) await fail("no next card");
-        else {
-          await click(page, "next-item");
-          await onCard(to);
-        }
-      } else if (e.type === "go") {
-        await click(page, "go-" + idx[e.card]);
-        await onCard(idx[e.card]);
-      } else if (e.type === "mark") {
+      at = e.at + " " + e.type;
+      if (["say", "silence", "call_start"].includes(e.type)) continue;
+      if (e.type !== "wrap") await to(secs(e.at));
+      if (e.type === "next") await click(page, "tap");
+      else if (e.type === "mark") {
         await click(page, "mark");
-        await page.locator("#mz-toast").getByText("Marked at").waitFor({ timeout: 5000 });
-        if (e.label) {
-          const word = e.label === "missed" ? "Missed question" : "Follow up";
-          await page.locator("#mz-toast button", { hasText: word }).click();
-          await page.locator("#mz-toast").getByText(word).waitFor({ timeout: 5000 });
-          typed.push(word);
-        }
+        await page.waitForTimeout(100);
+        const v = await look(page);
+        if (v.clock !== "Marked") await fail(`the mark was not said: "${v.clock}"`);
       } else if (e.type === "note") {
-        await click(page, opts.view === "phone" ? "memo-open" : "widgets");
-        await page.locator(k("memo-text")).fill(e.text);
-        await page.locator(k("memo-text")).press("Enter");
-        await page.locator("#mz-toast").getByText("Note saved").waitFor({ timeout: 5000 });
-        typed.push(e.text);
-        await rulesNow();
-        await click(page, "w-close");
+        await click(page, "mark");
       } else if (e.type === "clock") {
-        const view = await look(page);
-        await ok(`clock reads "${e.expect}"`, !!view.time && view.time.text === e.expect && view.time.cls === (e.tone || ""),
-          `"${view.time && view.time.text}" (${view.time && view.time.cls})`);
-      } else if (e.type === "end") {
-        const key = (await page.locator(k("end2")).count()) ? "end2" : "end";
-        await click(page, key);
-        await click(page, key + "-yes");
-        await page.locator(k("wrap-close")).waitFor({ timeout: 10000 });
-        await rulesNow();
-        // Nothing of the live screen goes on after the end: no break reminder, however long.
-        await advance(at + 25 * 60, true);
-      } else if (e.type === "wrap") {
-        if (s.kind === "chat") {
-          await click(page, "to2");
-          await click(page, "to3");
-          const subject = await page.locator(k("subject")).inputValue();
-          const body = await page.locator(k("body")).inputValue();
-          await ok("an English draft is ready", !!subject && !!body && !HANGUL.test(subject + body), `subject "${subject}"`);
-          await rulesNow();
-          await click(page, "later");
+        const v = await look(page);
+        if (!squash([v.min, v.clock, v.said].join(" ")).includes(e.expect)) await fail(`the clock says "${v.min}" "${v.clock}", want "${e.expect}"`);
+      } else if (e.type === "stuck") {
+        const x = e.expect;
+        const own = [...cards.values()].flatMap((c) => wordsOf(s, c));
+        const seen = [];
+        let ok = false;
+        if (x.none) {
+          const v = await look(page);
+          seen.push(v.said);
+          ok = !v.buttons.length;
         } else {
-          await page.locator(k("next-one")).fill("Lead with the result, then the numbers");
-          await rulesNow();
-          await click(page, "save-review");
+          // One press for help; then, for a line of one's own, the whole list.
+          await click(page, "help");
+          await page.waitForTimeout(150);
+          let v = await look(page);
+          await rules(v);
+          seen.push(v.said);
+          if (x.rung) ok = new RegExp(`int ${x.rung} of \\d`).test(v.ai);
+          else if (x.calm) ok = !!v.said && (s.kind === "coding" || /^Say this|^To end|AI hint/.test(v.said));
+          else {
+            const want = x.card ? wordsOf(s, cards.get(x.card)) : x.own_notes ? own : [x.text];
+            ok = has(v, want);
+            if (!ok) {
+              await click(page, "hold");
+              v = await look(page);
+              await rules(v);
+              seen.push(v.said);
+              ok = has(v, want);
+              if ((await look(page)).buttons[0] === "Close") await click(page, "tap");
+            }
+          }
         }
-        await page.locator(k("new")).waitFor({ timeout: 10000 });
-        const view = await look(page);
-        await ok("saved to the list", view.toast.includes(T.saved), `toast "${view.toast}"`);
-        await rulesNow(view);
-      }
-      if (e.type !== "end" && e.type !== "wrap") await rulesNow();
+        helps.push({ at: e.at, expect: x, ok, seen });
+      } else if (e.type === "end") {
+        await click(page, "end");
+        await click(page, "end-yes");
+        await page.locator(k("later")).waitFor({ timeout: 10000 });
+      } else if (e.type === "wrap") await wrapUp(page, s, fail);
+      await page.waitForTimeout(30);
+      await rules(await look(page));
+      errors();
+      steps.push(at);
     }
   } catch (error) {
-    await fail("stopped: " + String(error.message || error).split("\n")[0]);
+    await fail(String(error.message).split("\n")[0]);
   }
-  const n = res.stucks.length;
-  res.help = n ? res.stucks.filter((x) => x.hit).length / n : null;
-  res.errors = (page.errors || []).slice(0, 10);
-  for (const err of res.errors) res.failures.push("page error: " + err);
-  return res;
+  errors();
+  const help = helps.length ? helps.filter((h) => h.ok).length / helps.length : null;
+  return { id: s.id, steps, helps, help, failures };
 }
 
-// ---- the phone, and the latency of a press ----
-
-// Starts the scenario's meeting on a phone and checks that Stuck, and the hint it opens, are in
-// the viewport without scrolling. Ends the meeting.
-async function phonePass(page, s) {
-  const res = { id: s.id, failures: [] };
-  try {
-    await prepMeeting(page, s);
-    await click(page, "call-start");
-    await page.locator(k("call-reset")).waitFor({ timeout: 5000 });
-    await page.evaluate(() => window.scrollTo(0, 0));
-    let view = await look(page);
-    if (s.rules.includes("timer_only")) {
-      if (view.stuck) res.failures.push("timer only, yet Stuck shows on the phone");
-    } else {
-      if (!view.stuck || !view.stuck.inView) res.failures.push("Stuck is not within the phone's viewport");
-      await page.locator(k("stuck")).tap();
-      await page.waitForFunction(() => !!document.querySelector('#meeting [aria-live="polite"] > div'), null, { timeout: 5000 }).catch(() => null);
-      view = await look(page);
-      if (!view.hint || !view.hint.inView) res.failures.push("the hint is not within the phone's viewport");
-      if (!view.stuck || !view.stuck.inView) res.failures.push("Stuck left the viewport once the hint opened");
-    }
-    if (view.korean.length) res.failures.push("Korean on the phone: " + view.korean[0]);
-    await click(page, "end");
-    await click(page, "end-yes");
-    await page.locator(k("wrap-close")).waitFor({ timeout: 10000 });
-  } catch (error) {
-    res.failures.push("stopped: " + String(error.message || error).split("\n")[0]);
+// What is left to do after it: a chat's promises and a thank-you that is not sent, a test's one line.
+async function wrapUp(page, s, fail) {
+  if (s.kind === "chat") {
+    await page.locator(k("promise-1")).fill("Send my portfolio link");
+    await page.locator(k("theirs")).fill("introduce me to the lead");
+    await click(page, "next");
+    const body = await page.locator(k("body")).inputValue();
+    if (!/^Hi \w+,\n\nThank you for talking with me today\. Thank you also for offering to introduce me to the lead\. I will send my portfolio link/.test(body)) await fail("the thank-you: " + body);
+    await click(page, "later");
+  } else {
+    await page.locator(k("next-one")).fill("Say the result first");
+    await click(page, "save");
   }
-  return res;
+  await page.locator(k("new-chat")).waitFor({ timeout: 10000 });
+  // The list as it is read again.
+  const want = s.kind === "chat" ? "thank-you needs an email address" : "Finished";
+  await page.locator("#meeting .item", { hasText: want }).first().waitFor({ timeout: 5000 }).catch(() => fail(`the list does not say "${want}"`));
 }
 
-// Arms a one-shot measure in the page: from the input event's own timestamp (the Space key or the
-// tap) to the first frame after the hint is in the page and has a size.
-const ARM = () => {
-  window.__lat = null;
-  const on = (ev) => {
-    if (ev.type === "keydown" && ev.key !== " ") return;
-    document.removeEventListener("keydown", on, true);
-    document.removeEventListener("pointerdown", on, true);
-    const t0 = ev.timeStamp;
-    const look = () => {
-      const b = document.querySelector('#meeting [aria-live="polite"] > div');
-      if (b && b.getBoundingClientRect().height > 0 && b.innerText.trim()) requestAnimationFrame(() => { window.__lat = performance.now() - t0; });
-      else requestAnimationFrame(look);
+// ---- every window, light and dark ----
+
+// The windows of docs/hud.md one after the other, at the desktop app's smallest and usual widths:
+// nothing wider than its window, no page error, no Korean. The pictures stay in `out`.
+async function windowPass(newPage, out) {
+  const failures = [];
+  for (const [scheme, width] of [["light", 400], ["dark", 860]]) {
+    const page = await newPage({ width, height: 700 }, scheme);
+    let n = 0;
+    const shot = async (name) => {
+      await page.waitForTimeout(150);
+      const v = await page.evaluate(() => { const m = document.getElementById("meeting"); return [m.scrollWidth - m.clientWidth, m.innerText]; });
+      if (v[0] > 1) failures.push(`${scheme} ${name}: ${v[0]} px wider than the window`);
+      if (HANGUL.test(v[1])) failures.push(`${scheme} ${name}: Korean on screen`);
+      if (out) await page.screenshot({ path: path.join(out, `window-${scheme}-${String(++n).padStart(2, "0")}-${name}.png`) });
     };
-    requestAnimationFrame(look);
-  };
-  document.addEventListener("keydown", on, true);
-  document.addEventListener("pointerdown", on, true);
-};
-
-// `n` presses on a live meeting of `s` (real clock), each from a closed hint. Gives the samples
-// in ms; ends the meeting.
-async function latencyPass(page, s, n, view) {
-  const samples = [];
-  await prepMeeting(page, s);
-  await click(page, "call-start");
-  await page.locator(k("call-reset")).waitFor({ timeout: 5000 });
-  for (let i = 0; i < n; i++) {
-    if (await page.locator(k("hint-close")).count()) await click(page, "hint-close");
-    await page.waitForFunction(() => !document.querySelector('#meeting [aria-live="polite"] > div'));
-    await page.evaluate(ARM);
-    if (view === "phone") await page.locator(k("stuck")).tap();
-    else {
-      await page.evaluate(() => document.activeElement && document.activeElement.blur && document.activeElement.blur());
-      await page.keyboard.press("Space");
+    const fill = (key, text) => page.locator(k(key)).fill(text);
+    try {
+      await openMeetings(page);
+      await click(page, "new-chat");
+      await fill("person", "Dana");
+      await fill("goal", "Ask for a referral");
+      await shot("who");
+      await click(page, "next");
+      await fill("line-1", "How is the new team going?");
+      await page.locator(k("line-1")).press("Enter");
+      if (!(await page.locator(k("line-2")).evaluate((n) => n === document.activeElement))) failures.push(`${scheme}: Enter did not go to the next line`);
+      await fill("line-2", "I still owe you my portfolio link, I will send it today");
+      const big = await page.locator(".preview .zh-line .big").innerText();
+      if (big !== "I still owe you my portfolio link") failures.push(`${scheme}: the preview shows "${big}"`);
+      await shot("lines");
+      await click(page, "choose");
+      await click(page, "word-5");
+      await click(page, "word-6");
+      const chosen = await page.locator(".preview .zh-line .big").innerText();
+      if (chosen !== "Portfolio link") failures.push(`${scheme}: the words chosen show "${chosen}"`);
+      await shot("words");
+      await click(page, "try");
+      await page.locator(k("key-space")).click();
+      await shot("try");
+      await click(page, "back");
+      await click(page, "later");
+      await click(page, "new-interview");
+      await fill("person", "Northwind");
+      await click(page, "play-real");
+      // Ticking moves nothing: the next click lands where it was aimed.
+      const place = () => page.locator(k("aid-question")).boundingBox();
+      const before = await place();
+      await page.locator(k("aid-breaks")).check();
+      if (JSON.stringify(await place()) !== JSON.stringify(before)) failures.push(`${scheme}: the list moved under the pointer`);
+      await shot("aids");
+      await click(page, "next");
+      await fill("story-1-name", "Payment outage");
+      await fill("story-1-1", "Double charges at checkout");
+      await fill("story-1-2", "Rolled back in 20 min");
+      await shot("stories");
+      await click(page, "later");
+      await click(page, "new-coding");
+      await click(page, "play-real");
+      await shot("which-test");
+      await click(page, "next");
+      await fill("steps", "Read it twice");
+      const warn = await page.locator("#meeting .state").innerText();
+      if (warn !== "Will show: the time left. Nothing else.") failures.push(`${scheme}: no word on the missing approval`);
+      if (await page.locator(".preview .zh-line, .preview .zh-card").count()) failures.push(`${scheme}: the preview shows a step nobody approved`);
+      await shot("steps");
+      await click(page, "start");
+      await page.locator(k("end")).waitFor();
+      await shot("live");
+      await click(page, "end");
+      await click(page, "end-yes");
+      await shot("one-line");
+      await click(page, "save");
+      await page.locator(k("new-chat")).waitFor();
+      await shot("home");
+    } catch (error) {
+      failures.push(`${scheme} (window ${n}): ${String(error.message).split("\n")[0]}`);
     }
-    await page.waitForFunction(() => window.__lat !== null, null, { timeout: 5000 });
-    samples.push(await page.evaluate(() => window.__lat));
+    failures.push(...page.errors.map((e) => `${scheme}: ${e}`));
+    await page.context().close();
   }
-  const key = (await page.locator(k("end2")).count()) ? "end2" : "end";
-  await click(page, key);
-  await click(page, key + "-yes");
-  await page.locator(k("wrap-close")).waitFor({ timeout: 10000 });
-  return samples;
+  return failures;
 }
 
-function percentile(xs, p) {
-  const a = [...xs].sort((x, y) => x - y);
-  if (!a.length) return null;
-  return a[Math.min(a.length - 1, Math.ceil((p / 100) * a.length) - 1)];
+// ---- latency: from the press to the line on screen, on the real clock ----
+
+async function latencyPass(page, s, n) {
+  await prepMeeting(page, s);
+  const out = await page.evaluate(async (n) => {
+    const root = document.getElementById("meeting");
+    const all = [];
+    for (let i = 0; i < n; i++) {
+      const b = root.querySelector('.buttons-big [data-k="tap"]');
+      const box = root.querySelector(".zp .said");
+      const from = performance.now();
+      const drawn = new Promise((ok) => { const o = new MutationObserver(() => { o.disconnect(); requestAnimationFrame(() => ok(performance.now())); }); o.observe(box, { childList: true, subtree: true, characterData: true }); setTimeout(() => ok(from + 5000), 5000); });
+      b.click();
+      all.push((await drawn) - from);
+      await new Promise((ok) => setTimeout(ok, 60));
+    }
+    return all;
+  }, n);
+  await click(page, "end");
+  await click(page, "end-yes");
+  return out;
 }
 
-module.exports = { slowListPass, playScenario, prepMeeting, phonePass, latencyPass, percentile, look, storedCards };
+function percentile(all, p) {
+  if (!all.length) return null;
+  const sorted = [...all].sort((a, b) => a - b);
+  return sorted[Math.min(sorted.length - 1, Math.ceil((p / 100) * sorted.length) - 1)];
+}
+
+module.exports = { playScenario, prepMeeting, windowPass, slowListPass, latencyPass, look, percentile };

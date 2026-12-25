@@ -1,0 +1,1059 @@
+// The meeting helper's ordinary windows (DESIGN §4.27, docs/hud.md): the list, two screens to
+// prepare, trying the keys, a small page while a call runs, and what is left to do after it. The
+// call itself belongs to the overlay (hud.js): on a Mac over the call, on a phone here as a remote.
+// `ZephyrMeetings(shell)` is started by app.js, which owns the sign-in, the socket and the other
+// screens. The rules are the daemon's; this only offers what they allow. It speaks English.
+"use strict";
+
+window.ZephyrMeetings = (shell) => {
+  const { rpc, clean } = shell;
+  const { split, parts } = window.ZephyrHud;
+  const root = document.getElementById("meeting");
+  const RESUME_SECS = 30 * 60;
+  const MAX_LINES = 5;
+  const MAX_REQS = 12;
+  const KIND = { chat: "Coffee chat", interview: "Interview", coding: "Coding test" };
+  // What a proctor or an interviewer can approve, each by itself. Conditions are never named.
+  const AIDS = {
+    coding: [
+      ["breaks", "Breaks", "a reminder every 20 minutes"],
+      ["place", "Where I was", "the stage I am on, and a note after 12 minutes on one step"],
+      ["steps", "My own steps", "the ones I wrote before the test"],
+      ["reqs", "Requirements", "a list to check off"],
+      ["reading", "Reading help", "the problem one sentence at a time, with its example"],
+      ["checks", "Last checks", "my list before I hand in"],
+    ],
+    interview: [
+      ["breaks", "Breaks", "a reminder every 20 minutes"],
+      ["place", "Where I was", "the part I am on, and what I already told"],
+      ["question", "The question", "a few words of it, over my answer"],
+    ],
+  };
+  const NEXT = { Read: "Read it aloud, a sentence at a time", Example: "Work one small example by hand", Plan: "Pick a method within 3 minutes", Code: "Write the steps before the code", Test: "Run it earlier" };
+
+  const meet = {
+    screen: "home", // home | who | lines | try | live | after | mail
+    list: null,
+    m: null, // the open meeting, as the daemon last returned it
+    d: null, // the prep being written
+    problems: {},
+    want: null, // a meeting id from the address (#meeting/12), opened once connected
+    home: false, // the address asked for the meetings: opened once connected
+    row: 0, // the line shown in the preview
+    hud: null, // the overlay drawn on this screen (preview, keys, remote)
+    shown: null, // what the remote shows
+    saveT: null,
+    saved: "",
+    sending: null,
+    made: "", // the thank-you as last written here: rewritten only while it is untouched
+    ask: null, // a small question asked in place: "delete" | "end"
+    reqs: null, // the requirement lines while they are typed during a test
+    error: "",
+    asking: false,
+    all: false,
+    phone: matchMedia("(pointer: coarse)").matches,
+    live: null, // a live meeting's row, for the banner on the other screens
+  };
+
+  const now = () => Math.floor(Date.now() / 1000);
+  const lines = (text) => String(text || "").split(/\r?\n/).map((s) => s.trim()).filter(Boolean).map((s) => s.slice(0, 200));
+
+  function h(tag, p, ...kids) {
+    const n = document.createElement(tag);
+    for (const [k, v] of Object.entries(p || {})) {
+      if (v === undefined || v === null || v === false) continue;
+      if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+      else if (k === "class") n.className = v;
+      else if (k === "value") n.value = v;
+      else if (k === "checked") n.checked = v;
+      else if (k === "k") n.dataset.k = v;
+      else n.setAttribute(k, v === true ? "" : v);
+    }
+    const flat = kids.flat(2).filter((x) => x !== null && x !== undefined && x !== false);
+    n.append(...flat.map((x) => (typeof x === "string" ? clean(x) : x)));
+    return n;
+  }
+  const btn = (text, k, onclick, cls, more) => h("button", Object.assign({ type: "button", k, onclick, class: cls }, more), text);
+
+  // A short line at the bottom of the window.
+  let toastT = null;
+  const toastBox = h("div", { id: "zw-toast", role: "status" });
+  document.body.append(toastBox);
+  function toast(text) {
+    clearTimeout(toastT);
+    toastBox.replaceChildren(h("span", {}, text));
+    toastT = setTimeout(() => toastBox.replaceChildren(), 4000);
+  }
+  function failed(error, text) {
+    toast(shell.online() ? text : "Not connected. Try again in a moment.");
+    return error;
+  }
+
+  // ---- a meeting as it is written: the draft ----
+
+  const HOW = " · "; // "Dana Kim · ex-teammate": the name, then how the owner knows them
+  const EXTRA = ["close", "they_ask", "my_q", "if_blank", "say", "check", "promise"];
+
+  function fresh(kind) {
+    return { id: null, kind, play: kind === "chat" ? null : "practice", assist: kind !== "chat", aids: [], person: "", role: "", goal: "", title: "", lang: "en", minutes: kind === "chat" ? 30 : 45, planAt: 0,
+      lines: [{ text: "" }, { text: "" }, { text: "" }], stories: [{ name: "", fits: "", b: ["", "", ""] }], extra: {}, steps: "", reqs: "", problem: null, timed: false, old: [] };
+  }
+
+  function draftOf(m) {
+    const d = fresh(m.kind);
+    const [name, ...how] = (m.person || "").split(HOW);
+    Object.assign(d, { id: m.id, play: m.play, assist: m.assist, aids: m.aids || [], person: name, role: how.join(HOW), goal: m.purpose || "", lang: m.lang || "en", minutes: m.minutes, planAt: m.plan_at || 0, timed: true, old: m.cards || [],
+      problem: m.problem && m.problem.id ? m.problem.id : "", reqs: (m.reqs_custom || []).join("\n") });
+    if (m.title && m.title !== autoTitle(d)) d.title = m.title;
+    const of = (tag) => (m.cards || []).filter((c) => (tag === "promise" ? c.todo : c.tag === tag && !c.todo)).map((c) => c.text).join("\n");
+    for (const tag of EXTRA) d.extra[tag] = of(tag);
+    const main = (m.cards || []).filter((c) => !c.todo && !c.tag);
+    if (m.kind === "chat") {
+      d.extra.my_q = "";
+      d.lines = (m.cards || []).filter((c) => !c.todo && (!c.tag || c.tag === "my_q")).map((c) => ({ id: c.id, text: c.text, kw: c.kw, tag: c.tag }));
+      while (d.lines.length < 3) d.lines.push({ text: "" });
+    } else if (m.kind === "interview") {
+      d.stories = main.map((c) => {
+        const b = parts(c.text);
+        while (b.length < 3) b.push("");
+        return { id: c.id, name: c.name || c.kw || "", fits: c.fits || "", b, kw: c.kw, was: c.text };
+      });
+      if (!d.stories.length) d.stories = fresh("interview").stories;
+    } else d.steps = main.map((c) => c.text).join("\n");
+    return d;
+  }
+
+  // The draft as the daemon's cards. A line kept word for word is the same card.
+  function cardsOf(d) {
+    const left = d.old.slice();
+    const card = (text, more) => {
+      const c = Object.assign({ text: clean(text).trim(), who: "me" }, more);
+      if (c.id === undefined) {
+        const at = left.findIndex((o) => o.text === c.text && (o.tag || null) === (c.tag || null) && !!o.todo === !!c.todo);
+        if (at >= 0) {
+          const [o] = left.splice(at, 1);
+          c.id = o.id;
+          if (o.kw && !c.kw) c.kw = o.kw;
+        }
+      }
+      if (c.id === undefined) delete c.id;
+      if (!c.kw || !c.text.includes(c.kw)) c.kw = "";
+      return c;
+    };
+    const extra = (tag) => lines(d.extra[tag]).map((t) => card(t, tag === "promise" ? { todo: true, tag: null } : { tag }));
+    if (d.kind === "chat") {
+      return [...d.lines.filter((l) => l.text.trim()).map((l) => card(l.text, { id: l.id, kw: l.kw, tag: l.tag || null })), ...extra("they_ask"), ...extra("close"), ...extra("promise")];
+    }
+    if (d.kind === "interview") {
+      const told = d.stories.map((s) => {
+        const b = s.b.map((t) => clean(t).trim().replace(/\s+[/→]\s+/g, ", ")).filter(Boolean);
+        const same = s.was && JSON.stringify(parts(s.was)) === JSON.stringify(b);
+        const text = same ? s.was : b.join(" / ") || s.name.trim();
+        return text && card(text, { id: s.id, name: s.name.trim(), fits: s.fits.trim(), kw: s.kw, tag: null });
+      }).filter(Boolean);
+      return [...told, ...extra("they_ask"), ...extra("my_q"), ...extra("if_blank").slice(0, 1)];
+    }
+    return [...lines(d.steps).map((t) => card(t, { tag: null })), ...extra("say").slice(0, 1), ...extra("check")];
+  }
+
+  const problemsOf = (d) => meet.problems[d.lang === "ko" ? "ko" : "en"];
+  const problemOf = (d) => (d.play === "practice" && d.problem && (problemsOf(d) || []).find((p) => p.id === d.problem)) || null;
+  const personOf = (d) => [d.person.trim(), d.kind === "chat" ? d.role.trim() : ""].filter(Boolean).join(HOW).slice(0, 80);
+
+  // The title made when none is typed.
+  function autoTitle(d) {
+    const p = problemOf(d);
+    const who = d.person.trim();
+    return ((d.kind === "coding" && p ? p.title + " · " : who ? who + " · " : "") + KIND[d.kind]).slice(0, 80);
+  }
+
+  // The draft as the overlay reads it, for the preview.
+  function preview(d) {
+    const cards = cardsOf(d).map((c, i) => Object.assign({ id: i + 1, done: false, todo: false, name: "", fits: "" }, c));
+    const p = problemOf(d);
+    const reqs = lines(d.reqs);
+    const real = d.play === "real";
+    const problem = p ? { id: p.id, text: p.text, reqs: p.reqs } : reqs.length ? { id: null, reqs } : null;
+    if (d.kind === "chat" && !cards.some((c) => !c.tag) && !d.goal.trim()) cards.unshift({ id: 0, text: "Your line shows here", kw: "", tag: null });
+    if (d.kind === "interview" && !cards.some((c) => !c.tag)) cards.unshift({ id: 0, text: "Your story shows here", kw: "", name: "Your story", fits: "", tag: null });
+    return { id: 0, kind: d.kind, play: d.play, assist: d.play === "practice" && d.assist, aids: real ? d.aids : [], minutes: d.minutes, person: personOf(d), purpose: d.goal, phase: "live", started: Date.now() / 1000, call_at: null, cur: 0, cards, notes: [], reqs_done: [], rungs: 0, problem };
+  }
+
+  // Saves the draft: a new row the first time, then the same one. The hints and the aids go after
+  // it, by the daemon's own rules.
+  async function save() {
+    const d = meet.d;
+    const p = { title: d.title.trim().slice(0, 80) || autoTitle(d), kind: d.kind, person: personOf(d), purpose: d.goal.trim(), lang: d.lang, minutes: d.minutes, plan_at: d.planAt || 0, cards: cardsOf(d) };
+    if (d.id) p.id = d.id;
+    if (d.play) p.play = d.play;
+    if (d.kind === "coding") {
+      p.problem_id = d.play === "practice" && d.problem ? d.problem : "";
+      p.reqs_custom = lines(d.reqs).slice(0, MAX_REQS);
+    }
+    let m = await rpc("zephyr.meeting_save", p);
+    const assist = d.play === "practice" && d.assist;
+    const aids = d.play === "real" ? d.aids : [];
+    if (d.play && (m.assist !== assist || JSON.stringify(m.aids) !== JSON.stringify(aids))) {
+      m = await rpc("zephyr.meeting_set", Object.assign({ id: m.id }, d.play === "real" ? { aids } : { assist }));
+    }
+        meet.m = m;
+    meet.d = Object.assign(draftOf(m), { title: d.title, timed: d.timed });
+    return m;
+  }
+
+  // Whether anything was written: an empty prep leaves no row behind.
+  const written = (d) => !!(d.id || d.person.trim() || d.goal.trim() || d.title.trim() || cardsOf(d).length || lines(d.reqs).length);
+
+  async function leave(to, force) {
+    if (force || written(meet.d)) {
+      try {
+        await save();
+      } catch (error) {
+        return failed(error, "Not saved: " + shell.said(error));
+      }
+    }
+    go(to);
+  }
+
+  async function start(id) {
+    try {
+      if (!id) id = (await save()).id;
+      const m = await rpc("zephyr.meeting_start", { id });
+      enter(m);
+    } catch (error) {
+      failed(error, "It did not start: " + shell.said(error));
+    }
+  }
+
+  // ---- moving between screens ----
+
+  function go(screen) {
+    meet.screen = screen;
+    meet.ask = null;
+    meet.saved = "";
+    if (screen === "home") {
+      meet.m = null;
+      meet.d = null;
+      load();
+      return;
+    }
+    draw(true);
+  }
+
+  // Shows a meeting where it is: being prepared, running, or over.
+  function enter(m) {
+    meet.m = m;
+    meet.reqs = null;
+    meet.error = "";
+    meet.made = "";
+    track(m);
+    meet.d = m.phase === "prep" ? draftOf(m) : null;
+    if (m.phase === "prep" && m.kind === "coding") problems(meet.d);
+    if (m.phase === "wrap") wrapOf(m);
+    go(m.phase === "prep" ? "lines" : m.phase === "live" ? "live" : m.kind === "chat" && m.wrap.step > 1 ? "mail" : "after");
+  }
+
+  async function open(id) {
+    try {
+      enter(await rpc("zephyr.meeting_get", { id }));
+    } catch (error) {
+      failed(error, "It could not be opened.");
+      go("home");
+    }
+  }
+
+  async function load() {
+    if (meet.m && meet.screen !== "home") {
+      try {
+        const m = await rpc("zephyr.meeting_get", { id: meet.m.id });
+        // A prep or a wrap-up on screen has newer words than the daemon.
+        if (m.phase !== meet.m.phase) enter(m);
+        else if (m.phase === "live") {
+          meet.m = m;
+          track(m);
+          draw();
+        }
+      } catch (error) {
+        if (error && error.code === -32000) go("home");
+      }
+      return;
+    }
+    if (meet.d) return draw();
+    draw(true);
+    try {
+      meet.list = (await rpc("zephyr.meeting_list", {})).meetings || [];
+      noteLive(meet.list);
+    } catch (error) {
+      failed(error, "The list did not load.");
+      meet.list = meet.list || [];
+    }
+    if (meet.screen === "home" && !meet.d) draw();
+  }
+
+  async function problems(d) {
+    const lang = d.lang === "ko" ? "ko" : "en";
+    if (meet.problems[lang]) return;
+    try {
+      meet.problems[lang] = (await rpc("zephyr.meeting_problems", { lang })).problems || [];
+    } catch (error) {
+      return failed(error, "The practice problems did not load.");
+    }
+    if (meet.d === d && d.problem === null) pick(d, meet.problems[lang][0]);
+    if (meet.d === d) draw();
+  }
+  function pick(d, p) {
+    d.problem = p ? p.id : "";
+    if (p && !d.timed) d.minutes = p.minutes;
+  }
+
+  // ---- parts of a screen ----
+
+  const page = (...kids) => h("div", { class: "page" }, ...kids);
+  const foot = (left, right) => h("div", { class: "foot" }, h("div", { class: "row" }, left), h("div", { class: "row" }, right));
+  function field(label, get, set, p = {}) {
+    return h("label", {}, label, p.sub ? h("span", { class: "sub" }, p.sub) : null,
+      h(p.area ? "textarea" : "input", { type: p.area ? undefined : p.type || "text", rows: p.area, value: get, placeholder: p.ph, maxlength: p.max || 200, k: p.k, autocomplete: "off", min: p.min, max: p.top, oninput: (e) => { set(e.target.value); if (p.then) p.then(); } }));
+  }
+  const seg = (now, all, name, k, set) => h("div", { class: "seg", role: "group", "aria-label": name }, all.map(([v, t]) => btn(t, k + "-" + v, () => { set(v); draw(); }, null, { "aria-pressed": String(now === v) })));
+  const check = (on, k, label, sub, set) => h("label", { class: "check" }, h("input", { type: "checkbox", checked: on, k, onchange: (e) => { set(e.target.checked); draw(); } }), h("span", {}, label, sub ? h("span", { class: "sub" }, " · " + sub) : null));
+  const more = (label, k, ...kids) => h("details", { class: "more", open: meet.opened === k, ontoggle: (e) => { if (e.target.open) meet.opened = k; else if (meet.opened === k) meet.opened = null; } }, h("summary", { k: "more-" + k }, label), h("div", { class: "in" }, ...kids));
+
+  function drop() {
+    if (meet.ask !== "delete") return btn("Delete this", "del", () => { meet.ask = "delete"; draw(); }, "del");
+    return h("div", { class: "row", role: "group", "aria-label": "Confirm delete" }, h("span", {}, "Delete it, with its notes? This can't be undone."), btn("Keep it", "del-no", () => { meet.ask = null; draw(); }), btn("Delete", "del-yes", remove, "danger"));
+  }
+  async function remove() {
+    try {
+      const id = meet.m.id;
+      clearTimeout(meet.saveT);
+      await rpc("zephyr.meeting_delete", { id });
+      if (meet.live && meet.live.id === id) meet.live = null;
+      go("home");
+      toast("Deleted.");
+    } catch (error) {
+      failed(error, "It was not deleted.");
+    }
+  }
+
+  // What will show in a real session, always in the same place: ticking a box moves nothing.
+  function approved(d) {
+    const names = AIDS[d.kind].filter(([id]) => d.aids.includes(id)).map((x) => x[1].toLowerCase());
+    const always = d.kind === "coding" ? "the time left" : "your stories, the time left";
+    return h("p", { class: "state" + (names.length ? "" : " warn"), role: "status" }, "Will show: " + [always, ...names].join(", ") + ". Nothing else.");
+  }
+
+  // The overlay in a box of this page, on the meeting as it is written now.
+  function look(m, more) {
+    const box = h("div", {});
+    box.style.setProperty("--top", "14px");
+    box.style.setProperty("--codetop", "54px");
+    meet.hud = window.ZephyrHud(box, Object.assign({ meeting: m }, more));
+    return box;
+  }
+
+  const localTime = (unix) => {
+    if (!unix) return "";
+    const t = new Date(unix * 1000);
+    const two = (n) => String(n).padStart(2, "0");
+    return t.getFullYear() + "-" + two(t.getMonth() + 1) + "-" + two(t.getDate()) + "T" + two(t.getHours()) + ":" + two(t.getMinutes());
+  };
+  function whenText(unix) {
+    const t = new Date(unix * 1000);
+    const day = (d) => new Date(d).toDateString();
+    const time = t.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+    if (day(t) === day(Date.now())) return "today " + time;
+    if (day(t) === day(Date.now() + 86400000)) return "tomorrow " + time;
+    return t.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" }) + ", " + time;
+  }
+
+  // ---- the screens ----
+
+  const nameOf = (it) => (it.kind === "coding" ? it.title.replace(/ · Coding test$/, "") : (it.person || "").split(HOW)[0] || it.title);
+  function ready(it) {
+    const one = { chat: ["line", "lines"], interview: ["story", "stories"], coding: ["step", "steps"] }[it.kind];
+    if (it.n_cards) return it.n_cards + " " + one[it.n_cards === 1 ? 0 : 1] + " ready";
+    return it.purpose ? "Your goal is ready" : it.kind === "coding" && it.problem ? "Problem picked" : "Nothing written yet";
+  }
+  function leftOf(it) {
+    const w = it.wrap || {};
+    if (it.kind !== "chat") return "One line to keep";
+    const n = w.promises || 0;
+    return (n ? n + (n === 1 ? " promise" : " promises") + " saved · " : "") + (w.written ? (w.to ? "thank-you not sent" : "thank-you needs an email address") : "thank-you not written");
+  }
+
+  const S = {
+    home() {
+      const all = meet.list || [];
+      const live = all.find((it) => it.phase === "live");
+      const soon = (it) => (it.plan_at && it.plan_at > now() - 3600 ? it.plan_at : Infinity);
+      const prep = all.filter((it) => it.phase === "prep").sort((a, b) => soon(a) - soon(b) || b.created - a.created);
+      const over = all.filter((it) => it.phase === "wrap");
+      const undone = (it) => !(it.wrap && (it.wrap.done || it.wrap.sent)) && now() - it.ended < 7 * 86400;
+      const todo = over.filter(undone);
+      const others = prep.slice(1).concat(over.filter((it) => !undone(it)));
+      const n = prep[0];
+      const item = (it, sub, text, k) => h("div", { class: "item" }, h("div", {}, h("b", {}, nameOf(it)), h("div", { class: "sub" }, sub)), btn(text, k + "-" + it.id, () => open(it.id), null, { "aria-label": text + " " + nameOf(it) }));
+      return page(
+        live ? h("section", { class: "box" }, h("div", {}, h("p", { class: "sub" }, "On now"), h("h1", {}, nameOf(live)), h("p", { class: "sub" }, KIND[live.kind] + " · " + live.minutes + " min")), h("div", { class: "row" }, btn("Open", "live", () => open(live.id), "go big"))) : null,
+        n && !live ? h("section", { class: "box" }, h("div", {}, h("p", { class: "sub" }, n.plan_at && soon(n) < Infinity ? "Next, " + whenText(n.plan_at) : "Next"), h("h1", {}, nameOf(n)), h("p", { class: "sub" }, [KIND[n.kind], n.minutes + " min", ready(n)].join(" · "))), h("div", { class: "row" }, btn("Start", "start", () => start(n.id), "go big"), btn("Edit", "edit", () => open(n.id), "big"))) : null,
+        !n && !live ? h("h1", {}, "Get ready for a call") : null,
+        todo.length ? h("section", { class: "list", "aria-label": "Not finished" }, todo.map((it) => item(it, leftOf(it), "Finish", "finish"))) : null,
+        h("section", {}, n || live ? h("h2", {}, "New") : null, h("div", { class: "row kinds" }, Object.entries(KIND).map(([kind, t]) => btn(t, "new-" + kind, () => { meet.d = fresh(kind); meet.m = null; meet.row = 0; if (kind === "coding") { problems(meet.d); if (problemsOf(meet.d)) pick(meet.d, problemsOf(meet.d)[0]); } go("who"); }, n || live ? "" : "big")))),
+        others.length ? h("section", { class: "list", "aria-label": "Others" }, others.slice(0, meet.all ? 50 : 6).map((it) => item(it, KIND[it.kind] + " · " + (it.phase === "wrap" ? "Finished" : ready(it)), "Open", "open"))) : null,
+        others.length > 6 && !meet.all ? h("div", {}, btn("Show all " + others.length, "all", () => { meet.all = true; draw(); }, "link")) : null,
+        meet.list === null ? h("p", { class: "sub", role: "status" }, "Loading…") : null,
+        shell.mac ? h("div", { class: "rest" }, btn("Chat, settings and devices", "chrome", () => shell.showScreen("chat"), "link")) : null);
+    },
+
+    who() {
+      const d = meet.d;
+      const c = d.kind;
+      const real = d.play === "real";
+      const built = problemsOf(d);
+      const aids = AIDS[c];
+      return page(h("h1", {}, c === "chat" ? "Who is it, and what do you want?" : c === "interview" ? "Which interview?" : "Which test?"),
+        h("div", { class: "box" },
+          c === "coding" ? null : field(c === "chat" ? "Name" : "Company", d.person, (v) => { d.person = v; }, { ph: c === "chat" ? "e.g. Dana" : "e.g. Northwind", k: "person", max: 50 }),
+          c === "chat" ? field("How you know them", d.role, (v) => { d.role = v; }, { ph: "e.g. ex-teammate", sub: "Optional", k: "role", max: 28 }) : null,
+          c !== "chat" ? h("div", { class: "lab" }, h("span", {}, "Practice or real"), seg(d.play, [["practice", "Practice"], ["real", "Real"]], "Practice or real", "play", (v) => { d.play = v; d.assist = v === "practice"; if (!d.timed) d.minutes = (v === "practice" && (problemOf(d) || {}).minutes) || 45; })) : null,
+          c !== "chat" && !real ? check(d.assist, "assist", "AI hints on. They always say so on screen.", "", (on) => { d.assist = on; }) : null,
+          real ? h("fieldset", { class: "aids" }, h("legend", {}, c === "coding" ? "What did the proctor approve?" : "What did the interviewer approve?"),
+            h("p", { class: "sub" }, "Tick only what was approved. Anything else never shows."),
+            aids.map(([id, name, sub]) => check(d.aids.includes(id), "aid-" + id, name, sub, (on) => { d.aids = d.aids.filter((a) => a !== id).concat(on ? [id] : []); })),
+            approved(d)) : null,
+          c === "coding" && !real ? h("label", {}, "Problem", h("select", { k: "problem", onchange: (e) => { pick(d, (built || []).find((p) => p.id === e.target.value)); draw(); } },
+            built ? null : h("option", { value: "" }, "Loading…"),
+            (built || []).map((p) => h("option", { value: p.id, selected: p.id === d.problem }, p.title)), h("option", { value: "", selected: d.problem === "" }, "My own problem"))) : null,
+          c === "chat" ? field("What do you want from this call?", d.goal, (v) => { d.goal = v; }, { ph: "e.g. Ask for a referral", sub: "Shown to you once more when 5 minutes are left", k: "goal" }) : null),
+        h("div", { class: "box" },
+          h("div", { class: "lab" }, h("label", { for: "zw-min" }, "How long, in minutes"), h("div", { class: "row" },
+            h("input", { id: "zw-min", type: "number", min: 5, max: 240, inputmode: "numeric", value: d.minutes, k: "minutes", oninput: (e) => { d.timed = true; d.minutes = Math.max(5, Math.min(240, Math.round(+e.target.value) || 30)); } }),
+            seg(d.minutes, [[15, "15"], [30, "30"], [45, "45"], [60, "60"]], "Usual lengths", "min", (v) => { d.timed = true; d.minutes = v; }))),
+          h("label", {}, "When", h("span", { class: "sub" }, "Optional. The HUD says so 15 minutes before."), h("input", { type: "datetime-local", value: localTime(d.planAt), k: "plan-at", oninput: (e) => { d.planAt = e.target.value ? Math.floor(new Date(e.target.value).getTime() / 1000) || 0 : 0; } }))),
+        more("More", "who",
+          field("Title", d.title, (v) => { d.title = v; }, { ph: autoTitle(d), k: "title", max: 80, sub: "Only for your list" }),
+          c === "interview" ? field("Your goal", d.goal, (v) => { d.goal = v; }, { ph: "e.g. Get to the next round", k: "goal" }) : null,
+          h("div", { class: "lab" }, h("span", {}, "Language of the call"), seg(d.lang, [["en", "English"], ["ko", "Korean"], ["mix", "Both"]], "Language of the call", "lang", (v) => { d.lang = v; if (c === "coding") problems(d); })),
+          d.id ? drop() : null),
+        foot([btn("Back", "back", () => leave("home"))], [btn("Start now", "start", () => start()), btn(c === "chat" ? "Write my lines" : c === "interview" ? "Add my stories" : "Add my steps", "next", () => leave("lines"), "go")]));
+    },
+
+    lines() {
+      const d = meet.d;
+      const c = d.kind;
+      const pv = h("div", { class: "preview", "aria-hidden": "true" });
+      const show = () => {
+        const m = preview(d);
+        pv.replaceChildren(look(m));
+        if (c === "chat") meet.hud.goto(Math.min(d.lines.slice(0, meet.row).filter((l) => l.text.trim()).length, Math.max(0, d.lines.filter((l) => l.text.trim()).length - 1)));
+        if (c === "interview") meet.hud.goto(Math.min(d.stories.slice(0, meet.row).filter((s) => s.name.trim() || s.b.some((t) => t.trim())).length, m.cards.filter((x) => !x.tag).length - 1));
+        meet.hud.tap();
+        if (c === "coding" && m.play === "practice") meet.hud.goto(1 + (m.problem && m.problem.text ? (m.problem.text.match(/[^.!?]+[.!?]*/g) || []).length : lines(d.reqs).filter((l) => !/→|->/.test(l)).length) + 2);
+      };
+      const body = h("div", { class: "box" });
+      const extra = (tag, label, p) => field(label, d.extra[tag], (v) => { d.extra[tag] = v; }, Object.assign({ k: "x-" + tag, max: 1200, then: show }, p));
+      let rest;
+      if (c === "chat") {
+        body.append(h("p", { class: "sub" }, "One line for each thing you want to say. Or paste your whole slip into the first line: it is cut into lines for you."));
+        // The words of the line being written are chosen below them all, so no line moves while typing.
+        const chips = h("div", { class: "row words" });
+        d.lines.forEach((l, i) => body.append(lineRow(d, l, i, show, chips)));
+        words(d.lines[meet.row] || d.lines[0], chips, show);
+        if (d.lines.length < MAX_LINES) body.append(h("div", {}, btn("Add a line", "more", () => { d.lines.push({ text: "" }); draw(); focus("line-" + d.lines.length); })));
+        body.append(chips);
+        if (d.goal.trim()) body.append(h("p", { class: "sub" }, "Your goal comes after these: “" + d.goal.trim() + "”"));
+        rest = more("More to have ready", "lines",
+          extra("close", "How I will end", { ph: "e.g. I will send the link today. Thank you.", sub: "Comes last, and first when you ask for words in the last 5 minutes" }),
+          extra("they_ask", "If they ask", { area: 2, ph: "e.g. Why are you leaving? I want to build again", sub: "One on each line, with your short answer" }),
+          extra("promise", "What I promised them before", { area: 2, ph: "e.g. Send the portfolio link", sub: "One on each line. Shown before the call, and a to-do after it" }));
+      } else if (c === "interview") {
+        d.stories.forEach((s, i) => body.append(storyRow(s, i, show)));
+        if (d.stories.length < MAX_LINES) body.append(h("div", {}, btn("Add a story", "more", () => { d.stories.push({ name: "", fits: "", b: ["", "", ""] }); draw(); focus("story-" + d.stories.length + "-name"); })));
+        body.append(extra("my_q", "Questions I will ask them", { area: 2, ph: "e.g. What are the first 90 days like?", sub: "One on each line. The first one comes up when 5 minutes are left." }));
+        rest = more("More to have ready", "lines",
+          extra("if_blank", "If I go blank, I say", { ph: "e.g. Let me think for a second." }),
+          extra("they_ask", "If they ask", { area: 2, ph: "e.g. Why us? The team ships every week", sub: "One on each line, with your short answer" }));
+      } else {
+        if (d.play === "real" || !d.problem) body.append(field(d.play === "real" ? "Requirements" : "The problem", d.reqs, (v) => { d.reqs = v; }, { area: 4, ph: "Paste the lines you must meet, one on each line", sub: d.play !== "real" ? "The hints are made from these lines" : d.aids.includes("reqs") || d.aids.includes("reading") ? "You can also paste them after the test starts" : "Not approved, so these will not show", k: "reqs", max: MAX_REQS * 202, then: show }));
+        body.append(field("My steps", d.steps, (v) => { d.steps = v; }, { area: 4, ph: "e.g. Read it twice\nOne example by hand\nWrite the loop first", sub: d.play === "real" && !d.aids.includes("steps") ? "Not approved, so these will not show" : "One on each line, in order", k: "steps", max: 2400, then: show }));
+        if (d.play === "real") {
+          body.append(approved(d));
+        }
+        rest = more("More to have ready", "lines",
+          extra("say", "What I say while I code", { ph: "e.g. I'm trying … because …" }),
+          extra("check", "Before I hand in", { area: 3, ph: "e.g. Sample run\nEmpty input\nPrints removed", sub: "One on each line" }));
+      }
+      setTimeout(() => { if (pv.isConnected) show(); }, 0);
+      return page(h("h1", {}, c === "chat" ? "What will you say?" : c === "interview" ? "Your stories" : "Your steps"), pv, body, rest,
+        foot([btn("Back", "back", () => leave("who"))], [btn("Save for later", "later", () => leave("home", true)), btn("Try the keys", "try", () => leave("try", true)), btn("Start", "start", () => start(), "go")]));
+    },
+
+    try() {
+      const d = meet.d;
+      const pv = h("div", { class: "preview tall" }, look(preview(d), { numbers: false }));
+      const hud = meet.hud;
+      const key = (label, name, sub) => {
+        const up = () => hud.key(name, false);
+        return h("div", { class: "row" }, h("button", { type: "button", k: "key-" + name, onpointerdown: (e) => { e.preventDefault(); hud.key(name, true); }, onpointerup: up, onpointerleave: up,
+          onkeydown: (e) => { if ((e.key === " " || e.key === "Enter") && !e.repeat) { e.preventDefault(); hud.key(name, true); } }, onkeyup: (e) => { if (e.key === " " || e.key === "Enter") up(); } }, label), h("span", { class: "sub" }, sub));
+      };
+      // Of a real test only the keys that do something with what was approved.
+      const code = d.kind === "coding";
+      const real = code && d.play === "real";
+      const may = (...ids) => !real || ids.some((id) => d.aids.includes(id));
+      const along = may("place", "steps", "reading");
+      const list = may("reqs", "checks");
+      return page(h("h1", {}, "Try it for 20 seconds"), pv,
+        h("div", { class: "box" }, real && !d.aids.length ? h("p", { class: "warn" }, "Nothing was approved, so no key shows anything in this test: only the time left.") : null,
+          along || list ? key("⌥⇧ Space", "space", along ? "Tap: your next line. Hold: everything." : "Shows your list.") : null,
+          along ? key("⌥⇧ /", "help", code ? (real ? "Lost? One tap shows where you were." : "Stuck? One tap, one hint.") : "Blank? One tap gives you words to say.") : null,
+          real && list ? key("⌥⇧ G", "pin", "Asks you each one: did you do this?") : null,
+          more("The other keys", "keys",
+            real ? null : code ? key("⌥⇧ G", "pin", "Goes through the requirements, one at a time.") : key("⌥⇧ G", "pin", "Keeps the whole list open."),
+            !may("place") ? null : key("⌥⇧ M", "mark", code ? "Marks this moment." : "Marks this moment. Hold: type what they asked."),
+            key("⌥⇧ H", "hide", "Hides everything, or shows it again."))),
+        foot([btn("Back", "back", () => go("lines"))], [btn("Start", "start", () => start(), "go")]));
+    },
+
+    // While the call runs. The Mac shows the lines over the call, so this window has only what needs
+    // typing; the phone is a remote with the same lines.
+    live() {
+      const m = meet.m;
+      const code = m.kind === "coding";
+      const practice = m.play === "practice";
+      const real = m.play === "real";
+      const only = code && real && !(m.aids || []).length;
+      const reqs = (m.problem && m.problem.reqs) || [];
+      const done = m.reqs_done || [];
+      const set = async (p, why) => {
+        try {
+          meet.m = await rpc("zephyr.meeting_set", Object.assign({ id: m.id }, p));
+          draw();
+        } catch (error) {
+          failed(error, why);
+        }
+      };
+      const tools = [
+        !code && (!real || m.aids.includes("question")) ? h("div", { class: "box" }, h("form", { onsubmit: (e) => { e.preventDefault(); note(e.target.elements.asked); } }, h("label", {}, "What did they ask?", h("span", { class: "sub" }, "Two or three words. They stay over your answer."), h("div", { class: "row" }, h("input", { name: "asked", type: "text", class: "grow", k: "asked", maxlength: 200, placeholder: "part 1 / part 2", autocomplete: "off" }), h("button", { type: "submit", k: "asked-go" }, "Show it"))))) : null,
+        code && !(m.problem && m.problem.id) && (practice || m.aids.includes("reqs") || m.aids.includes("reading")) ? h("div", { class: "box" }, field("Requirements", meet.reqs === null ? (m.reqs_custom || []).join("\n") : meet.reqs, (v) => { meet.reqs = v; }, { area: 4, ph: "Paste the lines you must meet, one on each line", k: "reqs", max: MAX_REQS * 202 }), h("div", {}, btn("Save them", "reqs-save", saveReqs))) : null,
+        code && reqs.length && (practice || m.aids.includes("reqs")) ? h("div", { class: "box" }, h("h2", {}, "Done so far: " + done.length + " of " + reqs.length), reqs.map((r, i) => check(done.includes(i), "req-" + i, r, "", (on) => set({ req: { index: i, on } }, "Not saved.")))) : null,
+        code && practice && m.assist ? h("div", { class: "box" }, field("Paste an error", meet.error, (v) => { meet.error = v; }, { area: 3, ph: "e.g. IndexError: list index out of range", sub: "AI says it in plain words, here and on the HUD", k: "error", max: 4000 }),
+          m.error ? h("p", { role: "status" }, h("span", { class: "ai" }, "AI"), " " + m.error.pre + m.error.kw + m.error.post) : null, h("div", {}, btn(meet.asking ? "One moment…" : "Say it in plain words", "error-go", askError, null, { disabled: meet.asking }))) : null,
+        more(real ? "What was approved, and the clock" : practice ? "Hints and the clock" : "The clock", "live",
+          real ? AIDS[m.kind].map(([id, name, sub]) => check(m.aids.includes(id), "aid-" + id, name, sub, (on) => set({ aids: m.aids.filter((a) => a !== id).concat(on ? [id] : []) }, "Not changed."))) : null,
+          practice ? check(m.assist, "assist", "AI hints on. They always say so on screen.", "", (on) => set({ assist: on }, "Not changed.")) : null,
+          h("div", {}, btn("Start the clock again from 0", "clock", () => set({ call_start: true }, "The clock did not change.").then(() => toast("The clock starts now."))))),
+      ];
+      const end = meet.ask === "end" ? h("div", { class: "row", role: "group", "aria-label": "Confirm the end" }, h("span", {}, code ? "Is the test over?" : "Is the call over?"), btn("Not yet", "end-no", () => { meet.ask = null; draw(); }), btn("Yes, it ended", "end-yes", finish, "go")) : btn(code ? "End the test" : "End the call", "end", () => { meet.ask = "end"; draw(); });
+      if (meet.phone) return remote(m, only, tools, end);
+      return page(h("div", {}, h("p", { class: "sub" }, "On now"), h("h1", {}, nameOf(m))), h("p", { class: "sub" }, only ? "Your HUD shows the time left and nothing else." : "Your lines are on the HUD, over the call. You do not need this window until the end."), only ? null : tools.slice(0, 4), tools[4], foot([], [end]));
+    },
+
+    after() {
+      const m = meet.m;
+      const w = m.wrap;
+      const marks = (m.notes || []).filter((n) => !n.text.trim());
+      if (m.kind === "chat") {
+        const who = (m.person || "").split(HOW)[0].trim();
+        if (!w.actions.length) w.actions.push({ text: "", due: "", on: true });
+        const late = [0, 4, 5, 6].includes(new Date().getDay()) ? "Monday" : "Friday";
+        const said = marks.slice(0, 3).map((n) => { const c = m.cards[n.card]; const min = Math.max(0, Math.floor((n.at - (m.call_at || m.started)) / 60)); return (c ? "“" + (c.name || c.kw || split(c.text).cue) + "”" : "a moment") + ", " + min + " min in"; });
+        return page(h("h1", {}, "What did you promise" + (who ? " " + who : "") + "?"), said.length ? h("p", { class: "sub" }, "You marked " + said.join(" and ") + ".") : null,
+          h("div", { class: "box" }, w.actions.map((a, i) => h("div", { class: "row promise" },
+            h("input", { type: "text", class: "grow", value: a.text, placeholder: i ? "Anything else" : "e.g. Send my portfolio link", "aria-label": "Promise " + (i + 1), k: "promise-" + (i + 1), maxlength: 500, autocomplete: "off", oninput: (e) => { a.text = e.target.value; soon(); } }),
+            seg(a.due, [["Today", "Today"], ["Tomorrow", "Tomorrow"], [late, late]], "When, promise " + (i + 1), "due" + (i + 1), (v) => { a.due = a.due === v ? "" : v; soon(); }))),
+          w.actions.length < 3 ? h("div", {}, btn("Add another", "more", () => { w.actions.push({ text: "", due: "", on: true }); draw(); focus("promise-" + w.actions.length); })) : null),
+          h("div", { class: "box" }, field((who || "They") + " promised me", w.theirs, (v) => { w.theirs = v; soon(); }, { ph: "e.g. An introduction to someone", sub: "Optional. You will see it before your next call with them.", k: "theirs", max: 500 })),
+          notesOf(m, w), saved(),
+          foot([btn("Finish later", "later", () => later(false))], [btn("Next: a short thank-you", "next", toMail, "go")]));
+      }
+      const iv = m.kind === "interview";
+      if (!w.actions.length) w.actions.push({ text: "", due: "", on: true });
+      const next = w.actions[0];
+      const used = Math.floor(((m.ended || now()) - (m.call_at || m.started)) / 60);
+      const slow = longest(m);
+      const facts = [["Time", used + " of " + m.minutes + " min"]];
+      if (slow) facts.push(["Longest step", slow.stage + ", " + slow.min + " min"]);
+      if (m.play === "practice") facts.push([iv ? "Deepest AI hint" : "AI hints opened", (m.rungs || 0) + " of " + (iv ? 3 : 5)]);
+      if (m.kind === "coding" && m.problem && m.problem.n_reqs) facts.push(["Requirements checked", (m.reqs_done || []).length + " of " + m.problem.n_reqs]);
+      if (marks.length) facts.push(["Marked", String(marks.length)]);
+      const chips = iv ? again(m).map((c) => [c.name || c.kw || split(c.text).cue, "Practice the " + (c.name || c.kw || split(c.text).cue) + " story again"]) : slow ? [[NEXT[slow.stage], NEXT[slow.stage]]] : [];
+      return page(h("h1", {}, "Done. One line, then stop."),
+        h("div", { class: "box" }, field("One thing to try next time", next.text, (v) => { next.text = v; soon(); }, { ph: iv ? "e.g. Tell the outage story in half the time" : "e.g. Test the empty input first", k: "next-one", max: 500 }),
+          chips.length ? h("div", { class: "row" }, chips.map(([label, text], i) => btn(label, "again-" + i, () => { next.text = text; soon(); draw(); }, null, { "aria-pressed": String(next.text === text) }))) : null),
+        h("div", { class: "list" }, facts.map(([k, v]) => h("div", { class: "item fact" }, h("div", { class: "sub" }, k), h("b", {}, v)))),
+        notesOf(m, w), saved(),
+        foot([btn("Finish later", "later", () => later(false))], [btn("Save", "save", () => later(true), "go")]));
+    },
+
+    mail() {
+      const m = meet.m;
+      const w = m.wrap;
+      const d = w.draft;
+      const who = (m.person || "").split(HOW)[0].trim();
+      const mail = w.mail;
+      if (mail && mail.state === "sent") return page(h("h1", {}, "Sent to " + (who || mail.to)), h("p", { class: "sub" }, "Your promises stay on this call."), more("What was sent", "sent", h("p", { class: "sub" }, "To " + mail.to), h("p", { class: "text" }, d.body)), h("div", {}, btn("Done", "done", () => later(true), "go")));
+      const busy = meet.sending === m.id;
+      const to = field("To", d.to, (v) => { d.to = v; soon(); }, { type: "email", ph: "Email address", k: "to" });
+      const body = field("Message", d.body, (v) => { d.body = v; soon(); }, { area: 8, k: "body", max: 16000 });
+      for (const n of [to, body]) n.lastChild.readOnly = busy;
+      return page(h("h1", {}, "A short thank-you"), h("div", { class: "box" }, to, body, h("p", { class: "sub" }, "Subject: " + d.subject)),
+        mail && mail.state === "unsure" ? h("p", { class: "warn" }, "The last send did not finish, so it may have gone. Look in your sent mail before you send it again.") : null,
+        h("p", { class: "sub" }, busy ? "Sending…" : shell.mac ? "Nothing goes out until you press Send and confirm with Touch ID." : "Nothing goes out until you press Send and confirm with your passkey."),
+        saved(),
+        foot([btn("Back", "back", () => { w.step = 1; store(); go("after"); }), btn("Finish later", "later", () => later(false))], [btn("Copy", "copy", copy), btn("Send", "send", () => send(m, to.lastChild), "go", { disabled: busy })]),
+        more("Other ways", "mail", field("Subject", d.subject, (v) => { d.subject = v; soon(); }, { k: "subject" }), h("div", {}, h("a", { href: mailto(d), k: "mailto", onclick: (e) => { e.target.href = mailto(d); store(); } }, "Open it in my mail app")), h("div", {}, btn("I sent it myself", "done", () => later(true))), drop()));
+    },
+  };
+
+  function lineRow(d, l, i, show, chips) {
+    return h("input", { type: "text", value: l.text, "aria-label": "Line " + (i + 1), k: "line-" + (i + 1), maxlength: 200, autocomplete: "off",
+      placeholder: ["e.g. How is the new team going?", "e.g. I have five years in payments", "e.g. Who else should I talk to?"][i] || "Another line",
+      onfocus: () => { meet.row = i; words(l, chips, show); show(); },
+      onkeydown: (e) => {
+        // Enter is the next line, and a new one after the last.
+        if (e.key !== "Enter" || e.isComposing) return;
+        e.preventDefault();
+        if (i === d.lines.length - 1 && l.text.trim() && d.lines.length < MAX_LINES) {
+          d.lines.push({ text: "" });
+          draw();
+        }
+        focus("line-" + (i + 2));
+      },
+      onpaste: (e) => {
+        const got = cutUp((e.clipboardData && e.clipboardData.getData("text")) || "");
+        if (got.length < 2) return;
+        e.preventDefault();
+        const room = MAX_LINES - i;
+        d.lines.splice(i, d.lines.length - i, ...got.slice(0, room).map((text) => ({ text: text.slice(0, 200) })));
+        if (got.length > room) toast("Only the first " + room + " lines fit. Fewer lines are easier to find.");
+        draw();
+      },
+      oninput: (e) => { l.text = e.target.value; meet.row = i; words(l, chips, show); show(); } });
+  }
+
+  // A long line's big words: the first ones, unless others are tapped. They stay next to each other,
+  // so what shows big is always a piece of the line.
+  function words(l, box, show) {
+    const all = l.text.trim().split(/\s+/).filter(Boolean);
+    box.replaceChildren();
+    if (all.length < 10) {
+      l.choose = false;
+      return;
+    }
+    if (!l.choose) {
+      box.append(h("span", { class: "sub" }, l.kw && l.text.includes(l.kw) ? "“" + l.kw + "” shows big, the whole line small." : "The first words of this line show big, the rest small."), btn("Choose other words", "choose", () => { l.choose = true; words(l, box, show); }, "link"));
+      return;
+    }
+    const text = l.text.trim().replace(/\s+/g, " ");
+    const at = l.kw && text.includes(l.kw) ? text.slice(0, text.indexOf(l.kw)).split(" ").length - 1 : -1;
+    const n = at >= 0 ? l.kw.split(" ").length : 0;
+    const tap = (i) => {
+      const from = n === 1 ? Math.min(at, i) : i;
+      const to = n === 1 ? Math.max(at, i) : i;
+      l.text = text;
+      l.kw = n === 1 && at === i ? "" : all.slice(from, to + 1).join(" ");
+      words(l, box, show);
+      show();
+    };
+    box.append(h("span", { class: "sub whole" }, n === 1 ? "Now tap the last word to show big." : "Tap the first word to show big, then the last."), ...all.map((t, i) => btn(t, "word-" + i, () => tap(i), "word", { "aria-pressed": String(i >= at && i < at + n && n > 0) })));
+  }
+
+  // A pasted slip, cut at line ends, slashes and bullets.
+  const cutUp = (t) => t.split(/\n+|\s+\/\s+|\s*[•·]\s*/).map((x) => x.replace(/^[-*\d.)\s]+(?=\D)/, "").trim()).filter(Boolean);
+
+  function storyRow(s, i, show) {
+    const n = i + 1;
+    const set = (k) => (e) => { s[k] = e.target.value; meet.row = i; show(); };
+    const label = ["What happened, a few words", "What I did", "How it ended, the number first"];
+    const ph = ["e.g. Double charges at checkout", "e.g. Rolled back in 20 min", "e.g. 3 days, 0 repeats"];
+    const four = ["The situation", "My task", "What I did", "How it ended, the number first"];
+    const of = s.b.length === 4 ? four : label;
+    return h("div", { class: "story" },
+      h("div", { class: "row two" }, h("label", { class: "grow" }, "Story " + n, h("input", { type: "text", value: s.name, placeholder: "e.g. Payment outage", k: "story-" + n + "-name", maxlength: 60, autocomplete: "off", onfocus: () => { meet.row = i; show(); }, oninput: set("name") })),
+        h("label", { class: "grow" }, "Good for questions about", h("input", { type: "text", value: s.fits, placeholder: "e.g. failure, pressure", k: "story-" + n + "-fits", maxlength: 80, autocomplete: "off", oninput: set("fits") }))),
+      s.b.map((t, k) => h("label", {}, of[k] || "Part " + (k + 1), h("input", { type: "text", value: t, placeholder: ph[k], maxlength: s.b.length > 3 ? 200 : 64, k: "story-" + n + "-" + (k + 1), autocomplete: "off", onfocus: () => { meet.row = i; show(); }, oninput: (e) => { s.b[k] = e.target.value; meet.row = i; show(); } }))));
+  }
+
+  // ---- while it runs ----
+
+  async function note(input) {
+    const text = input.value.trim();
+    if (!text) return;
+    try {
+      const { note } = await rpc("zephyr.meeting_note", { id: meet.m.id, text });
+      meet.m.notes = (meet.m.notes || []).concat(note);
+      input.value = "";
+      if (meet.hud) meet.hud.render();
+      toast("It is over your answer now.");
+    } catch (error) {
+      failed(error, "Not saved.");
+    }
+  }
+
+  async function saveReqs() {
+    if (meet.reqs === null) return;
+    try {
+      meet.m = await rpc("zephyr.meeting_save", { id: meet.m.id, reqs_custom: lines(meet.reqs).slice(0, MAX_REQS) });
+      meet.reqs = null;
+      toast("Saved. ⌥⇧G goes through them one by one.");
+      draw();
+    } catch (error) {
+      failed(error, "Not saved.");
+    }
+  }
+
+  async function askError() {
+    const m = meet.m;
+    const text = meet.error.trim();
+    if (!text || meet.asking) return;
+    meet.asking = true;
+    draw();
+    try {
+      await rpc("zephyr.meeting_ask", { id: m.id, want: "error", text });
+      const got = await rpc("zephyr.meeting_get", { id: m.id });
+      if (meet.m && meet.m.id === m.id) meet.m = got;
+    } catch (error) {
+      failed(error, /not set up/.test((error && error.message) || "") ? "No AI is set up on the server." : "No answer came. Try again.");
+    } finally {
+      meet.asking = false;
+      draw();
+    }
+  }
+
+  async function finish() {
+    try {
+      enter(await rpc("zephyr.meeting_end", { id: meet.m.id }));
+    } catch (error) {
+      failed(error, "It did not end. Try again.");
+    }
+  }
+
+  // The phone: the line on now, big, and two buttons that need no aim.
+  function remote(m, only, tools, end) {
+    const top = h("div", { class: "min" });
+    const said = h("div", { class: "said", role: "status" });
+    const buttons = h("div", { class: "buttons-big" });
+    if (!meet.hud || meet.hud.ui.m === null || meet.hud.ui.m.id !== m.id || !meet.remote) {
+      meet.hud = window.ZephyrHud(h("div", {}), { rpc, keep: true, types: false, rows: 20, drawn: (s) => { meet.shown = s; if (meet.paint) meet.paint(); } });
+      meet.remote = true;
+    }
+    const hud = meet.hud;
+    meet.paint = () => {
+      const { pill, line, card } = meet.shown || {};
+      if (!pill) return;
+      top.replaceChildren(h("span", { class: pill.ai ? "ai-ink" : "" }, pill.mode || (only ? "Real test" : "")), h("span", {}, pill.min || ""));
+      const say = pill.say && !only ? h("p", { class: "clock" }, pill.cue) : null;
+      const rows = (list) => h("ol", {}, list.map((r) => h("li", { class: r.sub ? "sub" + (r.at ? " at" : "") : r.state }, r.n !== undefined && !r.sub ? btn(String(r.n), "row-" + r.n, async () => { if (!/^\d$/.test(String(r.n))) return; await hud.key(String(r.n), true); if (m.kind !== "coding") hud.release(); }) : null, h("span", {}, r.text, r.small ? h("small", {}, r.small) : null, r.fits ? h("small", {}, r.fits) : null))));
+      said.replaceChildren(...[say, only ? h("div", { class: "big" }, pill.min + " left") : null,
+        line ? [line.ai ? h("span", { class: "ai" }, line.ai) : line.top ? h("p", { class: "top" }, line.top) : null, h("div", { class: "big" }, line.cue), line.rest ? h("p", { class: "rest" }, line.rest) : null] : null,
+        card ? [card.ai ? h("span", { class: "ai" }, card.ai) : null, card.title ? h("p", { class: "top" }, card.title) : null, card.rows ? rows(card.rows) : null, card.code ? h("pre", {}, card.code) : null, card.under ? [h("p", { class: "top" }, card.underTitle || "Not checked yet"), rows(card.under)] : null, card.more ? h("p", { class: "top" }, card.more) : null] : null,
+        !line && !card && !only ? h("div", { class: "big quiet" }, pill.cue) : null].flat(3).filter(Boolean));
+      const req = hud.ui.what === "req";
+      const held = !!hud.ui.held;
+      const tap = async () => { if (hud.ui.held) hud.release(); else await hud.tap(); };
+      const press = async (name) => { if (hud.ui.held) hud.release(); await hud.key(name, true); await hud.key(name, false); };
+      const go = [btn(req ? "Yes, next" : held ? "Close" : m.kind === "coding" ? "Next step" : "Next line", "tap", tap, "one"), btn(req ? "Not yet" : m.kind === "coding" ? (m.play === "practice" ? "A hint" : "Where was I?") : "Words to say", "help", () => press("help"), "two"),
+        h("div", { class: "row" }, btn("Everything", "hold", () => hud.hold(), "three", { disabled: held }), m.kind === "coding" ? btn("Check off", "pin", () => press("pin"), "three") : null, btn("Mark", "mark", () => press("mark"), "three"))];
+      const was = document.activeElement && buttons.contains(document.activeElement) ? document.activeElement.dataset.k : null;
+      buttons.replaceChildren(...(only ? [] : go));
+      if (was) focus(was);
+    };
+    hud.take(m);
+    hud.render();
+    meet.paint();
+    return h("div", { class: "zp" }, top, said, h("div", { class: "sp" }), buttons, h("div", { class: "under" }, only || !tools.slice(0, 4).some(Boolean) ? null : h("details", { class: "more", open: meet.opened === "tools", ontoggle: (e) => { meet.opened = e.target.open ? "tools" : null; } }, h("summary", { k: "more-tools" }, "Type something"), h("div", { class: "in" }, tools.slice(0, 4))), tools[4], end));
+  }
+
+  // The meeting on screen is read again every few seconds: the HUD may have moved or ended it. Not
+  // under someone's typing: a redraw would break a syllable being composed.
+  async function follow() {
+    const m = meet.m;
+    if (!m || meet.screen !== "live" || root.hidden || document.hidden) return;
+    const typing = () => /^(INPUT|TEXTAREA)$/.test((document.activeElement || {}).tagName || "") && root.contains(document.activeElement) && document.activeElement.type !== "checkbox";
+    let got;
+    try {
+      got = await rpc("zephyr.meeting_get", { id: m.id });
+    } catch (error) {
+      if (error && error.code === -32000 && meet.m === m) go("home"); // deleted elsewhere
+      return;
+    }
+    if (meet.m !== m) return;
+    if (got.phase !== "live") return enter(got);
+    const plain = (x) => JSON.stringify(Object.assign({}, x, { cur: 0, stages: 0, notes: 0, rungs: 0 }));
+    const same = plain(got) === plain(m);
+    meet.m = got;
+    if (meet.phone && meet.hud) {
+      meet.hud.take(got);
+      meet.hud.render();
+    }
+    if (!same && !typing()) draw();
+  }
+
+  // ---- after it ----
+
+  function wrapOf(m) {
+    const w = m.wrap || {};
+    m.wrap = Object.assign({ theirs: "", done: false }, w, { summary: w.summary || [], actions: (w.actions || []).filter((a) => a.on !== false), draft: w.draft || { to: "", subject: "", body: "" }, step: w.step || 1 });
+    return m.wrap;
+  }
+
+  const saved = () => h("p", { class: "sub saved", role: "status" }, meet.saved);
+  function setSaved(text) {
+    meet.saved = text;
+    const n = root.querySelector(".saved");
+    if (n) n.textContent = text;
+  }
+
+  // Kept a moment after the last change.
+  function soon() {
+    clearTimeout(meet.saveT);
+    meet.saveT = setTimeout(store, 800);
+  }
+
+  async function store(done) {
+    clearTimeout(meet.saveT);
+    const m = meet.m;
+    if (!m || m.phase !== "wrap") return true;
+    const w = m.wrap;
+    try {
+      await rpc("zephyr.meeting_wrap", { id: m.id, summary: w.summary, actions: w.actions.filter((a) => a.text.trim()), draft: w.draft, step: w.step, theirs: w.theirs, done: done === undefined ? w.done : done });
+      setSaved("Saved");
+      return true;
+    } catch (error) {
+      setSaved("Not saved yet");
+      failed(error, "Not saved: " + shell.said(error));
+      return false;
+    }
+  }
+
+  async function later(done) {
+    if (await store(done)) go("home");
+  }
+
+  // The notes of the call, one on each line, and what else can still be done with it.
+  function notesOf(m, w) {
+    const back = m.ended && now() - m.ended <= RESUME_SECS;
+    return more(w.summary.length ? "My notes from it (" + w.summary.length + "), and more" : "More", "notes",
+      field("My notes", w.summary.join("\n"), (v) => { w.summary = v.split(/\r?\n/).map((s) => s.trim()).filter(Boolean).slice(0, 50); soon(); }, { area: Math.min(8, Math.max(2, w.summary.length + 1)), k: "notes", max: 20000, sub: "One on each line" }),
+      back ? h("div", {}, btn("It is not over: go back to it", "resume", resume)) : null, drop());
+  }
+
+  async function resume() {
+    try {
+      await store();
+      enter(await rpc("zephyr.meeting_resume", { id: meet.m.id }));
+      toast(meet.m.play === "real" ? "Tick again what was approved." : "Back in it.");
+    } catch (error) {
+      failed(error, "It could not go back: 30 minutes have passed.");
+    }
+  }
+
+  // The stage of a coding test that took the longest, or null when none took 3 minutes.
+  function longest(m) {
+    const took = {};
+    (m.stages || []).forEach((s, i) => {
+      const end = m.stages[i + 1] ? m.stages[i + 1].at : m.ended || now();
+      took[s.stage] = (took[s.stage] || 0) + Math.max(0, end - s.at);
+    });
+    const [stage, secs] = Object.entries(took).sort((a, b) => b[1] - a[1])[0] || [];
+    return secs >= 180 ? { stage, min: Math.floor(secs / 60) } : null;
+  }
+
+  // The stories marked while they were told, else all of them: which one to go over again.
+  function again(m) {
+    const story = (c) => c && !c.tag && !c.todo;
+    const marked = [...new Set((m.notes || []).filter((n) => !n.text.trim() && story(m.cards[n.card])).map((n) => n.card))].map((i) => m.cards[i]);
+    return (marked.length ? marked : (m.cards || []).filter(story)).slice(0, 3);
+  }
+
+  // The thank-you, from what was written on the screen before: said to them, not about them.
+  function thanks(m) {
+    const w = m.wrap;
+    const name = (m.person || "").split(HOW)[0].trim().split(" ")[0];
+    const small = (t) => t.trim().replace(/\.$/, "").replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase());
+    const plain = name.replace(/[^\p{L}]/gu, "");
+    const you = (t) => (plain ? small(t).replace(new RegExp("(^|[^\\p{L}])" + plain + "('s)?(?![\\p{L}])", "giu"), (_, a, s) => a + (s ? "your" : "you")) : small(t));
+    const due = { Today: " today", Tomorrow: " tomorrow", Friday: " by Friday", Monday: " by Monday" };
+    const all = w.actions.filter((a) => a.text.trim()).map((a) => you(a.text) + (due[a.due] && !/\b(today|tomorrow|friday|monday)\b/i.test(a.text) ? due[a.due] : ""));
+    const list = all.length > 2 ? all.slice(0, -1).join(", ") + ", and " + all[all.length - 1] : all.join(" and ");
+    const t = you(w.theirs || "").replace(/^(to|will) /, "");
+    const sign = localStorage.getItem("zephyr-sign") || "";
+    return "Hi " + (name || "there") + ",\n\nThank you for talking with me today." + (t ? " Thank you also for offering " + (/^(introduce|send|share|ask|forward|connect|put|look|check|pass|tell|talk|help|review|refer)\b/.test(t) ? "to " : "") + t + "." : "") + (list ? " I will " + list + "." : "") + "\n\nBest,\n" + sign;
+  }
+
+  async function toMail() {
+    const m = meet.m;
+    const w = m.wrap;
+    const d = w.draft;
+    // Written here again only while the owner has not changed it. A Korean one is the daemon's.
+    const made = !d.body.trim() || d.body === meet.made || /^Hi [^\n]*,?\n\nThank you for taking the time to talk with me today\.\n/.test(d.body);
+    if (made && m.lang !== "ko") d.body = meet.made = thanks(m);
+    w.step = 2;
+    if (await store()) go("mail");
+  }
+
+  function mailto(d) {
+    const q = [];
+    if (d.subject) q.push("subject=" + encodeURIComponent(d.subject));
+    if (d.body) q.push("body=" + encodeURIComponent(d.body));
+    return "mailto:" + encodeURIComponent((d.to || "").trim()).replace(/%40/g, "@") + (q.length ? "?" + q.join("&") : "");
+  }
+
+  // The name under the last thank-you is there again in the next one, on this device.
+  function rememberName(body) {
+    const at = body.lastIndexOf("\nBest,\n");
+    const sign = at < 0 ? "" : body.slice(at + 7).trim();
+    if (sign && sign.length <= 60) localStorage.setItem("zephyr-sign", sign);
+  }
+
+  async function copy() {
+    const d = meet.m.wrap.draft;
+    try {
+      await navigator.clipboard.writeText(d.body);
+      rememberName(d.body);
+      await store(true);
+      toast("Copied. Paste it into your mail.");
+    } catch (_) {
+      const area = root.querySelector('[data-k="body"]');
+      if (area) area.select();
+      toast("Select all is done: press ⌘C to copy.");
+    }
+  }
+
+  // Sends the thank-you: saved, read back as the daemon keeps it, signed with the passkey over
+  // exactly that recipient, subject and text (`meeting::mail_digest`), then sent by the daemon.
+  async function send(m, to) {
+    const d = m.wrap.draft;
+    if (!d.to.trim() || !to.checkValidity()) {
+      to.focus();
+      to.reportValidity();
+      if (!d.to.trim()) toast("Type their email address first.");
+      return;
+    }
+    const same = () => meet.m && meet.m.id === m.id;
+    meet.sending = m.id;
+    draw();
+    let said = "";
+    try {
+      if (!(await store())) return;
+      Object.assign(d, (await rpc("zephyr.meeting_get", { id: m.id })).wrap.draft);
+      if (same()) draw();
+      const hash = await shell.sha256hex([d.to, d.subject, d.body].join("\n"));
+      const signed = await shell.sign({ op: "mail", id: m.id, mail_sha256: hash });
+      const done = await rpc("zephyr.meeting_send", Object.assign({ id: m.id }, signed));
+      if (same()) {
+        meet.m = done.meeting;
+        wrapOf(meet.m);
+      }
+      if (done.outcome === "sent") rememberName(d.body);
+      else said = done.outcome === "unsure" ? "It did not finish, so it may have gone. Look in your sent mail." : "Not sent: " + done.why;
+    } catch (error) {
+      said = "Not sent: " + shell.said(error);
+    } finally {
+      meet.sending = null;
+      if (same()) draw();
+      if (said) toast(said);
+    }
+  }
+
+  // ---- drawing ----
+
+  function focus(k) {
+    const n = root.querySelector('[data-k="' + CSS.escape(k) + '"]');
+    if (n) n.focus({ preventScroll: true });
+    return n;
+  }
+
+  function draw(top) {
+    if (root.hidden) return;
+    const active = document.activeElement;
+    const k = !top && active && root.contains(active) ? active.dataset.k : null;
+    if (meet.screen !== "live") meet.remote = false;
+    meet.paint = null;
+    root.classList.toggle("remote", meet.screen === "live" && meet.phone);
+    root.replaceChildren(S[meet.screen]());
+    sync();
+    if (k) focus(k);
+    if (top) {
+      root.scrollTop = 0;
+      const h1 = root.querySelector("h1");
+      if (h1 && active && active !== document.body) {
+        h1.tabIndex = -1;
+        h1.focus({ preventScroll: true });
+      }
+    }
+    banner();
+  }
+
+  // The open meeting lives in the address (#meeting/12), so a reload comes back to it.
+  function sync() {
+    const want = !root.hidden && meet.screen !== "home" && meet.m ? "#meeting/" + meet.m.id : "";
+    if (meet.want && !want) return; // still opening the one the address named
+    if (location.hash !== want) history.replaceState(null, "", want || location.pathname + location.search);
+  }
+
+  // On the other screens: a call is running.
+  function banner() {
+    const bar = document.getElementById("mz-live");
+    const it = meet.live;
+    bar.hidden = !it || !root.hidden;
+    if (!bar.hidden) bar.replaceChildren(btn("On now: " + nameOf(it) + " · Open", "banner", () => { shell.showScreen("meeting"); open(it.id); }));
+  }
+  function track(m) {
+    if (m.phase === "live") meet.live = m;
+    else if (meet.live && meet.live.id === m.id) meet.live = null;
+  }
+  function noteLive(list) {
+    meet.live = (list || []).find((it) => it.phase === "live") || null;
+    banner();
+  }
+
+  matchMedia("(pointer: coarse)").addEventListener("change", (event) => {
+    meet.phone = event.matches;
+    draw();
+  });
+  setInterval(follow, 5000);
+  setInterval(() => { if (meet.hud && (meet.screen === "try" || meet.remote)) meet.hud.tick(); }, 1000);
+  // The real keys work on the screen that lets the owner try them.
+  window.addEventListener("zephyr:key", (event) => {
+    if (meet.screen === "try" && meet.hud && !root.hidden) meet.hud.key(event.detail.key, event.detail.down);
+  });
+
+  return {
+    // The screen was opened.
+    show() {
+      if (!meet.want) load(); // else the one the address names is on its way
+    },
+    // Another screen was opened.
+    hidden() {
+      meet.want = null;
+      sync();
+      banner();
+    },
+    // Connected, again or for the first time.
+    async online() {
+      if (meet.home) {
+        meet.home = false;
+        return shell.showScreen("meeting");
+      }
+      if (meet.want) {
+        const id = meet.want;
+        shell.showScreen("meeting");
+        await open(id);
+        meet.want = null;
+        return sync();
+      }
+      if (!root.hidden) return load();
+      try {
+        noteLive((await rpc("zephyr.meeting_list", {})).meetings);
+      } catch (_) {
+        // the banner waits for the next connect
+      }
+    },
+    address(hash) {
+      if (hash.startsWith("#meeting/")) meet.want = Number(hash.slice(9)) || null;
+      else if (hash === "#meeting") meet.home = true;
+    },
+  };
+};
