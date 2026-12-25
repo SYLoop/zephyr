@@ -21,7 +21,7 @@ SHA = {
 }
 VAD_SHA = "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6"
 # The marks, written before anything was measured (Dec 25, 2026).
-PASS = dict(wer=12.0, found=24, extra=3, delay=1.5, reread=0.40, load=40.0, footprint=1.0, camera_gap=0.5, camera_fps=0.9)
+PASS = dict(wer=12.0, found=24, extra=3, delay=1.5, right=90.0, reread=0.40, load=40.0, footprint=1.0, camera_gap=0.5, camera_fps=0.9)
 FILL = re.compile(r"^(u+h+m*|u+m+|e+r+m+|h+m+|m+)$")
 
 
@@ -190,7 +190,7 @@ def score_one(m):
     """One model over every recording; the text stays in .work, the numbers go to results."""
     out = dict(model=m); text = {}
     for names in (False, True):
-        rec = load(m, names); per, hit, all_, found, extra, delays = [], 0, 0, 0, 0, []
+        rec = load(m, names); per, hit, all_, found, extra, delays, shown, false = [], 0, 0, 0, 0, [], [0, 0], [0, 0]
         for s in S["sentences"]:
             p = REC / f"{s['id']}.wav"
             if not p.exists(): sys.exit(f"STOP: {s['id']} is not recorded yet. ./kit.sh read")
@@ -202,14 +202,15 @@ def score_one(m):
                 if o.tag == "equal": at += [o.dest_start + j for j in range(o.src_end - o.src_start) if ref[o.src_start + j] == "<f>"]
             found += len(at); extra += k.count("<f>") - len(at)
             if not names:
-                text[s["id"]] = h; delays += [d for d in lag(rec, x, [w[j][2] for j in at])]
+                H = heard(rec, x); delays += lag(H, [w[j][1:] for j in at])
+                for i in (0, 1): c = sum(h[i + 1] is not None for h in H); shown[i] += c; false[i] += max(0, c - ref.count("<f>"))
         out["with names" if names else "plain"] = dict(wer=round(100 * sum(e for e, _ in per) / sum(n for _, n in per), 1), range=range95(per), terms=f"{hit}/{all_}", found=found, extra=extra)
         if not names:
-            seen = [d for d in delays if d[0] is not None]; out["live"] = dict(fillers=len(delays), seen=len(seen), first=quant([d[0] for d in seen]), twice=quant([d[1] for d in seen if d[1] is not None]))
+            seen = [d for d in delays if d[0] is not None]; out["live"] = dict(fillers=len(delays), seen=len(seen), first=quant([d[0] for d in seen]), twice=quant([d[1] for d in seen if d[1] is not None]), shown=shown, false=false)
             for a in S["answers"]:
-                p = REC / f"{a['id']}.wav"
-                if p.exists(): x = wav(p); text[a["id"]] = [[a_, b_, words(rec, x[int(a_ * R):int(b_ * R)])] for a_, b_ in pieces(x)]
-                if p.exists(): fa = false_live(rec, x, text[a["id"]]); out.setdefault("answers", {})[a["id"]] = dict(seconds=round(len(x) / R, 1), words=sum(len([1 for q in w if not filler(q[0])]) for _, _, w in text[a["id"]]), fillers=sum(filler(q[0]) for _, _, w in text[a["id"]] for q in w), **fa)
+                if not (p := REC / f"{a['id']}.wav").exists(): continue
+                x = wav(p); text[a["id"]] = [[a_, b_, words(rec, x[int(a_ * R):int(b_ * R)])] for a_, b_ in pieces(x)]
+                if m == "v3": text["live-" + a["id"]] = heard(rec, x)
         del rec
     (TXT / f"{m}.json").write_text(json.dumps(text)); (OUT / f"score-{m}.json").write_text(json.dumps(out, indent=1)); print(json.dumps(out))
 
@@ -219,29 +220,23 @@ def quant(v): v = sorted(v); return dict(n=len(v), half=round(v[len(v) // 2], 2)
 
 
 def heard(rec, x):
-    """Every filler the live loop wrote: [time in the sound, first known, known when read a second time]."""
+    """Every filler the live loop wrote: [where it starts in the sound, first known, known when a second reading had it too]."""
     H = []
     for now, _, _, w in live(rec, x):
-        for q, b, e in w:
+        for q, b, _ in w:
             if not filler(q): continue
-            h = next((h for h in H if abs(h[0] - e) < .45), None)
-            if h is None: H.append([e, now, None])
+            h = next((h for h in H if abs(h[0] - b) < .6), None)
+            if h is None: H.append([b, now, None])
             elif h[2] is None and now > h[1]: h[2] = now
     return H
 
 
-def lag(rec, x, ends):
-    H = heard(rec, x)
-    for e in ends:
-        h = min(H, key=lambda h: abs(h[0] - e), default=None); ok = h and abs(h[0] - e) < .6
-        yield (h[1] - e, h[2] - e if h[2] else None) if ok else (None, None)
-
-
-def false_live(rec, x, final):
-    """Fillers the live loop showed that the finished reading does not hold: cues for nothing."""
-    F = [e + a for a, _, w in final for q, _, e in w if filler(q)]; H = heard(rec, x)
-    miss = lambda t: all(abs(t - f) > .6 for f in F)
-    return dict(shown_once=len(H), gone_later=sum(miss(h[0]) for h in H), shown_twice=sum(h[2] is not None for h in H), twice_gone=sum(h[2] is not None and miss(h[0]) for h in H))
+def lag(H, spans):
+    """Seconds from the end of each filler to the moment it was known: (first reading, second reading)."""
+    out = []
+    for b, e in spans:
+        h = min(H, key=lambda h: abs(h[0] - b), default=None); out.append((h[1] - e, h[2] - e if h[2] else None) if h and abs(h[0] - b) < .7 else (None, None))
+    return out
 
 
 def score():
@@ -273,6 +268,9 @@ def spots():
                 j = min(j, len(base)); v = {m: " ".join(tok[m][at(al[m], i):at(al[m], j, True)]) for m in REV}
                 n, f = max(1, len(base)), max(1, len(w3)); s = t0 + (w3[min(f - 1, int(i * f / n))][1] if w3 else 0); e = t0 + (w3[min(f - 1, int(j * f / n))][2] if w3 else t1 - t0)
                 out.append(dict(id=f"{a['id']}-{k}-{i}", file=a["id"], start=round(max(0, s - 1), 2), end=round(e + 1, 2), before=" ".join(base[max(0, i - 4):i]), after=" ".join(base[j:j + 4]), says=v)); i = j + 1
+        W = [(q, t0 + b, t0 + e) for t0, _, c in T["v3"][a["id"]] for q, b, e in c]; F = [b for q, b, _ in W if filler(q)]; H = [h[0] for h in T["v3"]["live-" + a["id"]]]
+        for t in [t for t in F if all(abs(t - h) > .7 for h in H)] + [t for t in H if all(abs(t - f) > .7 for f in F)]:
+            say = lambda w: " ".join(q for q, _, _ in w if not filler(q)); out.append(dict(id=f"{a['id']}-um-{t:.1f}", um=t, file=a["id"], start=round(max(0, t - 1.5), 2), end=round(t + 1.8, 2), before=say([w for w in W if t - 2 < w[1] < t][-4:]), after=say([w for w in W if t < w[1] < t + 2][:4]), says=dict(yes="um", no="")))
     (TXT / "spots.json").write_text(json.dumps(dict(words=total, spots=out))); return len(out)
 
 
@@ -286,9 +284,11 @@ def at(al, i, end=False):
 def free():
     p, q = TXT / "spots.json", TXT / "answers.json"
     if not (p.exists() and q.exists()): return None
-    d, a = json.loads(p.read_text()), json.loads(q.read_text()); done = [s for s in d["spots"] if s["id"] in a and a[s["id"]] is not None]
-    if not done: return None
-    share = len(done) / len(d["spots"]); r = dict(words=d["words"], places=len(d["spots"]), checked=len(done), unclear=sum(a.get(s["id"], 0) is None for s in d["spots"]))
+    d, a = json.loads(p.read_text()), json.loads(q.read_text()); all_ = [s for s in d["spots"] if "um" not in s]; done = [s for s in all_ if a.get(s["id"]) is not None]
+    if all_ and not done: return None
+    share = len(done) / len(all_) if all_ else 1; r = dict(words=d["words"], places=len(all_), checked=len(done))
+    T = json.loads((TXT / "v3.json").read_text()); H = {k[5:]: v for k, v in T.items() if k.startswith("live-")}; no = [s for s in d["spots"] if "um" in s and a.get(s["id"]) == ""]
+    for i, n in ((1, "once"), (2, "twice")): r[n] = dict(shown=sum(h[i] is not None for v in H.values() for h in v), false=sum(any(abs(h[0] - s["um"]) < .01 and h[i] is not None for h in H[s["file"]]) for s in no))
     for m in REV: r[m] = round(100 * sum(errors(norm(a[s["id"]]), s["says"][m].split()) for s in done) / share / d["words"], 1)
     return r
 
@@ -378,6 +378,9 @@ def report():
         if fr: line(fr[m] <= PASS["wer"], f"{n} 틀린 단어, 자유 답변", f"{fr[m]} % ({fr['checked']}/{fr['places']}곳 확인)", f"{PASS['wer']:g} % 이하")
         line(p["found"] >= PASS["found"] and p["extra"] <= PASS["extra"], f"{n} 군말", f"30개 중 {p['found']}개, 잘못 찾음 {p['extra']}개", f"{PASS['found']}개 이상, 잘못 {PASS['extra']}개 이하")
         d = s["live"]["first"]; g = s["live"]["twice"]; line(d["n"] > 0 and d["nine_of_ten"] <= PASS["delay"], f"{n} 군말에서 글까지", f"보통 {d.get('half', '-')}초, 열에 아홉 {d.get('nine_of_ten', '-')}초 (두 번 확인하면 {g.get('nine_of_ten', '-')}초)", f"{PASS['delay']}초 안")
+    if sc["v3"] and fr:
+        for i, n, k in ((0, "처음 보일 때 바로", "once"), (1, "두 번 읽어 확인하고", "twice")):
+            c, f = sc["v3"]["live"]["shown"][i] + fr[k]["shown"], sc["v3"]["live"]["false"][i] + fr[k]["false"]; ok = 100 * (c - f) / max(1, c); line(c > 0 and ok >= PASS["right"], f"v3 군말 알림을 {n} 띄우면", f"{c}번 중 {c - f}번 맞음 ({ok:.0f} %)", f"{PASS['right']:g} % 이상")
     for f in sorted(OUT.glob("speed-*.json")):
         s = json.loads(f.read_text()); q = s["read"]["8s"]; line(q["nine_of_ten"] <= PASS["reread"], f"{s['model']} 8초 다시 읽기, 실행기 {s['runtime']}", f"보통 {q['half']}초, 열에 아홉 {q['nine_of_ten']}초, 메모리 {s['footprint']} GB", f"{PASS['reread']}초 안")
     if e := J("meet.json"):
