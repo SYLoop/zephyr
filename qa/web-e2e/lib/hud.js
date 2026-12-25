@@ -524,7 +524,7 @@ async function hudPass(browser, server, out) {
     }, false);
   }
   // An aid with nothing written for it is named, not another.
-  for (const [aids, want] of [[["breaks"], "Only breaks are on"], [["steps"], "nothing written: my steps"], [["breaks", "reqs", "checks"], "On: breaks · nothing written: requirements +1"]]) {
+  for (const [aids, want] of [[["breaks"], "Only breaks are on"], [["steps"], "Nothing written: my steps"], [["breaks", "reqs", "checks"], "Breaks on · empty: requirements +1"]]) {
     await on("code-real-empty-" + aids.join("-"), { kind: "coding", play: "real", minutes: 45 }, { aids }, async () => {
       const v = await tap();
       eq("what is on", v.pill.text, "Approved aids " + want + " 45 min");
@@ -538,7 +538,7 @@ async function hudPass(browser, server, out) {
       eq("no hint", /hint/i.test(all), false);
       eq("the label", (await look()).pill.text, /^Approved aids/);
       const v = await tap();
-      eq("a tap always answers", !!(v.line || v.card || /Only breaks are on|nothing written/.test(v.pill.text)), true);
+      eq("a tap always answers", !!(v.line || v.card || /Only breaks are on|Nothing written|empty:/.test(v.pill.text)), true);
       await shot("after");
     });
   }

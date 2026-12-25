@@ -519,7 +519,7 @@
       const empty = (m.aids || []).filter((a) => a !== "breaks").map((a) => AID[a]);
       const breaks = (m.aids || []).includes("breaks");
       if (!empty.length) return say("Only breaks are on");
-      say((breaks ? "On: breaks · " : "") + "nothing written: " + empty[0] + (empty.length > 1 ? " +" + (empty.length - 1) : ""));
+      say((breaks ? "Breaks on · empty: " : "Nothing written: ") + empty[0] + (empty.length > 1 ? " +" + (empty.length - 1) : ""));
     }
 
     // The lines before the start, in order: what it is for and what was left open last time, then
