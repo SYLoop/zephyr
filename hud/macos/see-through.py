@@ -147,6 +147,9 @@ try:
     tall = before[1] / SCALE
     print(f"window: {w}x{h} at {x},{y} on {points:g}x{tall:g}")
     expect(x >= 0 and x + w <= points and y >= bar and y + h <= tall, "a part of the Zephyr window is off the screen")
+    # Closed, so that what is left where the pill was can only be the HUD's.
+    subprocess.run(["osascript", "-e", 'tell application "System Events" to tell process "zephyr-hud" to click button 1 of window "Zephyr"'], check=True, stdout=subprocess.DEVNULL)
+    time.sleep(2)
 
     hide_or_show()
     hidden = look("hidden")
