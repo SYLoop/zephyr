@@ -435,11 +435,17 @@
       keep();
     }
 
+    // The question typed is done with.
+    function answered(m) {
+      ui.at.answered = Math.max(0, ...(m.notes || []).map((n) => n.id));
+      keep();
+    }
+
     // After an answer the next story not told yet waits, then the first question to ask them.
     function next(m) {
       const at = ui.at;
       at.answer = 0;
-      at.answered = Math.max(0, ...(m.notes || []).map((n) => n.id));
+      answered(m);
       const all = list(m);
       let i = all.findIndex((x, k) => x.story && !at.used.includes(k));
       if (i < 0) i = all.findIndex((x, k) => x.mine && !at.seen.includes(k));
@@ -457,7 +463,7 @@
       at.help = 0;
       if (ui.what === "req") return yes(m);
       const all = list(m);
-      if (!all.length) return isCode(m) ? instead(m) : say("No lines · write some in Zephyr");
+      if (!all.length) return isCode(m) ? instead(m) : bare(m);
       const talk = !isCode(m);
       if (ui.kept && talk) {
         if (ui.open !== "card" || ui.what !== "now") return show("card", "now");
@@ -512,6 +518,14 @@
         keep();
       } else if (at.b === 0 && !at.check) begin(m);
       show("line", "now");
+    }
+
+    // A call with nothing written: the question typed is all there is to show, until the next tap.
+    function bare(m) {
+      if (!question(m)) return say("No lines · write some in Zephyr");
+      if (!(ui.open === "line" && ui.what === "now")) return show("line", "now");
+      answered(m);
+      close();
     }
 
     // A test with no step to show: the list to check off, or a word on why nothing comes.
@@ -619,7 +633,8 @@
     async function words(m) {
       const at = ui.at;
       const item = here(m);
-      const then = item ? "Then: " + item.beats[Math.min(at.b, item.beats.length - 1)].cue : "";
+      const asked = item ? null : question(m);
+      const then = item ? "Then: " + item.beats[Math.min(at.b, item.beats.length - 1)].cue : asked ? "They asked: " + asked.join(" + ") : "";
       const own = tagged(m, "if_blank")[0];
       const think = own ? split(own.text, own.kw).cue : THINK;
       const said = [{ top: "Say this", cue: think, rest: then }, { top: "Say this", cue: AGAIN, rest: then }];
@@ -822,7 +837,7 @@
     function hold() {
       if (ui.held) return;
       if (ui.m ? timeOnly(ui.m) || (ui.kept && !isCode(ui.m)) : !ui.soon) return;
-      if (ui.m && !list(ui.m).length && !unchecked(ui.m).all.length) return;
+      if (ui.m && !list(ui.m).length && !unchecked(ui.m).all.length && !question(ui.m)) return;
       ui.held = { open: ui.open, what: ui.what, say: ui.say, since: ui.since, kept: ui.kept };
       ui.kept = false;
       show("card", "now");
@@ -926,7 +941,7 @@
       const only = timeOnly(m);
       if (only) return { only, min, bar, say: r <= lateAt(m), mode: ui.offline ? "Offline" : "" };
       const item = here(m);
-      const cue = ui.notice ? ui.notice.text : item ? cut(item.name, 17) : "";
+      const cue = ui.notice ? ui.notice.text : item ? cut(item.name, 17) : question(m) ? cut(upper(question(m)[0]), 17) : "";
       return { mode: mode(m), ai: practice(m), wide: practice(m) || (m.aids || []).length > 0, mic: ui.mic, cue, say: !!ui.notice, min: ui.notice && /min left|talked/.test(cue) ? "" : min, bar };
     }
     const startsIn = (m) => (m.plan_at > now() + 30 ? "Starts in " + minutes(m.plan_at - now()) : "Starts now");
@@ -940,9 +955,10 @@
       }
       if (ui.what !== "now") return ui.say;
       const item = m && here(m);
-      if (!item) return null;
       const at = ui.at;
-      const asked = question(m);
+      const asked = m && question(m);
+      if (!item && asked) return { top: "They asked", cue: upper(asked[0]), rest: asked.slice(1).join(" + ") };
+      if (!item) return m && ui.field ? { top: "They ask", cue: "Type two or three words", rest: "" } : null;
       if (at.check) {
         if (asked && asked[1]) return { top: "They also asked", cue: upper(asked[1]), rest: "Say this part, then stop" };
         return { top: item.name, cue: "Did that cover it?", rest: "Ask, then stop" };
@@ -976,7 +992,7 @@
       const all = list(m);
       const item = here(m);
       if (!isCode(m)) {
-        if (!item) return null;
+        if (!item) return question(m) && { title: "They asked", rows: question(m).map((text) => ({ text: upper(text), state: "on" })) };
         const marks = (m.notes || []).filter((n) => !n.text.trim()).length;
         const told = (i) => may(m, "place") && (m.kind === "chat" ? at.seen : at.used).includes(i);
         const state = (i) => (i === at.s ? "on" : told(i) ? "seen" : "");

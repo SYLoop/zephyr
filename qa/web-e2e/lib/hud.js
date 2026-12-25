@@ -381,6 +381,41 @@ async function hudPass(browser, server, out) {
     eq("still none", v.line.text, /^Say this/);
   });
 
+  // Started with no story written: the question still shows, from the window and from the HUD.
+  await on("interview-bare", { kind: "interview", play: "practice", minutes: 45 }, null, async (m) => {
+    let v = await tap();
+    eq("nothing yet", v.pill.text, "Practice No lines · write some in Zephyr 45 min");
+    const beside = await newPage(browser, server);
+    await beside.goto(server.origin + "/#meeting/" + m.id);
+    await beside.reload();
+    await beside.locator('#meeting [data-k="asked"]').fill("a hard bug / how you found it");
+    await beside.locator('#meeting [data-k="asked-go"]').click();
+    await beside.locator("#zw-toast span").waitFor();
+    await beside.context().close();
+    await wait(11);
+    v = await wait(11);
+    eq("in the pill", v.pill.text, /^Practice A hard bug 4\d min$/);
+    v = await tap();
+    eq("on the line", v.line && v.line.text, "They asked A hard bug how you found it");
+    await shot("line");
+    v = await press("help");
+    eq("under the words to say", v.line.text, "Say this “Let me think for a second.” They asked: a hard bug + how you found it");
+    v = await hold();
+    eq("held", v.card.text, "They asked A hard bug How you found it");
+    await release();
+    await tap();
+    v = await tap();
+    eq("done with it", [v.line, /hard bug/.test(v.pill.text)], [null, false]);
+    await send("mark", true);
+    await page.clock.runFor(400);
+    await page.locator(".zh-field").fill("teamwork");
+    await page.locator(".zh-field").press("Enter");
+    await send("mark", false);
+    await settle();
+    v = await look();
+    eq("typed over the HUD", v.line && v.line.text, "They asked Teamwork");
+  });
+
   // A real one: what nobody approved never shows, on any key.
   await on("interview-real", { kind: "interview", play: "real", minutes: 45, cards: IV }, null, async (m) => {
     let v = await look();

@@ -141,6 +141,13 @@ try:
     expect(menu < 0.01, "the HUD covers a part of the menu bar")
     expect(over < 0.02, "the HUD covers what is under it")
 
+    # The ordinary window, open to sign in: 820 tall by default, more than this screen has.
+    ask = 'tell application "System Events" to tell process "zephyr-hud" to get {position, size} of window "Zephyr"'
+    x, y, w, h = map(int, subprocess.run(["osascript", "-e", ask], check=True, capture_output=True, text=True).stdout.split(","))
+    tall = before[1] / SCALE
+    print(f"window: {w}x{h} at {x},{y} on {points:g}x{tall:g}")
+    expect(x >= 0 and x + w <= points and y >= bar and y + h <= tall, "a part of the Zephyr window is off the screen")
+
     hide_or_show()
     hidden = look("hidden")
     left = max(changed(before, hidden, *MIDDLE, bar + 4, bar + 20), changed(before, hidden, 0.7, 0.97, 60, 560))
