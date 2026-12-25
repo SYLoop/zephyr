@@ -35,7 +35,7 @@ is live, so your editor has them the rest of the time:
 | Option+Shift+B | one back |
 | Option+Shift+0 | asks whether it is over; the same key again ends it |
 | Option+Shift+G | keeps the list open. In an interview: folds the steps still to come, or shows them again. In a test: what is not checked off yet, one at a time (tap: yes; Option+Shift+/: not yet) |
-| Option+Shift+H | hides or shows the HUD; in an interview the time left stays |
+| Option+Shift+H | hides or shows the HUD; in an interview the time left stays. A new call always begins in sight, and while it is hidden the Zephyr window says so |
 | Option+Shift+1 to 9 | only while the list is up: opens that story, or checks off that requirement |
 
 The menu bar's icon has the same for the mouse, and **End the call**.

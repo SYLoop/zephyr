@@ -264,6 +264,33 @@ async function hudPass(browser, server, out) {
     eq("the wrap-up opens in the ordinary window", v.told.some((t) => t.open === "wrap" && t.id === m.id), true);
   });
 
+  // Hidden in one call, the next is in sight; so is the first one after a start of the app, whatever
+  // was pressed before it. The app is told, so that its window can say so.
+  await on("hidden", { kind: "interview", play: "practice", minutes: 45, cards: [{ text: "a / b / c", name: "Payment outage" }] }, null, async (m) => {
+    const last = (v) => v.told.filter((t) => t.hidden !== undefined).pop().hidden;
+    let v = await press("hide");
+    eq("hidden, and the app knows", [v.band, last(v)], ["45 min left", true]);
+    v = await wait(60);
+    eq("it stays hidden in its own call", [v.band, last(v)], ["44 min left", true]);
+    await rpc("end", { id: m.id });
+    v = await wait(11);
+    eq("over", v.band, null);
+    const begin = async (what) => {
+      const n = await rpc("save", { title: "next", kind: "interview", play: "practice", minutes: 45, cards: [{ text: "a / b / c", name: "Payment outage" }] });
+      await rpc("start", { id: n.id });
+      v = await wait(11);
+      eq(what, [/Situation/.test(v.band || ""), last(v)], [true, false]);
+      await rpc("end", { id: n.id });
+      await rpc("delete", { id: n.id });
+    };
+    await begin("the next one is in sight");
+    await page.reload();
+    await page.waitForTimeout(500);
+    await settle();
+    await press("hide");
+    await begin("the first after a start too");
+  });
+
   // How long the owner has talked: the app listens, the page only says so.
   const voice = (detail) => page.evaluate((d) => window.dispatchEvent(new CustomEvent("zephyr:voice", { detail: d })), detail);
   await on("mic", { kind: "interview", play: "practice", minutes: 45, cards: [{ text: "Two teams / I split it", name: "Disagreement with" }] }, { mic: true, aids: ["left", "order", "cards", "hints"] }, async (m) => {

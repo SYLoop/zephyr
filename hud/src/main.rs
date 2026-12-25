@@ -101,6 +101,8 @@ struct Say {
     /// Whether it is typed into: the question, in two or three words.
     #[serde(rename = "type")]
     typing: Option<bool>,
+    /// Whether the owner hid it: the web app's window says so.
+    hidden: Option<bool>,
     /// Whether the live meeting's microphone switch is on (`voice.rs`).
     mic: Option<bool>,
 }
@@ -111,6 +113,7 @@ struct State {
     live: Mutex<bool>,
     numbers: Mutex<bool>,
     typing: Mutex<bool>,
+    hidden: Mutex<bool>,
     mic: Mutex<bool>,
     /// The menu's items that need a live meeting.
     menu: Mutex<Vec<MenuItem<tauri::Wry>>>,
@@ -394,11 +397,18 @@ fn heard(app: &AppHandle, server: &Url, say: Say) {
     turn(say.live, &state.live, meeting_keys);
     turn(say.numbers, &state.numbers, number_keys);
     turn(say.typing, &state.typing, type_into);
+    turn(say.hidden, &state.hidden, |app, _| tell_hidden(app));
     turn(say.mic, &state.mic, voice::listen);
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Tells the web app's window whether the HUD is hidden, as it changes and as a page loads there.
+fn tell_hidden(app: &AppHandle) {
+    let hidden = *lock(&app.state::<State>().hidden);
+    send(app, APP, "zephyr:hud", &serde_json::json!({"hidden": hidden}));
 }
 
 /// The keys 1 to 9, taken as the HUD's list comes up and given back as it goes.
@@ -657,6 +667,11 @@ fn open_app(app: &AppHandle, server: Option<&Url>, meeting: Option<i64>) {
         .min_inner_size(400.0, 400.0)
         .initialization_script(script)
         .on_navigation(rule)
+        .on_page_load(|w, load| {
+            if load.event() == tauri::webview::PageLoadEvent::Finished {
+                tell_hidden(w.app_handle());
+            }
+        })
         .build();
     match made {
         Ok(w) => {

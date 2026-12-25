@@ -396,6 +396,17 @@ async function windowPass(newPage, out) {
       await click(page, "practice");
       await page.locator(k("end")).waitFor();
       await shot("practice");
+      // The desktop app says that the HUD is hidden: the window does not say it is over the call.
+      const hud = (hidden) => page.evaluate((h) => window.dispatchEvent(new CustomEvent("zephyr:hud", { detail: { hidden: h } })), hidden);
+      const line = () => page.locator("#meeting .where").innerText();
+      await fill("asked", "a con");
+      await hud(true);
+      await expect("hidden is said, with the way back", [/^The HUD is hidden\. Press ⌥⇧H/.test(await line()), await page.locator(k("asked")).inputValue()], [true, "a con"]);
+      await shot("hidden");
+      await click(page, "asked-go");
+      await page.locator("#zw-toast span", { hasText: "Saved, but the HUD is hidden" }).waitFor({ timeout: 5000 });
+      await hud(false);
+      await expect("in sight again", /^Your lines are on the HUD/.test(await line()), true);
       await click(page, "end");
       await click(page, "end-yes");
       await click(page, "save");

@@ -33,6 +33,7 @@ window.ZephyrMeetings = (shell) => {
     sending: null,
     made: "", // the thank-you as last written here: rewritten only while it is untouched
     telling: false, // the setup asks what the other side said
+    unseen: false, // the desktop app says the HUD is hidden
     ready: false, // the setup is saved for the call
     ask: null, // a small question asked in place: "delete" | "end"
     reqs: null, // the requirement lines while they are typed during a test
@@ -599,7 +600,7 @@ window.ZephyrMeetings = (shell) => {
       ];
       const end = meet.ask === "end" ? h("div", { class: "row", role: "group", "aria-label": "Confirm the end" }, h("span", {}, code ? "Is the test over?" : "Is the call over?"), btn("Not yet", "end-no", () => { meet.ask = null; draw(); }), btn("Yes, it ended", "end-yes", finish, "go")) : btn(code ? "End the test" : "End the call", "end", () => { meet.ask = "end"; draw(); });
       if (meet.phone) return remote(m, only, tools, end);
-      return page(h("div", {}, h("p", { class: "sub" }, "On now"), h("h1", {}, nameOf(m))), h("p", { class: "sub" }, only ? (shows.length ? "Your HUD shows the time left and nothing else." : "Your HUD shows nothing.") : "Your lines are on the HUD, over the call. You do not need this window until the end."), only ? null : tools.slice(0, 4), tools[4], foot([], [end]));
+      return page(h("div", {}, h("p", { class: "sub" }, "On now"), h("h1", {}, nameOf(m))), h("p", { class: "sub where", role: "status" }, where(m)), only ? null : tools.slice(0, 4), tools[4], foot([], [end]));
     },
 
     after() {
@@ -834,7 +835,7 @@ window.ZephyrMeetings = (shell) => {
       meet.m.notes = (meet.m.notes || []).concat(note);
       input.value = "";
       if (meet.hud) meet.hud.render();
-      toast(meet.m.kind === "chat" ? "It is over your answer now." : "It is on the HUD now.");
+      toast(meet.unseen ? "Saved, but the HUD is hidden. Press ⌥⇧H to see it." : meet.m.kind === "chat" ? "It is over your answer now." : "It is on the HUD now.");
     } catch (error) {
       failed(error, "Not saved.");
     }
@@ -877,6 +878,20 @@ window.ZephyrMeetings = (shell) => {
       failed(error, "It did not end. Try again.");
     }
   }
+
+  // Where the lines are. Hidden, that comes first, with the way back.
+  function where(m) {
+    const shows = m.show || [];
+    if (meet.unseen) return "The HUD is hidden. Press ⌥⇧H to show it again, or choose Show or hide the HUD from the Z in the menu bar.";
+    if (m.kind === "chat" || shows.some((a) => a !== "left")) return "Your lines are on the HUD, over the call. You do not need this window until the end.";
+    return shows.length ? "Your HUD shows the time left and nothing else." : "Your HUD shows nothing.";
+  }
+  // Only that sentence changes: nothing being typed is drawn again.
+  window.addEventListener("zephyr:hud", (event) => {
+    meet.unseen = !!event.detail.hidden;
+    const n = root.querySelector(".where");
+    if (n && meet.m) n.textContent = where(meet.m);
+  });
 
   // The phone: the line on now, big, and two buttons that need no aim.
   function remote(m, only, tools, end) {

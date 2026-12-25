@@ -336,6 +336,7 @@
       }
       if (!ui.m || ui.m.id !== m.id) {
         leave();
+        ui.hidden = false; // hidden in the last call, or with none on: a new one begins in sight
         ui.at = place(m);
       }
       ui.m = m;
@@ -1153,7 +1154,7 @@
       put("line", [line, old, ui.field], () => drawLine(line, old, ui.field));
       put("card", [card, ui.kept], () => drawCard(card));
       const live = !!m && !timeOnly(m);
-      const told = { mic: live && !!m.mic, live, numbers: live && ((!!card && ui.what === "now") || (waits(m) && !ui.open)), type: ui.field && !!line };
+      const told = { mic: live && !!m.mic, live, numbers: live && ((!!card && ui.what === "now") || (waits(m) && !ui.open)), type: ui.field && !!line, hidden: ui.hidden };
       tell(told);
       if (o.drawn) o.drawn({ pill, line, card });
     }
@@ -1181,7 +1182,7 @@
       put("line", ["iv", card], () => talk.drawCard(card));
       put("card", ["iv", rest], () => talk.drawRest(rest));
       const live = !!m;
-      tell({ mic: live && !!m.mic, live, numbers: live && !!card && !ui.ending && talk.numbers(m), type: ui.field && !!card });
+      tell({ mic: live && !!m.mic, live, numbers: live && !!card && !ui.ending && talk.numbers(m), type: ui.field && !!card, hidden: ui.hidden });
       if (o.drawn) o.drawn(talk.plain(m, band, card, rest));
     }
 
