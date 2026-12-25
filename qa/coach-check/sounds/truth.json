@@ -1,0 +1,537 @@
+{
+ "fillers": {
+  "sound": "fillers.wav",
+  "seconds": 71.1,
+  "fillers": [
+   [
+    "um",
+    4.27,
+    4.92
+   ],
+   [
+    "uh",
+    19.75,
+    20.3
+   ],
+   [
+    "um",
+    48.11,
+    48.77
+   ],
+   [
+    "uh",
+    48.95,
+    49.49
+   ],
+   [
+    "um",
+    52.55,
+    53.2
+   ],
+   [
+    "uh",
+    65.33,
+    65.88
+   ]
+  ],
+  "answers": [
+   [
+    1.5,
+    9.09
+   ],
+   [
+    15.09,
+    25.07
+   ],
+   [
+    32.07,
+    40.23
+   ],
+   [
+    46.23,
+    55.77
+   ],
+   [
+    62.77,
+    66.06
+   ]
+  ],
+  "pauses": [],
+  "quiet": [],
+  "dead": [],
+  "words": 85,
+  "per100": 7.1,
+  "wpm": 132,
+  "longest_pause": 0,
+  "canary": [
+   "pomegranate"
+  ],
+  "about": "fillers alone, two in a row, at the very end, and words that only sound like fillers"
+ },
+ "clean": {
+  "sound": "clean.wav",
+  "seconds": 48.6,
+  "fillers": [],
+  "answers": [
+   [
+    1.5,
+    9.66
+   ],
+   [
+    17.66,
+    28.24
+   ],
+   [
+    37.24,
+    43.59
+   ]
+  ],
+  "pauses": [],
+  "quiet": [],
+  "dead": [],
+  "words": 54,
+  "per100": 0.0,
+  "wpm": 129,
+  "longest_pause": 0,
+  "canary": [
+   "trampoline"
+  ],
+  "about": "nothing to say about it: no cue may come"
+ },
+ "quiet": {
+  "sound": "quiet.wav",
+  "seconds": 80.6,
+  "fillers": [],
+  "answers": [
+   [
+    1.5,
+    38.17
+   ],
+   [
+    54.17,
+    75.55
+   ]
+  ],
+  "pauses": [],
+  "quiet": [
+   [
+    11.23,
+    35.63
+   ]
+  ],
+  "dead": [
+   [
+    59.13,
+    73.13
+   ]
+  ],
+  "words": 114,
+  "per100": 0.0,
+  "wpm": 155,
+  "longest_pause": 0,
+  "canary": [
+   "watermelon"
+  ],
+  "about": "far too quiet for a while, then 16 s of only the room (the other side talks: no cue), then a dead microphone"
+ },
+ "long": {
+  "sound": "long.wav",
+  "seconds": 144.1,
+  "fillers": [
+   [
+    "um",
+    38.56,
+    39.26
+   ]
+  ],
+  "answers": [
+   [
+    1.5,
+    139.06
+   ]
+  ],
+  "pauses": [
+   [
+    23.39,
+    25.79
+   ]
+  ],
+  "quiet": [],
+  "dead": [],
+  "words": 331,
+  "per100": 0.3,
+  "wpm": 144,
+  "longest_pause": 2.4,
+  "canary": [
+   "kaleidoscope"
+  ],
+  "about": "one answer of over two minutes with a pause of 2.4 s in it"
+ },
+ "result": {
+  "sound": "result.wav",
+  "seconds": 48.1,
+  "fillers": [],
+  "answers": [
+   [
+    1.5,
+    19.97
+   ],
+   [
+    27.97,
+    43.12
+   ]
+  ],
+  "pauses": [],
+  "quiet": [],
+  "dead": [],
+  "words": 71,
+  "per100": 0.0,
+  "wpm": 127,
+  "longest_pause": 0,
+  "canary": [
+   "hippopotamus"
+  ],
+  "results": [
+   true,
+   false
+  ],
+  "about": "the first answer says its result, the second stops before it"
+ },
+ "usual1": {
+  "sound": "usual1.wav",
+  "seconds": 50.8,
+  "fillers": [
+   [
+    "um",
+    3.15,
+    3.8
+   ],
+   [
+    "uh",
+    20.55,
+    21.1
+   ]
+  ],
+  "answers": [
+   [
+    1.5,
+    10.85
+   ],
+   [
+    17.85,
+    26.57
+   ],
+   [
+    33.57,
+    41.78
+   ]
+  ],
+  "pauses": [],
+  "quiet": [],
+  "dead": [],
+  "words": 67,
+  "per100": 3.0,
+  "wpm": 153,
+  "longest_pause": 0,
+  "about": "an ordinary practice"
+ },
+ "usual2": {
+  "sound": "usual2.wav",
+  "seconds": 49.9,
+  "fillers": [
+   [
+    "uh",
+    4.2,
+    4.75
+   ],
+   [
+    "um",
+    20.22,
+    20.87
+   ]
+  ],
+  "answers": [
+   [
+    1.5,
+    10.22
+   ],
+   [
+    17.22,
+    25.73
+   ],
+   [
+    32.73,
+    40.93
+   ]
+  ],
+  "pauses": [],
+  "quiet": [],
+  "dead": [],
+  "words": 65,
+  "per100": 3.1,
+  "wpm": 153,
+  "longest_pause": 0,
+  "about": "an ordinary practice"
+ },
+ "usual3": {
+  "sound": "usual3.wav",
+  "seconds": 50.6,
+  "fillers": [
+   [
+    "um",
+    4.49,
+    5.14
+   ],
+   [
+    "um",
+    18.65,
+    19.3
+   ]
+  ],
+  "answers": [
+   [
+    1.5,
+    10.0
+   ],
+   [
+    17.0,
+    26.35
+   ],
+   [
+    33.35,
+    41.56
+   ]
+  ],
+  "pauses": [],
+  "quiet": [],
+  "dead": [],
+  "words": 65,
+  "per100": 3.1,
+  "wpm": 150,
+  "longest_pause": 0,
+  "about": "an ordinary practice"
+ },
+ "usual4": {
+  "sound": "usual4.wav",
+  "seconds": 50.8,
+  "fillers": [
+   [
+    "um",
+    3.15,
+    3.8
+   ],
+   [
+    "uh",
+    35.76,
+    36.31
+   ]
+  ],
+  "answers": [
+   [
+    1.5,
+    10.85
+   ],
+   [
+    17.85,
+    26.06
+   ],
+   [
+    33.06,
+    41.78
+   ]
+  ],
+  "pauses": [],
+  "quiet": [],
+  "dead": [],
+  "words": 67,
+  "per100": 3.0,
+  "wpm": 153,
+  "longest_pause": 0,
+  "about": "an ordinary practice"
+ },
+ "usual5": {
+  "sound": "usual5.wav",
+  "seconds": 49.9,
+  "fillers": [
+   [
+    "um",
+    19.7,
+    20.35
+   ],
+   [
+    "uh",
+    34.91,
+    35.46
+   ]
+  ],
+  "answers": [
+   [
+    1.5,
+    9.71
+   ],
+   [
+    16.71,
+    25.21
+   ],
+   [
+    32.21,
+    40.93
+   ]
+  ],
+  "pauses": [],
+  "quiet": [],
+  "dead": [],
+  "words": 65,
+  "per100": 3.1,
+  "wpm": 153,
+  "longest_pause": 0,
+  "about": "an ordinary practice"
+ },
+ "worse": {
+  "sound": "worse.wav",
+  "seconds": 67.1,
+  "fillers": [
+   [
+    "um",
+    1.5,
+    2.15
+   ],
+   [
+    "uh",
+    4.19,
+    4.73
+   ],
+   [
+    "um",
+    6.25,
+    6.9
+   ],
+   [
+    "uh",
+    8.71,
+    9.26
+   ],
+   [
+    "um",
+    10.89,
+    11.54
+   ],
+   [
+    "uh",
+    12.9,
+    13.45
+   ],
+   [
+    "um",
+    14.9,
+    15.55
+   ],
+   [
+    "uh",
+    17.15,
+    17.7
+   ],
+   [
+    "um",
+    19.18,
+    19.83
+   ],
+   [
+    "um",
+    28.19,
+    28.84
+   ],
+   [
+    "uh",
+    30.88,
+    31.42
+   ],
+   [
+    "um",
+    32.94,
+    33.59
+   ],
+   [
+    "uh",
+    35.4,
+    35.95
+   ],
+   [
+    "um",
+    37.58,
+    38.23
+   ],
+   [
+    "uh",
+    39.59,
+    40.14
+   ],
+   [
+    "um",
+    41.59,
+    42.24
+   ],
+   [
+    "uh",
+    43.84,
+    44.38
+   ],
+   [
+    "um",
+    45.86,
+    46.51
+   ]
+  ],
+  "answers": [
+   [
+    1.5,
+    21.19
+   ],
+   [
+    28.19,
+    47.88
+   ],
+   [
+    54.88,
+    63.09
+   ]
+  ],
+  "pauses": [],
+  "quiet": [],
+  "dead": [],
+  "words": 73,
+  "per100": 24.7,
+  "wpm": 92,
+  "longest_pause": 0,
+  "grade": "below",
+  "about": "many more fillers than usual"
+ },
+ "better": {
+  "sound": "better.wav",
+  "seconds": 46.8,
+  "fillers": [],
+  "answers": [
+   [
+    1.5,
+    11.03
+   ],
+   [
+    18.03,
+    26.24
+   ],
+   [
+    33.24,
+    42.77
+   ]
+  ],
+  "pauses": [],
+  "quiet": [],
+  "dead": [],
+  "words": 73,
+  "per100": 0.0,
+  "wpm": 161,
+  "longest_pause": 0,
+  "grade": "better",
+  "about": "no filler at all"
+ }
+}
