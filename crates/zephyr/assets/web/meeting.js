@@ -95,14 +95,14 @@ window.ZephyrMeetings = (shell) => {
   const EXTRA = ["close", "they_ask", "my_q", "if_blank", "say", "check", "promise"];
 
   function fresh(kind) {
-    return { id: null, kind, play: kind === "chat" ? null : "practice", assist: kind !== "chat", aids: [], person: "", role: "", goal: "", title: "", lang: "en", minutes: kind === "chat" ? 30 : 45, planAt: 0,
+    return { id: null, kind, play: kind === "chat" ? null : "practice", assist: kind !== "chat", aids: [], mic: false, person: "", role: "", goal: "", title: "", lang: "en", minutes: kind === "chat" ? 30 : 45, planAt: 0,
       lines: [{ text: "" }, { text: "" }, { text: "" }], stories: [{ name: "", fits: "", b: ["", "", ""] }], extra: {}, steps: "", reqs: "", problem: null, timed: false, old: [] };
   }
 
   function draftOf(m) {
     const d = fresh(m.kind);
     const [name, ...how] = (m.person || "").split(HOW);
-    Object.assign(d, { id: m.id, play: m.play, assist: m.assist, aids: m.aids || [], person: name, role: how.join(HOW), goal: m.purpose || "", lang: m.lang || "en", minutes: m.minutes, planAt: m.plan_at || 0, timed: true, old: m.cards || [],
+    Object.assign(d, { id: m.id, play: m.play, assist: m.assist, aids: m.aids || [], mic: !!m.mic, person: name, role: how.join(HOW), goal: m.purpose || "", lang: m.lang || "en", minutes: m.minutes, planAt: m.plan_at || 0, timed: true, old: m.cards || [],
       problem: m.problem && m.problem.id ? m.problem.id : "", reqs: (m.reqs_custom || []).join("\n") });
     if (m.title && m.title !== autoTitle(d)) d.title = m.title;
     const of = (tag) => (m.cards || []).filter((c) => (tag === "promise" ? c.todo : c.tag === tag && !c.todo)).map((c) => c.text).join("\n");
@@ -193,8 +193,9 @@ window.ZephyrMeetings = (shell) => {
     let m = await rpc("zephyr.meeting_save", p);
     const assist = d.play === "practice" && d.assist;
     const aids = d.play === "real" ? d.aids : [];
-    if (d.play && (m.assist !== assist || JSON.stringify(m.aids) !== JSON.stringify(aids))) {
-      m = await rpc("zephyr.meeting_set", Object.assign({ id: m.id }, d.play === "real" ? { aids } : { assist }));
+    const mic = d.mic && micOffered(d);
+    if (m.assist !== !!assist || JSON.stringify(m.aids) !== JSON.stringify(aids) || m.mic !== mic) {
+      m = await rpc("zephyr.meeting_set", Object.assign({ id: m.id, mic }, d.play === "real" ? { aids } : d.play ? { assist } : {}));
     }
         meet.m = m;
     meet.d = Object.assign(draftOf(m), { title: d.title, timed: d.timed });
@@ -335,6 +336,10 @@ window.ZephyrMeetings = (shell) => {
     }
   }
 
+  // Never in a real coding test (the daemon refuses it there too).
+  const micOffered = (d) => d.kind !== "coding" || d.play !== "real";
+  const micCheck = (on, set) => check(on, "mic", "Tell me when I talk for 2 minutes", "the Mac listens to how loud you are, only with earphones. No sound or words are kept", set);
+
   // What will show in a real session, always in the same place: ticking a box moves nothing.
   function approved(d) {
     const names = AIDS[d.kind].filter(([id]) => d.aids.includes(id)).map((x) => x[1].toLowerCase());
@@ -421,6 +426,7 @@ window.ZephyrMeetings = (shell) => {
             h("p", { class: "sub" }, "Tick only what was approved. Anything else never shows."),
             aids.map(([id, name, sub]) => check(d.aids.includes(id), "aid-" + id, name, sub, (on) => { d.aids = d.aids.filter((a) => a !== id).concat(on ? [id] : []); })),
             approved(d)) : null,
+          micOffered(d) ? micCheck(d.mic, (on) => { d.mic = on; }) : null,
           c === "coding" && !real ? h("label", {}, "Problem", h("select", { k: "problem", onchange: (e) => { pick(d, (built || []).find((p) => p.id === e.target.value)); draw(); } },
             built ? null : h("option", { value: "" }, "Loading…"),
             (built || []).map((p) => h("option", { value: p.id, selected: p.id === d.problem }, p.title)), h("option", { value: "", selected: d.problem === "" }, "My own problem"))) : null,
@@ -539,9 +545,10 @@ window.ZephyrMeetings = (shell) => {
         code && reqs.length && (practice || m.aids.includes("reqs")) ? h("div", { class: "box" }, h("h2", {}, "Done so far: " + done.length + " of " + reqs.length), reqs.map((r, i) => check(done.includes(i), "req-" + i, r, "", (on) => set({ req: { index: i, on } }, "Not saved.")))) : null,
         code && practice && m.assist ? h("div", { class: "box" }, field("Paste an error", meet.error, (v) => { meet.error = v; }, { area: 3, ph: "e.g. IndexError: list index out of range", sub: "AI says it in plain words, here and on the HUD", k: "error", max: 4000 }),
           m.error ? h("p", { role: "status" }, h("span", { class: "ai" }, "AI"), " " + m.error.pre + m.error.kw + m.error.post) : null, h("div", {}, btn(meet.asking ? "One moment…" : "Say it in plain words", "error-go", askError, null, { disabled: meet.asking }))) : null,
-        more(real ? "What was approved, and the clock" : practice ? "Hints and the clock" : "The clock", "live",
+        more(real ? "What was approved, and the clock" : practice ? "Hints, the microphone and the clock" : "The microphone and the clock", "live",
           real ? AIDS[m.kind].map(([id, name, sub]) => check(m.aids.includes(id), "aid-" + id, name, sub, (on) => set({ aids: m.aids.filter((a) => a !== id).concat(on ? [id] : []) }, "Not changed."))) : null,
           practice ? check(m.assist, "assist", "AI hints on. They always say so on screen.", "", (on) => set({ assist: on }, "Not changed.")) : null,
+          micOffered(m) ? micCheck(m.mic, (on) => set({ mic: on }, "Not changed.")) : null,
           h("div", {}, btn("Start the clock again from 0", "clock", () => set({ call_start: true }, "The clock did not change.").then(() => toast("The clock starts now."))))),
       ];
       const end = meet.ask === "end" ? h("div", { class: "row", role: "group", "aria-label": "Confirm the end" }, h("span", {}, code ? "Is the test over?" : "Is the call over?"), btn("Not yet", "end-no", () => { meet.ask = null; draw(); }), btn("Yes, it ended", "end-yes", finish, "go")) : btn(code ? "End the test" : "End the call", "end", () => { meet.ask = "end"; draw(); });

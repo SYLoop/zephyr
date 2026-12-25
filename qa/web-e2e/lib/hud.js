@@ -256,6 +256,34 @@ async function hudPass(browser, server, out) {
     eq("the wrap-up opens in the ordinary window", v.told.some((t) => t.open === "wrap" && t.id === m.id), true);
   });
 
+  // How long the owner has talked: the app listens, the page only says so.
+  const voice = (detail) => page.evaluate((d) => window.dispatchEvent(new CustomEvent("zephyr:voice", { detail: d })), detail);
+  await on("mic", { kind: "interview", play: "practice", minutes: 45, cards: [{ text: "Two teams / I split it", name: "Disagreement with" }] }, { mic: true, assist: true }, async (m) => {
+    let v = await look();
+    eq("the app is asked to listen", v.told[v.told.length - 1].mic, true);
+    eq("no label before it does", /Mic/.test(v.pill.text), false);
+    await voice({ on: false, why: "speakers" });
+    eq("why not", (await look()).pill.text, /^Practice · AI on Mic off · it needs earphones/);
+    await voice({ on: true });
+    await wait(21);
+    eq("the label while it listens", (await look()).pill.text, "Practice · AI on · Mic on Disagreement with 45 min");
+    await shot("on");
+    await voice({ long: true });
+    v = await look();
+    eq("two minutes", v.pill.text, "Practice · AI on · Mic on You've talked 2 min · ask one back");
+    await shot("long");
+    v = await wait(21);
+    eq("for 20 seconds", /talked/.test(v.pill.text), false);
+    await rpc("set", { id: m.id, mic: false });
+    v = await wait(11);
+    eq("switched off elsewhere", v.told[v.told.length - 1].mic, false);
+    await voice({ on: false });
+    eq("and the label goes", /Mic/.test((await look()).pill.text), false);
+  });
+  await on("mic-off", { kind: "chat", cards: DANA }, null, async () => {
+    eq("off unless it is turned on", (await look()).told.some((t) => t.mic), false);
+  });
+
   // Opened while the call already runs, with no place of its own yet: at the line on now.
   const late = await rpc("save", { title: "late", kind: "chat", person: "Lee", minutes: 30, cards: DANA });
   await rpc("start", { id: late.id });

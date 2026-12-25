@@ -4559,6 +4559,22 @@ async fn the_meeting_rules_are_kept_by_the_server() {
             .await,
         -32602
     );
+    // The microphone: off by default, one meeting at a time, never in a real coding test.
+    assert_eq!(m["mic"], false);
+    let m = ws.meeting("set", json!({"id": chat, "mic": true})).await;
+    assert_eq!(m["mic"], true, "{m}");
+    let m = ws.meeting("set", json!({"id": id, "mic": true})).await;
+    assert_eq!((&m["mic"], &m["play"]), (&json!(true), &json!("practice")));
+    let test = json!({"title": "t", "kind": "coding"});
+    let test = ws.meeting("save", test).await["id"].clone();
+    ws.meeting("set", json!({"id": test, "mic": true})).await;
+    let m = ws.meeting("set", json!({"id": test, "play": "real"})).await;
+    assert_eq!(m["mic"], false, "a real test turns it off");
+    assert_eq!(
+        ws.meeting_err("set", json!({"id": test, "mic": true}))
+            .await,
+        -32602
+    );
     // The same by `meeting_save`; and a refused call changes nothing.
     ws.meeting("set", json!({"id": id, "assist": true})).await;
     let m = ws.meeting("save", json!({"id": id, "play": "real"})).await;

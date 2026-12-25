@@ -107,6 +107,7 @@
       must: false, // the next tap opens the one thing not asked yet
       field: false, // the question is being typed
       skipped: [], // requirements said "not yet" to in this go
+      mic: false, // the app listens how long the owner talks
       noai: false, // the daemon has no model for hints: what needs one is skipped
       rungs: {}, // the ladder's answers read so far, by rung (and card)
       at: null, // this meeting's own place: see `place`
@@ -799,6 +800,17 @@
       begin(m);
     }
 
+    // What the desktop app hears, without a sound or a word: whether it listens, why not, and that
+    // the owner has talked for two minutes without a break.
+    const WHY = { speakers: "Mic off · it needs earphones", denied: "Mic off · allow it in System Settings", none: "Mic off · no microphone" };
+    function voice({ on, why, long }) {
+      const m = ui.m;
+      if (on !== undefined) ui.mic = !!on; // as the app says, so the label is on for as long as it listens
+      if (m && m.mic && why && WHY[why]) say(WHY[why]);
+      if (m && ui.mic && long) say("You've talked 2 min" + (isCode(m) ? "" : " · ask one back"));
+      render();
+    }
+
     let timer = null;
     let down = false;
 
@@ -892,9 +904,8 @@
     };
 
     function mode(m) {
-      if (ui.offline) return "Offline";
-      if (practice(m)) return m.assist ? "Practice · AI on" : "Practice";
-      return (m.aids || []).length ? "Approved aids" : "Notes";
+      const name = ui.offline ? "Offline" : practice(m) ? (m.assist ? "Practice · AI on" : "Practice") : (m.aids || []).length ? "Approved aids" : "Notes";
+      return name + (ui.mic ? " · Mic on" : "");
     }
 
     function pillOf() {
@@ -911,7 +922,7 @@
       if (only) return { only, min, bar, say: r <= lateAt(m), mode: ui.offline ? "Offline" : "" };
       const item = here(m);
       const cue = ui.notice ? ui.notice.text : item ? cut(item.name, 17) : "";
-      return { mode: mode(m), ai: practice(m), wide: m.play !== null && m.play !== undefined && mode(m) !== "Notes", cue, say: !!ui.notice, min: ui.notice && /min left/.test(cue) ? "" : min, bar };
+      return { mode: mode(m), ai: practice(m), wide: practice(m) || (m.aids || []).length > 0, mic: ui.mic, cue, say: !!ui.notice, min: ui.notice && /min left|talked/.test(cue) ? "" : min, bar };
     }
     const startsIn = (m) => (m.plan_at > now() + 30 ? "Starts in " + minutes(m.plan_at - now()) : "Starts now");
 
@@ -1024,7 +1035,7 @@
 
     function drawPill(p, split) {
       if (!p) return [];
-      const make = () => el("div", "zh-pill" + (p.wide ? " wide" : "") + (p.only ? " only" : "") + (p.say ? " say" : "") + (p.min === undefined ? " plain" : ""));
+      const make = () => el("div", "zh-pill" + (p.wide ? " wide" : "") + (p.mic ? " mic" : "") + (p.only ? " only" : "") + (p.say ? " say" : "") + (p.min === undefined ? " plain" : ""));
       const one = make();
       const two = split ? make() : one;
       if (split) {
@@ -1144,7 +1155,7 @@
       put("line", [line, old, ui.field], () => drawLine(line, old, ui.field));
       put("card", [card, ui.kept], () => drawCard(card));
       const live = !!m && !timeOnly(m);
-      const told = { live, numbers: live && !!card && ui.what === "now", type: ui.field && !!line };
+      const told = { mic: live && !!m.mic, live, numbers: live && !!card && ui.what === "now", type: ui.field && !!line };
       if (drawn.told !== JSON.stringify(told)) {
         drawn.told = JSON.stringify(told);
         o.core(told);
@@ -1158,7 +1169,7 @@
       render();
     }
     return {
-      ui, key, tick, take, leave, render, say, rung,
+      ui, key, tick, take, leave, render, say, rung, voice,
       tap: async () => { await tap(); render(); },
       hold,
       release: () => { if (ui.held) release(); render(); },
@@ -1262,6 +1273,7 @@
   }
 
   window.addEventListener("zephyr:key", (event) => hud.key(event.detail.key, event.detail.down));
+  window.addEventListener("zephyr:voice", (event) => hud.voice(event.detail));
   hud.screen(window.zephyrScreen); // the app's, before the first pill is drawn
   window.addEventListener("zephyr:screen", (event) => hud.screen(event.detail));
   setInterval(hud.tick, 1000);

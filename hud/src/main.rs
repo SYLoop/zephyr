@@ -11,6 +11,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod key;
+mod voice;
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -96,6 +97,8 @@ struct Say {
     /// Whether it is typed into: the question, in two or three words.
     #[serde(rename = "type")]
     typing: Option<bool>,
+    /// Whether the live meeting's microphone switch is on (`voice.rs`).
+    mic: Option<bool>,
 }
 
 #[derive(Default)]
@@ -104,6 +107,7 @@ struct State {
     live: Mutex<bool>,
     numbers: Mutex<bool>,
     typing: Mutex<bool>,
+    mic: Mutex<bool>,
     /// The menu's items that need a live meeting.
     menu: Mutex<Vec<MenuItem<tauri::Wry>>>,
     /// The screen as the HUD's page was last told.
@@ -343,6 +347,7 @@ fn heard(app: &AppHandle, server: &Url, say: Say) {
     turn(say.live, &state.live, meeting_keys);
     turn(say.numbers, &state.numbers, number_keys);
     turn(say.typing, &state.typing, type_into);
+    turn(say.mic, &state.mic, voice::listen);
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -860,8 +865,8 @@ mod tests {
         assert!(say(r#"{"ready": true}"#).is_some_and(|s| s.ready && s.live.is_none()));
         let s = say(r#"{"live": true, "numbers": true, "type": false}"#).unwrap();
         assert_eq!(
-            (s.live, s.numbers, s.typing),
-            (Some(true), Some(true), Some(false))
+            (s.live, s.numbers, s.typing, s.mic),
+            (Some(true), Some(true), Some(false), None)
         );
         let s = say(r#"{"open": "wrap", "id": 7}"#).unwrap();
         assert_eq!((s.open.as_deref(), s.id), (Some("wrap"), Some(7)));

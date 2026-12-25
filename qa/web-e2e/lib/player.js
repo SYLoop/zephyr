@@ -334,7 +334,9 @@ async function windowPass(newPage, out) {
       await shot("stories");
       await click(page, "later");
       await click(page, "new-coding");
+      await page.locator(k("mic")).waitFor();
       await click(page, "play-real");
+      if (await page.locator(k("mic")).count()) failures.push(`${scheme}: a real test offers the microphone`);
       await shot("which-test");
       await click(page, "next");
       await fill("steps", "Read it twice");
