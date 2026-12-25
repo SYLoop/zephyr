@@ -252,7 +252,9 @@ def score():
     use_ort(best())
     for m in [*REV] + (["ane"] if MAC else []):
         print(m, flush=True)
-        if subprocess.run([sys.executable, "-I", __file__, "_score", m]).returncode: sys.exit("STOP: a model could not be scored, see above.")
+        c = subprocess.run([sys.executable, "-I", "-X", "faulthandler", __file__, "_score", m]).returncode
+        if c and m != "ane": sys.exit(f"STOP: {m} could not be scored ({c}), see above.")
+        if c: print(f"The Neural Engine way stopped ({c}); it is left out from here on.")
     n = spots(); print(f"SCORED. {n} places differ between the models. Next: ./kit.sh check (the owner, about {max(1, round(n * 6 / 60))} min)")
 
 
@@ -347,7 +349,7 @@ def speed():
 
 def best():
     """How v3 is run in the long run and for the delays: on the processor if that is fast enough, else the fastest way there is."""
-    r = {v: json.loads(p.read_text())["read"]["8s"] for v in ("1.28", "1.32", "ane") if (p := OUT / f"speed-v3-{v}.json").exists()}
+    r = {v: json.loads(p.read_text())["read"]["8s"] for v in ("1.28", "1.32", "ane") if (p := OUT / f"speed-v3-{v}.json").exists() and (v != "ane" or (OUT / "score-ane.json").exists())}
     ok = [v for v in r if v != "ane" and r[v]["nine_of_ten"] <= PASS["reread"]]; return min(ok or r, key=lambda v: r[v]["half"]) if r else "1.28"
 
 
