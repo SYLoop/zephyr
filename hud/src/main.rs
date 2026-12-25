@@ -391,6 +391,8 @@ mod panel {
 /// The HUD's window: transparent, above everything, deaf to the pointer.
 fn make_hud(app: &AppHandle, server: &Url) -> tauri::Result<()> {
     let (script, rule) = guard(app, HUD, Some(server.clone()));
+    // The page knows the screen before it draws: told only later, its first pill is off its place.
+    let script = format!("window.zephyrScreen = {};\n{script}", screen());
     let url = hud_url(server);
     let size = LogicalSize::new(1200.0, HUD_HEIGHT);
     #[cfg(target_os = "macos")]
@@ -542,15 +544,20 @@ fn place_hud(app: &AppHandle) {
     tell_screen(app, true);
 }
 
-/// Tells the HUD's page the screen's top: when it changed, or `always`. On the main thread.
-fn tell_screen(app: &AppHandle, always: bool) {
+/// The screen's top as the HUD's page is told it. On the main thread.
+fn screen() -> serde_json::Value {
     let (bar, notch) = screen_top();
     let notch = notch.filter(|(_, width)| *width > 0.0);
-    let detail = serde_json::json!({
+    serde_json::json!({
         "bar": bar,
         "notch": notch.map(|(left, width)| serde_json::json!({"left": left, "width": width})),
         "menu": menu_bar_shown(),
-    });
+    })
+}
+
+/// Tells the HUD's page the screen's top: when it changed, or `always`. On the main thread.
+fn tell_screen(app: &AppHandle, always: bool) {
+    let detail = screen();
     let before = std::mem::replace(&mut *lock(&app.state::<State>().screen), detail.clone());
     if always || before != detail {
         send(app, HUD, "zephyr:screen", &detail);

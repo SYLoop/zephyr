@@ -684,9 +684,13 @@
   }
 
   window.addEventListener("zephyr:key", (event) => key(event.detail));
-  window.addEventListener("zephyr:screen", (event) => {
-    Object.assign(screen, event.detail);
+  function place(told) {
+    Object.assign(screen, told);
     document.documentElement.style.setProperty("--bar", screen.bar + "px");
+  }
+  place(window.zephyrScreen); // the core's, before the first pill is drawn
+  window.addEventListener("zephyr:screen", (event) => {
+    place(event.detail);
     render();
   });
   setInterval(tick, 1000);

@@ -158,6 +158,11 @@ async function hudPass(browser, server, out) {
     await screen({ bar: 24, notch: null, menu: false });
     eq("at the very top", (await look()).pill.y, 1);
     await shot("full");
+    // What the core knows of the screen as the page opens counts from the first pill on.
+    await page.addInitScript(() => (window.zephyrScreen = { bar: 31, notch: null, menu: true }));
+    await page.reload();
+    await page.locator("#pill").waitFor({ state: "visible" });
+    eq("in its place at once", (await look()).pill.y, 33);
     await screen({ bar: 24, notch: null, menu: true });
     v = await tap();
     eq("a tap", v.line.text, "Your cue card Ask how the new team is going");
