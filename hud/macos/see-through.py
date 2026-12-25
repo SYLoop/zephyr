@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Starts "Zephyr HUD.app" on a Mac and looks at the screen (CI, hud.yml): the pill is there, what is
-under the HUD shows through it, nothing is left when it is hidden, and the pill is below the menu bar
-when icons fill its middle. Usage:
-see-through.py APP OUT. The app gets the real HUD page from a server here that says "sign in", so the
-pill needs no Zephyr. Writes hud.json, so it is for a machine nobody uses the HUD on."""
+"""Starts "Zephyr HUD.app" on a Mac and looks at the screen (CI, hud.yml): the pill is right below the
+menu bar and covers none of it, what is under the HUD shows through, nothing is left when it is
+hidden, and over a full-screen window the pill is at the very top. Usage: see-through.py APP OUT.
+The app gets the real HUD page from a server here that says "sign in", so the pill needs no Zephyr.
+Writes hud.json and the app's defaults, so it is for a machine nobody uses the HUD on."""
 import http.server, json, os, pathlib, struct, subprocess, sys, threading, time
 
 APP, OUT = sys.argv[1], pathlib.Path(sys.argv[2])
@@ -32,16 +32,6 @@ def hide_or_show():
     """Option+Shift+H, as from the keyboard."""
     subprocess.run(["osascript", "-e", 'tell application "System Events" to key code 4 using {option down, shift down}'], check=True)
     time.sleep(3)
-
-
-# A menu bar icon wide enough to reach past the middle, until it is ended. macOS hides one that does
-# not fit beside the front app's menus: on CI's 1024 points about 390 are free.
-WIDE_ICON = """ObjC.import('AppKit')
-const app = $.NSApplication.sharedApplication
-app.setActivationPolicy($.NSApplicationActivationPolicyAccessory)
-const item = $.NSStatusBar.systemStatusBar.statusItemWithLength(300)
-item.button.title = '||||||||||||||||||||||||||||||||||||||||'
-app.run"""
 
 
 def look(name):
@@ -78,53 +68,66 @@ config = pathlib.Path.home() / "Library/Application Support/dev.syloop.zephyr.hu
 config.mkdir(parents=True, exist_ok=True)
 (config / "hud.json").write_text(json.dumps({"url": f"http://localhost:{server.server_port}/"}))
 
+# A GitHub Mac paints no words or shapes of a web page with its virtual graphics card on macOS 27,
+# in Safari neither: without the card it does.
+for key in ("AcceleratedDrawingEnabled", "CanvasUsesAcceleratedDrawing", "AcceleratedCompositingEnabled"):
+    for kind in ("WebKit", "WebKitDebug", "WebKitInternalDebug", "WebKitExperimental"):
+        subprocess.run(["defaults", "write", "dev.syloop.zephyr.hud", kind + key, "-bool", "false"], check=True)
+
 before = look("before")
-points = subprocess.run(["osascript", "-l", "JavaScript", "-e", "ObjC.import('AppKit'); $.NSScreen.screens.objectAtIndex(0).frame.size.width"],
-                        check=True, capture_output=True, text=True).stdout
-SCALE = before[0] / float(points)
-icon = None
+ask = "ObjC.import('AppKit'); const s = $.NSScreen.screens.objectAtIndex(0), f = s.frame, v = s.visibleFrame; f.size.width + ' ' + (f.size.height - v.origin.y - v.size.height)"
+points, bar = map(float, subprocess.run(["osascript", "-l", "JavaScript", "-e", ask], check=True, capture_output=True, text=True).stdout.split())
+SCALE = before[0] / points
+MIDDLE = 0.47, 0.53
 app = subprocess.Popen([os.path.join(APP, "Contents/MacOS/zephyr-hud")])
 failures = []
+
+
+def expect(ok, what):
+    if not ok:
+        failures.append(what)
+
+
 try:
-    pill = 0
-    for _ in range(20):
+    # On a black desktop only the pill's words differ.
+    for _ in range(30):
         time.sleep(2)
         shown = look("shown")
-        pill = changed(before, shown, 0.47, 0.53, 4, 20)
-        if pill > 0.3:
+        pill = changed(before, shown, *MIDDLE, bar + 4, bar + 20)
+        if pill > 0.1:
             break
-    if pill <= 0.3:
-        failures.append(f"no pill in the middle of the menu bar ({pill:.0%} of it changed)")
+    menu = changed(before, shown, 0.38, 0.72, 1, bar - 2)
     # Right of the ordinary window, which opens to sign in, and as far down as the HUD goes.
     over = changed(before, shown, 0.7, 0.97, 60, 560)
-    print(f"screen {before[0]}x{before[1]} at {SCALE:g}: pill {pill:.0%}, over the rest {over:.1%}")
-    if over > 0.02:
-        failures.append(f"the HUD covers what is under it ({over:.0%} of it changed)")
-    # Hidden: the screen is as it was.
+    print(f"screen {before[0]}x{before[1]} at {SCALE:g}, menu bar {bar:g}: pill {pill:.0%}, menu bar covered {menu:.1%}, the rest {over:.1%}")
+    expect(pill > 0.1, "no pill below the menu bar")
+    expect(menu < 0.01, "the HUD covers a part of the menu bar")
+    expect(over < 0.02, "the HUD covers what is under it")
+
     hide_or_show()
     hidden = look("hidden")
-    left = changed(before, hidden, 0.47, 0.53, 4, 20), changed(before, hidden, 0.7, 0.97, 60, 560)
-    print(f"hidden: pill {left[0]:.0%}, over the rest {left[1]:.1%}")
-    if max(left) > 0.02:
-        failures.append("something of the HUD is left when it is hidden")
-    # Icons up to the middle: the pill covers none of them.
-    icon = subprocess.Popen(["osascript", "-l", "JavaScript", "-e", WIDE_ICON])
-    time.sleep(8)
-    crowded = look("crowded")
-    if changed(hidden, crowded, 0.55, 0.64, 4, 20) < 0.05:
-        failures.append("the wide icon did not come up, so the crowded menu bar was not tried")
+    left = max(changed(before, hidden, *MIDDLE, bar + 4, bar + 20), changed(before, hidden, 0.7, 0.97, 60, 560))
+    print(f"hidden: {left:.1%} left")
+    expect(left < 0.02, "something of the HUD is left when it is hidden")
+
+    # A full-screen window has no menu bar, and an empty TextEdit is white.
+    page = OUT / "full.txt"
+    page.write_text("")
+    subprocess.run(["open", "-a", "TextEdit", page], check=True)
+    time.sleep(5)
+    subprocess.run(["osascript", "-e", 'tell application "TextEdit" to activate', "-e", "delay 1",
+                    "-e", 'tell application "System Events" to keystroke "f" using {control down, command down}'], check=True)
+    time.sleep(6)
+    alone = look("full-alone")
     hide_or_show()
-    under = look("under")
-    # Black on a black desktop, only the pill's words may differ.
-    pill = changed(crowded, under, 0.42, 0.7, 2, 22), changed(crowded, under, 0.47, 0.53, 30, 46)
-    print(f"crowded: {pill[0]:.0%} of the icons covered, pill below {pill[1]:.0%}")
-    if pill[0] > 0.02 or pill[1] < 0.1:
-        failures.append("the pill is not below a menu bar full of icons")
-    if app.poll() is not None:
-        failures.append(f"the app ended by itself ({app.returncode})")
+    time.sleep(3)
+    full = look("full")
+    top, under = changed(alone, full, *MIDDLE, 3, 20), changed(alone, full, *MIDDLE, bar + 4, bar + 20)
+    print(f"full screen: pill at the top {top:.0%}, below {under:.0%}")
+    expect(top > 0.5 and under < 0.02, "the pill is not at the top of a full-screen window")
+    expect(app.poll() is None, f"the app ended by itself ({app.returncode})")
 finally:
     app.terminate()
-    if icon:
-        icon.terminate()
+    subprocess.run(["killall", "TextEdit"], stderr=subprocess.DEVNULL)
 print("\n".join(failures) or "see-through: ok")
 sys.exit(1 if failures else 0)

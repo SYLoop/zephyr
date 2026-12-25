@@ -391,6 +391,8 @@ mod panel {
 /// The HUD's window: transparent, above everything, deaf to the pointer.
 fn make_hud(app: &AppHandle, server: &Url) -> tauri::Result<()> {
     let (script, rule) = guard(app, HUD, Some(server.clone()));
+    // The page knows the screen before it draws: told only later, its first pill is off its place.
+    let script = format!("window.zephyrScreen = {};\n{script}", screen());
     let url = hud_url(server);
     let size = LogicalSize::new(1200.0, HUD_HEIGHT);
     #[cfg(target_os = "macos")]
@@ -444,7 +446,7 @@ fn make_hud(app: &AppHandle, server: &Url) -> tauri::Result<()> {
         w.set_ignore_cursor_events(true)?;
     }
     place_hud(app);
-    // An icon more in the menu bar, or a full-screen call without one: the pill finds its place.
+    // Into a full-screen call and out of it: the pill finds its place.
     let app = app.clone();
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_secs(3));
@@ -486,17 +488,18 @@ fn screen_top() -> (f64, Option<(f64, f64)>) {
     (BAR, None)
 }
 
-/// Where the menu bar's icons start on the main screen, in points from its left; `None` when none
-/// is on show, as over a full-screen window. The window list tells places to any app; names and
-/// pictures, which need the owner's permission, are not asked for.
+/// Whether the main screen shows its menu bar; not over a full-screen window. The window list tells
+/// places to any app; names and pictures, which need the owner's permission, are not asked for.
 #[cfg(target_os = "macos")]
-fn first_icon(bar: f64) -> Option<f64> {
+fn menu_bar_shown() -> bool {
     use objc2_core_foundation::{CFDictionary, CFNumber, CFRetained, CFString, CFType, CGRect};
     use objc2_core_graphics::{
         kCGWindowBounds, kCGWindowLayer, CGRectMakeWithDictionaryRepresentation,
         CGWindowListCopyWindowInfo, CGWindowListOption,
     };
-    let all = CGWindowListCopyWindowInfo(CGWindowListOption::OptionOnScreenOnly, 0)?;
+    let Some(all) = CGWindowListCopyWindowInfo(CGWindowListOption::OptionOnScreenOnly, 0) else {
+        return true;
+    };
     // SAFETY: documented as an array of dictionaries with string keys.
     let all = unsafe { all.cast_unchecked::<CFDictionary<CFString, CFType>>() };
     let place = |w: CFRetained<CFDictionary<CFString, CFType>>| {
@@ -507,28 +510,23 @@ fn first_icon(bar: f64) -> Option<f64> {
         let read = unsafe {
             CGRectMakeWithDictionaryRepresentation(bounds.downcast_ref::<CFDictionary>(), &mut at)
         };
-        read.then_some((layer, at.origin.x, at.origin.y, at.size.height))
+        read.then_some((layer, at.origin.x, at.origin.y))
     };
-    nearest(all.iter().filter_map(place), bar)
+    all.iter().filter_map(place).any(is_menu_bar)
 }
 
 #[cfg(not(target_os = "macos"))]
-fn first_icon(_bar: f64) -> Option<f64> {
-    None
+fn menu_bar_shown() -> bool {
+    true
 }
 
-/// The leftmost of the menu bar's icons among windows given as (layer, x, y, height). The HUD is on
-/// their layer too, but far taller; a manager's hidden icons are left of the screen.
+/// Whether a window given as (layer, x, y) is the main screen's menu bar, the same on macOS 15 to
+/// 27. Its icons are no windows of their own from 27 on, so where they are cannot be known.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn nearest(windows: impl Iterator<Item = (i64, f64, f64, f64)>, bar: f64) -> Option<f64> {
-    /// `kCGStatusWindowLevel`
-    const ICONS: i64 = 25;
-    windows
-        .filter(|&(layer, x, y, h)| {
-            layer == ICONS && x >= 0.0 && (0.0..bar).contains(&y) && h <= bar + 8.0
-        })
-        .map(|(_, x, _, _)| x)
-        .reduce(f64::min)
+fn is_menu_bar((layer, x, y): (i64, f64, f64)) -> bool {
+    /// `kCGMainMenuWindowLevel`
+    const MENU_BAR: i64 = 24;
+    layer == MENU_BAR && x == 0.0 && y == 0.0
 }
 
 /// Lays the HUD over the top of the main screen and tells its page the screen. On the main thread.
@@ -546,15 +544,20 @@ fn place_hud(app: &AppHandle) {
     tell_screen(app, true);
 }
 
-/// Tells the HUD's page the screen's top: when it changed, or `always`. On the main thread.
-fn tell_screen(app: &AppHandle, always: bool) {
+/// The screen's top as the HUD's page is told it. On the main thread.
+fn screen() -> serde_json::Value {
     let (bar, notch) = screen_top();
     let notch = notch.filter(|(_, width)| *width > 0.0);
-    let detail = serde_json::json!({
+    serde_json::json!({
         "bar": bar,
         "notch": notch.map(|(left, width)| serde_json::json!({"left": left, "width": width})),
-        "icons": first_icon(bar),
-    });
+        "menu": menu_bar_shown(),
+    })
+}
+
+/// Tells the HUD's page the screen's top: when it changed, or `always`. On the main thread.
+fn tell_screen(app: &AppHandle, always: bool) {
+    let detail = screen();
     let before = std::mem::replace(&mut *lock(&app.state::<State>().screen), detail.clone());
     if always || before != detail {
         send(app, HUD, "zephyr:screen", &detail);
@@ -785,15 +788,17 @@ mod tests {
     }
 
     #[test]
-    fn the_icons_start_at_the_leftmost_one_in_the_menu_bar() {
-        let hud = (25, 0.0, 0.0, 640.0);
-        let bar = (24, 0.0, 0.0, 24.0);
-        let hidden = (25, -4000.0, 0.0, 24.0);
-        let popup = (25, 300.0, 40.0, 20.0);
-        let icons = [(25, 900.0, 0.0, 24.0), (25, 838.0, 0.0, 24.0)];
-        let none = [hud, bar, hidden, popup];
-        assert_eq!(nearest(none.into_iter(), 24.0), None);
-        assert_eq!(nearest(none.into_iter().chain(icons), 24.0), Some(838.0));
+    fn the_menu_bar_is_known_among_the_windows() {
+        assert!(is_menu_bar((24, 0.0, 0.0)));
+        // An icon on macOS 26, a second screen's bar, one slid out of sight, a window.
+        for other in [
+            (25, 0.0, 0.0),
+            (24, 1440.0, 0.0),
+            (24, 0.0, -30.0),
+            (0, 0.0, 0.0),
+        ] {
+            assert!(!is_menu_bar(other), "{other:?}");
+        }
     }
 
     #[test]

@@ -13,7 +13,7 @@ and the time, until a key asks for the next words. It is a Tauri app in `hud/` w
 
 | Shape | When | What |
 |---|---|---|
-| **Pill**, about 300 × 22 in the middle of the menu bar (split around a notch); right below it when the bar's icons leave no room there | always, while a meeting is live | the mode, where you are, a bar of the time left |
+| **Pill**, about 300 × 22 in the middle, right below the menu bar; at the very top over a full-screen call (split around a notch) | always, while a meeting is live | the mode, where you are, a bar of the time left |
 | **Two lines**, 380 wide right under the camera | a tap of Option+Shift+Space | the next thing to say, or one step of the code; a tap again goes on to the next |
 | **Card**, under the camera on a call, at the right edge over code | while Option+Shift+Space is held | where you are in the call or story; the requirements while reading, all the steps while writing |
 
@@ -113,14 +113,14 @@ workflow lists the packages); build in a container.
 
 Each needs the owner's Mac and eyes. The first HUD window passed focus, hiding, full screen
 and Korean typing on the owner's Mac on 2026-12-24; of the three shapes only the pill has been on a
-Mac. The `hud` workflow looks at a Mac's screen itself (`hud/macos/see-through.py`): the pill in the
-menu bar, everything else showing through, nothing left when hidden. Its screenshots are the run's
-artifact `zephyr-hud-screen`. It also fills the menu bar with a wide icon: the pill goes below it and
-covers none.
+Mac. The `hud` workflow looks at the screen of a
+Mac with the newest macOS itself (`hud/macos/see-through.py`): the pill right below the menu bar and
+nothing of the bar covered, everything else showing through, nothing left when hidden, the pill at the
+top over a full-screen window. Its screenshots are the run's artifact `zephyr-hud-screen`.
 
 | # | Check | How | Pass |
 |---|---|---|---|
-| 1 | The pill sits in the menu bar | Start a meeting; look with a full-screen Meet too, and at the notch if there is one | It is inside the menu bar and readable. With icons up to the middle it is right below, and covers none |
+| 1 | The pill keeps out of the menu bar | Start a meeting; then make Meet full screen, and look at the notch if there is one | It is right below the menu bar and covers none of it. In full screen it goes to the very top within 3 seconds |
 | 2 | A tap and a hold type nothing | Caret in Meet's chat or an editor: tap Option+Shift+Space, then hold it for 2 seconds | The line, then the card while held; no character lands, and the caret stays |
 | 3 | The other keys fit your editor | Option+Shift+/, M and G in your editor with a practice live, then with none | Live: the HUD answers. None: the editor has them back. Else set another in `hud.json` |
 | 4 | Clicks go through | Click the call's buttons under the pill's row and beside a line | They work as if the HUD were not there |
@@ -135,9 +135,9 @@ that part alone (the on-hold MagicW files), not a rewrite.
 ## Notes
 
 - `macOSPrivateApi` is on (the panel needs it), so the app can never go to the Mac App Store.
-- Where the menu bar's icons start comes from the system's window list, every 3 seconds: places only, no
-  names or pictures, so macOS asks for no permission. How far the front app's own menus reach is not to
-  be had that way: long menus can run under the pill, and still take clicks.
+- The pill keeps out of the menu bar: from macOS 27 on no app is told where the bar's icons are, and the
+  front app's menus were never told. Whether the bar is on show comes from the system's window list every
+  3 seconds: places only, no names or pictures, so macOS asks for no permission.
 - Nothing hides the HUD from a screen share.
 - The crate is its own workspace with its own `Cargo.lock`, so neither `ci.yml` nor `cargo deny`
   over the daemon covers it; the `hud` workflow runs its checks.
