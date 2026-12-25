@@ -52,6 +52,8 @@
 .zw .kinds { margin-top: 8px; }
 .zw h1 + section .kinds { margin-top: 0; }
 .zw .preview { position: relative; border-radius: 14px; background: linear-gradient(160deg, #7d918b, #5e7079); min-height: 200px; overflow: hidden; }
+/* The preview is narrower than a screen: the pill a little smaller, so its words stay whole. */
+.zw .preview .zh-pill { zoom: 0.8; }
 .zw .preview.tall { min-height: 330px; }
 .zw .preview .zh-line, .zw .preview .zh-card { max-width: 100%; }
 .zw .words { margin-top: 8px; gap: 6px; }

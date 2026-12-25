@@ -905,13 +905,21 @@ impl Meeting {
 
     /// The `Meeting` object of the methods.
     pub fn json(&self) -> Value {
+        self.json_for(self.phase == "live")
+    }
+
+    /// The same, `running` as a live screen may have it: of a real meeting nothing that was not
+    /// approved, before it starts too (the HUD reads a planned one).
+    pub fn json_for(&self, running: bool) -> Value {
         // Rule 5: of a real coding meeting only what was approved goes out: with nothing ticked,
         // the time alone. The owner's own lines stay theirs to edit in prep; from the start they
         // are hidden the same way.
-        let real_code = self.kind == "coding" && self.play.as_deref() == Some("real");
-        let may = |aid: &str| !real_code || self.aids.iter().any(|a| a == aid);
-        let lines = may("reqs") || may("reading");
-        let hide_own = !lines && self.phase != "prep";
+        let real = self.play.as_deref() == Some("real");
+        let real_code = real && self.kind == "coding";
+        let ticked = |aid: &str| self.aids.iter().any(|a| a == aid);
+        let may = |aid: &str| !real_code || ticked(aid);
+        let over = self.phase == "wrap";
+        let hide_own = !may("reqs") && (running || over);
         let hidden = |c: &Card| match c.tag.as_deref() {
             Some("check") => !may("checks"),
             _ => !may("steps"),
@@ -927,7 +935,7 @@ impl Meeting {
                     v["text"] = json!(w.text);
                     v["example"] = json!([given, gives]);
                 }
-                if lines {
+                if may("reqs") {
                     v["reqs"] = json!(w.reqs);
                 }
                 Some(v)
@@ -938,6 +946,9 @@ impl Meeting {
                                    "n_reqs": self.reqs_custom.len()});
                 if !hide_own {
                     v["reqs"] = json!(self.reqs_custom);
+                } else if running && may("reading") {
+                    // To be read one at a time, not a list to check off.
+                    v["lines"] = json!(self.reqs_custom);
                 }
                 Some(v)
             }
@@ -949,7 +960,7 @@ impl Meeting {
             json!(self.reqs_custom)
         };
         let cards: Vec<Value> = (self.cards.iter())
-            .filter(|c| self.phase != "live" || !hidden(c))
+            .filter(|c| !running || !hidden(c))
             .map(|c| {
                 json!({"id": c.id, "text": c.text, "who": c.who, "done": c.done, "kw": c.kw,
                        "todo": c.todo, "tag": c.tag, "name": c.name, "fits": c.fits})
@@ -962,10 +973,18 @@ impl Meeting {
             }
             v
         });
+        // Marks belong to "where I was", a question typed in an interview to "the question".
+        let shown = |n: &Note| match (running && real, self.kind.as_str(), n.text.is_empty()) {
+            (true, "coding", _) => ticked("place"),
+            (true, _, false) => ticked("question"),
+            _ => true,
+        };
         let notes: Vec<Value> = (self.notes.iter())
+            .filter(|n| shown(n))
             .map(|n| json!({"id": n.id, "at": n.at, "text": n.text, "card": n.card}))
             .collect();
         let stages: Vec<Value> = (self.stages.iter())
+            .filter(|_| !running || may("place"))
             .map(|(stage, at)| json!({"stage": stage, "at": at}))
             .collect();
         json!({
@@ -975,7 +994,8 @@ impl Meeting {
             "started": self.started, "ended": self.ended, "call_at": self.call_at,
             "plan_at": self.plan_at,
             "assist": self.assist, "aids": self.aids, "cur": self.cur, "problem": problem,
-            "cards": cards, "notes": notes, "reqs_done": self.reqs_done,
+            "cards": cards, "notes": notes,
+            "reqs_done": if running && !may("reqs") { &[][..] } else { &self.reqs_done[..] },
             "reqs_custom": reqs_custom, "rungs": self.rungs, "stages": stages, "wrap": wrap,
             "error": self.hinted().then_some(self.hints.error.as_ref()).flatten()
                 .map(|(at, l)| json!({"at": at, "pre": l.pre, "kw": l.kw, "post": l.post})),
@@ -1152,7 +1172,18 @@ pub fn handle_at(store: &Store, method: &str, p: &Value, now: i64) -> Result<Val
                 .collect();
             Ok(json!({"problems": list}))
         }
-        "zephyr.meeting_get" => answer(store, &load(store, id_of(p, "id")?)?),
+        "zephyr.meeting_get" => {
+            let m = load(store, id_of(p, "id")?)?;
+            // The HUD's page says so, and gets no more than it may show.
+            let hud = p["view"] == "hud" && m.phase == "prep";
+            let mut v = answer(store, &m)?;
+            if hud {
+                for (key, value) in m.json_for(true).as_object().into_iter().flatten() {
+                    v[key] = value.clone();
+                }
+            }
+            Ok(v)
+        }
         "zephyr.meeting_save" => meeting_save(store, p, now),
         "zephyr.meeting_start" => {
             let mut m = load(store, id_of(p, "id")?)?;

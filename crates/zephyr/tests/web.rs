@@ -4733,8 +4733,56 @@ async fn a_real_coding_meeting_sends_only_what_was_approved() {
         let m = ws.meeting("set", json!({"id": id, "aids": aids})).await;
         assert_eq!(texts(&m), want);
     }
+    // The rest of what an unticked aid has: the marks, the stages, the checks made, the lines.
+    let lines = json!(["Return a pair", "Keep order"]);
+    ws.meeting("save", json!({"id": id, "reqs_custom": lines}))
+        .await;
+    ws.meeting(
+        "set",
+        json!({"id": id, "stage": "Read", "req": {"index": 0}}),
+    )
+    .await;
+    ws.meeting("note", json!({"id": id, "text": "A thought"}))
+        .await;
+    for (aids, notes, stages, done, reqs, read) in [
+        (json!([]), 0, 0, 0, false, false),
+        (json!(["breaks", "steps", "checks"]), 0, 0, 0, false, false),
+        (json!(["place"]), 1, 1, 0, false, false),
+        (json!(["reqs"]), 0, 0, 1, true, false),
+        (json!(["reading"]), 0, 0, 0, false, true),
+    ] {
+        ws.meeting("set", json!({"id": id, "aids": aids})).await;
+        let m = ws.meeting("get", json!({"id": id})).await;
+        let n = |key: &str| m[key].as_array().unwrap().len();
+        assert_eq!(
+            (n("notes"), n("stages"), n("reqs_done")),
+            (notes, stages, done),
+            "{aids}: {m}"
+        );
+        let p = &m["problem"];
+        assert_eq!(
+            (p["reqs"].is_array(), p["lines"].is_array()),
+            (reqs, read),
+            "{aids}: {m}"
+        );
+        assert_eq!(m["reqs_custom"].is_array(), reqs, "{aids}: {m}");
+        let all = m.to_string();
+        assert_eq!(all.contains("Keep order"), reqs || read, "{aids}: {m}");
+    }
     let ended = ws.meeting("end", json!({"id": id})).await;
     assert_eq!(texts(&ended).len(), 2, "nothing is lost: {ended}");
+    assert_eq!(ended["notes"].as_array().unwrap().len(), 1, "{ended}");
+    // The HUD reads a planned one the same way; the window it is written in has it whole.
+    let plan = json!({"title": "p", "kind": "coding", "play": "real", "cards": cards,
+                      "reqs_custom": lines});
+    let id = ws.meeting("save", plan).await["id"].clone();
+    let whole = ws.meeting("get", json!({"id": id})).await;
+    assert_eq!(texts(&whole).len(), 2, "{whole}");
+    let hud = ws.meeting("get", json!({"id": id, "view": "hud"})).await;
+    assert!(
+        texts(&hud).is_empty() && hud["reqs_custom"].is_null() && hud["problem"]["reqs"].is_null(),
+        "{hud}"
+    );
     // Practice keeps the whole problem.
     let p = ws
         .meeting(

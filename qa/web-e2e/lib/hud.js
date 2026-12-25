@@ -85,6 +85,8 @@ async function hudPass(browser, server, out) {
       const r = node.getBoundingClientRect();
       return { text: node.innerText.replace(/\s+/g, " ").trim(), cls: node.className.replace(/zh-\w+ ?/, "").trim(), w: r.width, h: r.height, x: r.x, y: r.y };
     };
+    const cue = document.querySelector(".zh-pill .cue");
+    if (cue && cue.scrollWidth > cue.clientWidth + 1) window.clipped = cue.textContent;
     return { pill: seen("pill"), line: seen("line"), card: seen("card"), told: window.told };
   });
   const send = (key, down) => page.evaluate((detail) => window.dispatchEvent(new CustomEvent("zephyr:key", { detail })), { key, down });
@@ -153,6 +155,7 @@ async function hudPass(browser, server, out) {
       await Promise.race([run, late]);
       const all = await look();
       for (const part of [all.pill, all.line, all.card]) if (part && HANGUL.test(part.text)) eq("no Korean", part.text, "English");
+      eq("the pill's words are whole", await page.evaluate(() => window.clipped || null), null);
     } catch (e) {
       failures.push(`${label}: ${e.message.split("\n")[0]}`);
     } finally {
@@ -172,7 +175,7 @@ async function hudPass(browser, server, out) {
     eq("pill", v.pill.text, "Notes New team 30 min");
     eq("nothing else is up", [v.line, v.card], [null, null]);
     eq("right below the menu bar, in the middle", [v.pill.y, v.pill.h, Math.round(v.pill.x + v.pill.w / 2)], [26, 32, 720]);
-    eq("17 points", await page.locator(".zh-pill").evaluate((n) => getComputedStyle(n).fontSize), "17px");
+    eq("20 points", await page.locator(".zh-pill .cue").evaluate((n) => getComputedStyle(n).fontSize), "20px");
     await shot("pill");
     const screen = (detail) => page.evaluate((d) => window.dispatchEvent(new CustomEvent("zephyr:screen", { detail: d })), detail);
     await screen({ bar: 37, notch: { left: 620, width: 200 }, menu: true });
@@ -252,6 +255,31 @@ async function hudPass(browser, server, out) {
     eq("over", v.pill, null);
     eq("the wrap-up opens in the ordinary window", v.told.some((t) => t.open === "wrap" && t.id === m.id), true);
   });
+
+  // Opened while the call already runs, with no place of its own yet: at the line on now.
+  const late = await rpc("save", { title: "late", kind: "chat", person: "Lee", minutes: 30, cards: DANA });
+  await rpc("start", { id: late.id });
+  await rpc("set", { id: late.id, cur: 2 });
+  name = "late";
+  page = await ctx.newPage();
+  await page.goto(server.origin + "/hud.html");
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  await page.locator(".zh-pill .cue").waitFor();
+  eq("the line on now", await page.locator(".zh-pill .cue").innerText(), "January");
+  await page.close();
+  await rpc("delete", { id: late.id });
+  const code = await rpc("save", { title: "late", kind: "coding", play: "practice", problem_id: "pair", minutes: 45 });
+  await rpc("start", { id: code.id });
+  await rpc("set", { id: code.id, stage: "Test" });
+  page = await ctx.newPage();
+  await page.goto(server.origin + "/hud.html");
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  await page.locator(".zh-pill .cue").waitFor();
+  eq("the stage on now", await page.locator(".zh-pill .cue").innerText(), "Testing");
+  await page.close();
+  await rpc("delete", { id: code.id });
 
   const IV = [
     { text: "Double charges at checkout / Rolled back in 20 min, then found the bug / 3 days, 0 repeats", name: "Payment outage", fits: "failure, pressure" },

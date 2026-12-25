@@ -147,7 +147,7 @@
       if (!may(m, "reading")) return null;
       const p = m.problem || {};
       if (p.example) return p.example;
-      const own = (p.reqs || []).find((line) => /→|->/.test(line));
+      const own = (p.lines || p.reqs || []).find((line) => /→|->/.test(line));
       return own ? own.split(/→|->/).slice(0, 2).map((s) => s.trim()) : null;
     }
 
@@ -156,7 +156,7 @@
       if (!may(m, "reading")) return [];
       const p = m.problem || {};
       if (p.text) return (clean(p.text).match(/[^.!?]+[.!?]*/g) || []).map((s) => s.trim()).filter(Boolean);
-      return (p.reqs || []).filter((line) => !/→|->/.test(line));
+      return (p.lines || p.reqs || []).filter((line) => !/→|->/.test(line));
     }
 
     // The steps of the code: the problem's own once that hint is open, else the ones the owner wrote.
@@ -271,7 +271,13 @@
       } catch (_) {
         // none, or not ours
       }
-      return at && at.id === m.id && at.s !== undefined ? at : { id: m.id, s: 0, b: 0, since: now(), rung: 0, cur: m.cur, seen: [], used: [] };
+      if (at && at.id === m.id && at.s !== undefined) return at;
+      // Opened while the call already runs: at the line, or the stage, that is on now.
+      const all = ((ui.at = { rung: 0 }), list(m));
+      const stage = ((m.stages || []).slice(-1)[0] || {}).stage;
+      const s = Math.max(0, all.findIndex((x) => (isCode(m) ? x.stage === stage : x.card === m.cur)));
+      const before = m.kind === "chat" ? all.slice(0, s).map((_, i) => i) : [];
+      return { id: m.id, s, b: 0, since: now(), rung: 0, cur: m.cur, stage, seen: before, used: [] };
     }
 
     function keep() {
@@ -1232,7 +1238,7 @@
         const live = all.find((m) => m.phase === "live");
         const soon = live ? null : all.filter((m) => m.phase === "prep" && m.plan_at && m.plan_at - now() < SOON && now() - m.plan_at < BREAK)
           .sort((a, b) => a.plan_at - b.plan_at)[0] || null;
-        ui.soon = soon && (await rpc("zephyr.meeting_get", { id: soon.id }));
+        ui.soon = soon && (await rpc("zephyr.meeting_get", { id: soon.id, view: "hud" }));
         id = live && live.id;
       }
       if (id) hud.take(await rpc("zephyr.meeting_get", { id }));

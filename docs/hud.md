@@ -13,7 +13,7 @@ time left, until a key asks for the next words. It is a Tauri app in `hud/` with
 
 | Shape | When | What |
 |---|---|---|
-| **Pill**, 296 x 32 in the middle right below the menu bar, at the right edge in a coding test; at the very top over a full-screen call (split around a notch) | always, while a meeting is live | the mode, a cue for where you are, the minutes left as a number and a thin bar |
+| **Pill**, 344 x 32 (440 with a longer label), its words 20 points, in the middle right below the menu bar, at the right edge in a coding test; at the very top over a full-screen call (split around a notch) | always, while a meeting is live | the mode, a cue for where you are, the minutes left as a number and a thin bar |
 | **Line**, 360 wide under the pill | a tap of Option+Shift+Space | the next thing to say in a few big words, the rest small under it; a tap again goes on |
 | **Card**, 360 wide, over code at the right edge | while Option+Shift+Space is held | the whole list: your lines, your stories and what each is good for, the requirements, your steps |
 
