@@ -44,6 +44,8 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
+      # The listening part builds here too, for the checks with sound files.
+      - run: macos/speech-libs.sh && cargo clippy --locked --all-targets --features listen -- -D warnings
   macos:
     # The newest macOS GitHub has (27), as the app's users run: its menu bar is not that of 15.
     runs-on: xcode-27
@@ -67,13 +69,16 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
       # The real models read this Mac's own voice: that they work, how fast, and in how much memory.
+      # They come as the app fetches them, each file checked against its digest.
       - run: |
           sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize
-          # As the app fetches them, from their makers' page, each checked against its digest.
-          ZEPHYR_SPEECH=~/speech cargo test --release --locked models_come -- --ignored --nocapture
+          export ZEPHYR_SPEECH=~/speech ZEPHYR_SOUND=~/sound
+          python3 macos/say.py ~/sound
+          cargo test --release --locked models_come -- --ignored --nocapture
           for model in v3 v2; do
-            ZEPHYR_SPEECH=~/speech ZEPHYR_MODEL=$model cargo test --release --locked the_model -- --ignored --nocapture
+            ZEPHYR_MODEL=$model cargo test --release --locked listens_to_files -- --ignored --nocapture | tee ~/$model.txt
           done
+          python3 macos/say.py ~/sound ~/v3.txt
       # The CLI only bundles; its version is the tauri crate's.
       - run: npx -y @tauri-apps/cli@2.13.1 build --ci --target universal-apple-darwin --bundles app -- --locked
       # The app on this Mac's screen: the pill is there and the rest shows through.

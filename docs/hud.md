@@ -147,8 +147,8 @@ real call until you switch it on; never in a real coding test.
 
 | Switch | Says | When |
 |---|---|---|
-| **Filler words** | *“um”* | you said um or uh, noticed within about two seconds |
-| **Too quiet or not heard** | *Too quiet*, *Not heard* | three seconds of speech below -44 dB; or no sound at all from the microphone for 15 seconds |
+| **Filler words** | *“um”* | you said um or uh; it comes about two seconds later, once two readings have it |
+| **Too quiet or not heard** | *Too quiet*, *Not heard* | three seconds of speech far below your own usual, or below -44 dB; or no sound at all from the microphone for 10 seconds |
 | **Face out of frame** | *Out of frame* | no face in the picture for about six seconds |
 
 In a real call it speaks at most once an answer and three times a call. It never comes with a hint or while
@@ -168,8 +168,8 @@ many had a result and what was left out most; the text is stored in neither the 
 (Anthropic may hold what is sent to its API for up to 30 days).
 
 **The model** that reads words on the Mac is NVIDIA's Parakeet TDT v3, run by
-[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx). It is not in the app: the setup screen offers it, 488 MB,
-once, and checks it against its digest. `"speech_model": "v2"` in `hud.json` uses the older one, which can be
+[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx). It is not in the app: the setup screen offers it, 672 MB,
+once, from Hugging Face, and checks each file against its digest. `"speech_model": "v2"` in `hud.json` uses the older one, which can be
 better with names. It is in memory only while a meeting needs it, about 1 GB. Without it the other two
 switches still work.
 

@@ -1078,7 +1078,7 @@ window.ZephyrMeetings = (shell) => {
     const next = v.next && NEXT_ONE[v.next];
     return h("section", { class: "box coach", "aria-label": "Coach" },
       h("h2", {}, n >= v.needed ? "Next to your last " + n + " practices" : "What the coach heard"),
-      v.facts.map((f) => h("div", { class: "fact2" }, h("div", { class: "row" }, h("b", {}, FACT[f.what].name), f.what === "results" ? h("span", { class: "ai" }, "AI") : null, f.level ? h("em", { class: f.level }, LEVEL[f.level]) : null),
+      v.facts.map((f) => h("div", { class: "fact2", "data-item": f.what, "data-grade": { up: "better", same: "usual", down: "below" }[f.level] || "none", "data-value": String(f.now) }, h("div", { class: "row" }, h("b", {}, FACT[f.what].name), f.what === "results" ? h("span", { class: "ai" }, "AI") : null, f.level ? h("em", { class: f.level }, LEVEL[f.level]) : null),
         h("span", {}, FACT[f.what].now(f.now, v) + (f.low === null ? "" : ", usually " + (FACT[f.what].one(f.low) === FACT[f.what].one(f.high) ? FACT[f.what].one(f.low) : FACT[f.what].one(f.low) + " to " + FACT[f.what].one(f.high)))), bar(f))),
       n < v.needed ? h("p", { class: "sub" }, "After " + v.needed + " practices each is shown next to your own usual. " + (n ? n + " so far." : "This is the first.")) : h("p", { class: "sub" }, "The lighter part is your usual, the dot is today."),
       good ? h("div", {}, h("h2", {}, "A good moment"), h("p", {}, good + ".")) : null,

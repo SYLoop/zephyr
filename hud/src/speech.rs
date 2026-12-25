@@ -23,7 +23,11 @@ pub const RATE: usize = 16_000;
 /// A pause this long between two stretches of speech ends an answer: the other side's turn.
 const TURN: f32 = 4.0;
 /// Talk shorter than this is a word or two, not an answer.
-const ANSWER: f32 = 20.0;
+const ANSWER: f32 = 3.0;
+/// The same "um" is found again in each reading, its place a little moved.
+const SAME: f32 = 0.6;
+/// The readings that must have it before it is said: one alone is now and then a mistake.
+const SURE: u32 = 2;
 /// The most text of a meeting's answers that is kept for the look at them after it, in bytes.
 const TEXT_MAX: usize = 24_000;
 
@@ -111,6 +115,57 @@ impl Session {
     }
 }
 
+/// Follows the "um"s of the speech that is on now, by where each begins, in seconds of the call.
+#[derive(Default)]
+pub struct Ums {
+    /// Where, in how many readings, and whether it was said.
+    seen: Vec<(f32, u32, bool)>,
+}
+
+impl Ums {
+    /// The "um"s of one more reading, and whether the speech is over, so that this is its last;
+    /// how many are to be said now.
+    pub fn read(&mut self, at: &[f32], last: bool) -> usize {
+        let mut now = 0;
+        for &t in at {
+            let i = match self.seen.iter().position(|s| (s.0 - t).abs() <= SAME) {
+                Some(i) => i,
+                None => {
+                    self.seen.push((t, 0, false));
+                    self.seen.len() - 1
+                }
+            };
+            let um = &mut self.seen[i];
+            um.0 = t;
+            um.1 += 1;
+            if !um.2 && (last || um.1 >= SURE) {
+                um.2 = true;
+                now += 1;
+            }
+        }
+        if last {
+            self.seen.clear();
+        }
+        now
+    }
+}
+
+/// Where the "um"s of a reading begin, in seconds, from the model's pieces of words and their times:
+/// a word begins at a piece that begins with a space.
+pub fn places(pieces: &[String], times: &[f32]) -> Vec<f32> {
+    let mut words: Vec<(String, f32)> = vec![];
+    for (piece, &t) in pieces.iter().zip(times) {
+        match words.last_mut() {
+            Some(w) if !piece.starts_with([' ', '\u{2581}']) => w.0.push_str(piece),
+            _ => words.push((piece.replace('\u{2581}', " "), t)),
+        }
+    }
+    (words.iter())
+        .filter(|w| count(&w.0).1 > 0)
+        .map(|w| w.1)
+        .collect()
+}
+
 /// The words of a text, and the "um"s in it, which are no words.
 pub fn count(text: &str) -> (usize, usize) {
     let mut all = (0, 0);
@@ -187,30 +242,66 @@ fn apart(a: &[char], b: &[char]) -> usize {
     row[b.len()]
 }
 
-/// A model the owner can have downloaded: the archive of sherpa-onnx's own release, by its digest.
+/// A model the owner can have downloaded: sherpa-onnx's own files at one commit on Hugging Face, which
+/// cannot change (its release's did), each by its digest.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Model {
     pub name: &'static str,
-    pub sha256: &'static str,
+    commit: &'static str,
     /// Bytes to download, for the page to say.
-    pub size: u64,
+    size: u64,
+    files: [(&'static str, &'static str); 4],
 }
 
 pub const V3: Model = Model {
     name: "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
-    sha256: "45894326b0394a80b928be7f80dad937e94275acd0ebbd8de356c95f4d539f9d",
-    size: 488_140_948,
+    commit: "1b9656b62082e659d631466eedad15e7fa75b2e0",
+    size: 671_607_391,
+    files: [
+        (
+            "encoder.int8.onnx",
+            "75746d7d8c3c386eb12e4a853f97bc821c577f2635aba078777ed3466c5dfd2f",
+        ),
+        (
+            "decoder.int8.onnx",
+            "0222a86147299d4dee90edf95b6d13827edb42ad8b7c9cf0b2582f030937c0b5",
+        ),
+        (
+            "joiner.int8.onnx",
+            "cbd02f3696e9944970111fb439d9c3fd365a80374565f13f2b9c7007d253fc98",
+        ),
+        (
+            "tokens.txt",
+            "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d",
+        ),
+    ],
 };
 pub const V2: Model = Model {
     name: "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8",
-    sha256: "32138e576b4f074155bb3c51f3a7c242c741948b5fce2c6e670cfbf43ccd4775",
-    size: 482_423_982,
+    commit: "c71fb9dd741f3f98f5149db796c59affd29341f3",
+    size: 661_288_526,
+    files: [
+        (
+            "encoder.int8.onnx",
+            "928beda4b0aeebed5f577a60d7047a798228073fc3d32782ed3e7526f5760353",
+        ),
+        (
+            "decoder.int8.onnx",
+            "4d097bae3bac5c96018d5293ba39f1b657296102b142affda40378f38b020f41",
+        ),
+        (
+            "joiner.int8.onnx",
+            "77a29f3e5ac7d37074e0af465391b80f314015d5b97f0f90c6c7767f1d56f428",
+        ),
+        (
+            "tokens.txt",
+            "ec182b70dd42113aff6c5372c75cac58c952443eb22322f57bbd7f53977d497d",
+        ),
+    ],
 };
-pub const SILERO: Model = Model {
-    name: "silero_vad.int8.onnx",
-    sha256: "c36d490aff5ab924ca6c7aeec4d8f6bd3d22db6fa17611b9c5b17eae58ac3a20",
-    size: 212_860,
-};
+/// Silero's own small model finds where speech is; it is in the app (MIT, models/README.md).
+const SILERO: &[u8] = include_bytes!("../models/silero_vad.int8.onnx");
+const SILERO_FILE: &str = "silero_vad.int8.onnx";
 
 impl Model {
     /// As `hud.json` names it (`speech_model`).
@@ -221,18 +312,10 @@ impl Model {
         }
     }
 
-    /// The file that is downloaded: an archive, or the model as it is.
-    pub fn file(&self) -> String {
-        match self.name.ends_with(".onnx") {
-            true => self.name.into(),
-            false => format!("{}.tar.bz2", self.name),
-        }
-    }
-
-    pub fn url(&self) -> String {
+    pub fn url(&self, file: &str) -> String {
         format!(
-            "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/{}",
-            self.file()
+            "https://huggingface.co/csukuangfj/{}/resolve/{}/{file}",
+            self.name, self.commit
         )
     }
 }
@@ -247,9 +330,9 @@ fn chosen(app: &AppHandle) -> Model {
     Model::named(crate::load_config(app).speech_model.as_deref())
 }
 
-/// Whether both are whole: a model's folder is there only once all of it is (`fetch`).
+/// Whether it is whole: a model's folder is there only once all of it is (`fetch`).
 fn there(dir: &Path, model: Model) -> bool {
-    dir.join(model.name).join("tokens.txt").is_file() && dir.join(SILERO.name).is_file()
+    dir.join(model.name).join("tokens.txt").is_file()
 }
 
 /// Where the models are, if they are there.
@@ -272,12 +355,12 @@ pub fn tell(app: &AppHandle) {
             None => "missing",
         };
     }
-    let mb = (model.size + SILERO.size) / 1_000_000;
+    let mb = model.size / 1_000_000;
     let what = json!({"state": state, "percent": percent, "mb": mb});
     send(app, APP, "zephyr:speech", &what);
 }
 
-/// The owner pressed the button for it: the model comes from its makers' page on GitHub, once.
+/// The owner pressed the button for it: the model comes from Hugging Face, once.
 pub fn get(app: &AppHandle) {
     let Some(dir) = folder(app).filter(|_| lock(&STATE).0 != "loading") else {
         return;
@@ -289,10 +372,8 @@ pub fn get(app: &AppHandle) {
     };
     say("loading", 0);
     std::thread::spawn(move || {
-        let done = fetch(&dir, SILERO, &|_| ()).and_then(|()| {
-            fetch(&dir, model, &|bytes| {
-                say("loading", (bytes * 100 / model.size).min(99))
-            })
+        let done = fetch(&dir, model, &|bytes| {
+            say("loading", (bytes * 100 / model.size).min(99))
         });
         if let Err(why) = &done {
             eprintln!("zephyr hud: the speech model did not come: {why}");
@@ -301,60 +382,47 @@ pub fn get(app: &AppHandle) {
     });
 }
 
-/// Downloads a model into `dir`, looks at its digest and only then puts it in its place. macOS's own
-/// curl and tar do the work: an interrupted download goes on where it was.
+/// Downloads a model into `dir`, looks at each file's digest and only then puts them in their place.
+/// macOS's own curl does the work: an interrupted download goes on where it was.
 pub fn fetch(dir: &Path, model: Model, heard: &dyn Fn(u64)) -> Result<(), String> {
     let place = dir.join(model.name);
     if place.exists() {
         return Ok(());
     }
     let bad = |e: std::io::Error| e.to_string();
-    std::fs::create_dir_all(dir).map_err(bad)?;
-    let part = dir.join(format!("{}.part", model.file()));
-    let mut curl = Command::new("/usr/bin/curl")
-        .args([
-            "-fsSL", "--retry", "5", "--proto", "=https", "-C", "-", "-o",
-        ])
-        .arg(&part)
-        .arg(model.url())
-        .spawn()
-        .map_err(bad)?;
-    let done = loop {
-        if let Some(done) = curl.try_wait().map_err(bad)? {
-            break done;
+    let part = dir.join(format!("{}.part", model.name));
+    std::fs::create_dir_all(&part).map_err(bad)?;
+    let mut before = 0;
+    for (file, sha256) in model.files {
+        let to = part.join(file);
+        let size = |to: &Path| to.metadata().map_or(0, |m| m.len());
+        if digest(&to).ok().as_deref() != Some(sha256) {
+            let mut curl = Command::new("/usr/bin/curl")
+                .args([
+                    "-fsSL", "--retry", "5", "--proto", "=https", "-C", "-", "-o",
+                ])
+                .arg(&to)
+                .arg(model.url(file))
+                .spawn()
+                .map_err(bad)?;
+            let done = loop {
+                if let Some(done) = curl.try_wait().map_err(bad)? {
+                    break done;
+                }
+                std::thread::sleep(Duration::from_millis(700));
+                heard(before + size(&to));
+            };
+            if !done.success() {
+                return Err(format!("curl: {done}"));
+            }
+            if digest(&to).map_err(bad)? != sha256 {
+                let _ = std::fs::remove_file(&to);
+                return Err(format!("{file} is not the file it should be"));
+            }
         }
-        std::thread::sleep(Duration::from_millis(700));
-        heard(part.metadata().map_or(0, |m| m.len()));
-    };
-    if !done.success() {
-        return Err(format!("curl: {done}"));
+        before += size(&to);
     }
-    if digest(&part).map_err(bad)? != model.sha256 {
-        let _ = std::fs::remove_file(&part);
-        return Err("it is not the file it should be".into());
-    }
-    if model.file() == model.name {
-        return std::fs::rename(&part, &place).map_err(bad);
-    }
-    let open = dir.join("opening");
-    if open.exists() {
-        std::fs::remove_dir_all(&open).map_err(bad)?;
-    }
-    std::fs::create_dir(&open).map_err(bad)?;
-    let done = Command::new("/usr/bin/tar")
-        .arg("-xjf")
-        .arg(&part)
-        .arg("-C")
-        .arg(&open)
-        .status()
-        .map_err(bad)?;
-    if !done.success() {
-        return Err(format!("tar: {done}"));
-    }
-    std::fs::rename(open.join(model.name), &place).map_err(bad)?;
-    let _ = std::fs::remove_dir_all(&open);
-    let _ = std::fs::remove_file(&part);
-    Ok(())
+    std::fs::rename(&part, &place).map_err(bad)
 }
 
 fn digest(file: &Path) -> std::io::Result<String> {
@@ -370,55 +438,59 @@ fn digest(file: &Path) -> std::io::Result<String> {
     Ok(data_encoding::HEXLOWER.encode(sum.finish().as_ref()))
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", feature = "listen"))]
 pub use engine::Ear;
 
 /// Elsewhere the HUD is only developed: nobody reads.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", feature = "listen")))]
 pub struct Ear;
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", feature = "listen")))]
 impl Ear {
     pub fn new(_: &Path, _: Model, _: bool, texts: bool, names: Vec<String>) -> Option<Self> {
         Session::new(texts, names).done(); // what the Mac's would do with them
         None
     }
-    pub fn hear(&mut self, _: &[f32]) -> bool {
-        false
+    pub fn hear(&mut self, _: &[f32]) -> usize {
+        0
     }
     pub fn done(self) -> Facts {
         Facts::default()
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", feature = "listen"))]
 mod engine {
-    use super::{count, Facts, Model, Session, RATE, SILERO};
+    use super::{places, Facts, Model, Session, Ums, RATE, SILERO, SILERO_FILE};
     use sherpa_onnx::*;
     use std::path::Path;
 
     /// What is before the first sound that Silero takes for speech: its first letter.
     const BEFORE: usize = RATE * 3 / 10;
-    /// How much more is heard before the words so far are read again.
-    const AGAIN: usize = RATE;
+    /// How much more is heard before the words so far are read again: 0.6 s.
+    const AGAIN: usize = RATE * 6 / 10;
     /// The most that is read again: more of it would take longer than it helps.
-    const LAST: usize = RATE * 8;
+    const LAST: usize = RATE * 6;
+    /// Longer talk is read in pieces.
+    const PIECE: f32 = 12.0;
 
     /// Hears the sound of a call and says what it found.
     pub struct Ear {
         reader: OfflineRecognizer,
         voice: VoiceActivityDetector,
         session: Session,
-        /// What was heard since the speech that is on now began, or the little before it.
+        /// What was heard since the speech that is on now began, or the little before it, and where
+        /// that is in the call, in samples.
         open: Vec<f32>,
-        speaking: bool,
+        from: usize,
         read_at: usize,
-        fillers: usize,
+        speaking: bool,
+        ums: Ums,
         live: bool,
     }
 
     impl Ear {
-        /// `dir` has both models. `live`: an "um" is told as it is said, not only counted.
+        /// `dir` has the model. `live`: an "um" is told as it is said, not only counted.
         pub fn new(
             dir: &Path,
             model: Model,
@@ -437,78 +509,91 @@ mod engine {
             config.model_config.model_type = Some("nemo_transducer".into());
             config.model_config.provider = Some("cpu".into());
             config.model_config.num_threads = 2;
+            let small = dir.join(SILERO_FILE);
+            if std::fs::read(&small).ok().as_deref() != Some(SILERO) {
+                std::fs::write(&small, SILERO).ok()?;
+            }
             let mut vad = VadModelConfig {
                 sample_rate: RATE as i32,
                 num_threads: 1,
                 ..Default::default()
             };
-            vad.silero_vad.model = Some(dir.join(SILERO.name).to_str()?.to_string());
+            vad.silero_vad.model = Some(small.to_str()?.to_string());
             vad.silero_vad.threshold = 0.5;
             vad.silero_vad.min_silence_duration = 0.6;
             vad.silero_vad.min_speech_duration = 0.2;
             vad.silero_vad.window_size = 512;
-            // Longer talk is read in pieces.
-            vad.silero_vad.max_speech_duration = 12.0;
+            vad.silero_vad.max_speech_duration = PIECE;
             Some(Ear {
                 reader: OfflineRecognizer::create(&config)?,
                 voice: VoiceActivityDetector::create(&vad, 60.0)?,
                 session: Session::new(texts, names),
                 open: vec![],
-                speaking: false,
+                from: 0,
                 read_at: 0,
-                fillers: 0,
+                speaking: false,
+                ums: Ums::default(),
                 live,
             })
         }
 
-        pub fn read(&self, sound: &[f32]) -> String {
+        /// The words of a stretch of sound, and where its "um"s begin in it.
+        pub fn read(&self, sound: &[f32]) -> (String, Vec<f32>) {
             let stream = self.reader.create_stream();
             stream.accept_waveform(RATE as i32, sound);
             self.reader.decode(&stream);
-            stream.get_result().map(|r| r.text).unwrap_or_default()
+            let Some(got) = stream.get_result() else {
+                return Default::default();
+            };
+            let at = places(&got.tokens, got.timestamps.as_deref().unwrap_or(&[]));
+            (got.text, at)
         }
 
-        /// The next stretch of sound; whether an "um" was just said.
-        pub fn hear(&mut self, sound: &[f32]) -> bool {
+        /// The next stretch of sound; how many "um"s are to be said now.
+        pub fn hear(&mut self, sound: &[f32]) -> usize {
             self.voice.accept_waveform(sound);
             self.open.extend_from_slice(sound);
             let speaking = self.voice.detected();
             let ended = !self.voice.is_empty();
-            let mut um = false;
-            if self.live && speaking && self.open.len() >= self.read_at + AGAIN {
+            let mut ums = 0;
+            if ended {
+                ums = self.finish();
+            } else if self.live && speaking && self.open.len() >= self.read_at + AGAIN {
                 self.read_at = self.open.len();
                 let from = self.open.len().saturating_sub(LAST);
-                let (_, n) = count(&self.read(&self.open[from..]));
-                um = n > self.fillers;
-                self.fillers = self.fillers.max(n);
-            }
-            if ended {
-                let n = self.finish();
-                um |= self.live && n > self.fillers;
+                let (_, at) = self.read(&self.open[from..]);
+                let start = (self.from + from) as f32 / RATE as f32;
+                let at: Vec<f32> = at.iter().map(|t| start + t).collect();
+                ums = self.ums.read(&at, false);
             }
             if ended || (!speaking && !self.speaking) {
                 // Only the little before the next word stays.
-                let from = self.open.len().saturating_sub(BEFORE);
-                self.open.drain(..from);
+                let past = self.open.len().saturating_sub(BEFORE);
+                self.open.drain(..past);
+                self.from += past;
                 self.read_at = 0;
-                self.fillers = 0;
             }
             self.speaking = speaking;
-            um
+            ums
         }
 
-        /// Reads what Silero has closed; how many "um"s there were in it.
+        /// Reads what Silero has closed; how many "um"s in it were not said yet.
         fn finish(&mut self) -> usize {
-            let mut n = 0;
+            let mut ums = 0;
             while let Some(part) = self.voice.front() {
-                let text = self.read(part.samples());
-                n += count(&text).1;
+                let (text, at) = self.read(part.samples());
                 let from = part.start() as f32 / RATE as f32;
                 let to = from + part.samples().len() as f32 / RATE as f32;
+                let at: Vec<f32> = at.iter().map(|t| from + t).collect();
+                ums += self.ums.read(&at, true);
                 self.session.said(from, to, &text);
                 self.voice.pop();
             }
-            n
+            if self.live {
+                ums
+            } else {
+                0
+            }
         }
 
         pub fn done(mut self) -> Facts {
@@ -541,7 +626,7 @@ mod tests {
         s.said(62.0, 95.0, "and I learned to test what fails");
         s.said(97.0, 97.3, "...");
         let f = s.done();
-        assert_eq!((f.words, f.fillers, f.answers), (22, 2, 2));
+        assert_eq!((f.words, f.fillers, f.answers), (22, 2, 2), "a yes is none");
         assert_eq!((f.talk, f.longest), (72.0, 45.0));
         // No words leave without the switch.
         let said = serde_json::to_string(&f).unwrap();
@@ -581,6 +666,31 @@ mod tests {
     }
 
     #[test]
+    fn each_um_is_said_once_when_it_is_sure() {
+        let mut u = Ums::default();
+        assert_eq!(u.read(&[4.3], false), 0, "one reading is not enough");
+        assert_eq!(u.read(&[4.5], false), 1);
+        assert_eq!(u.read(&[4.2, 6.0], false), 0);
+        assert_eq!(u.read(&[], false), 0);
+        assert_eq!(
+            u.read(&[4.3, 5.8, 9.0], true),
+            2,
+            "the last reading is sure"
+        );
+        // A mistake of one reading is never said.
+        assert_eq!(u.read(&[20.0], false), 0);
+        assert_eq!(u.read(&[], true), 0);
+    }
+
+    #[test]
+    fn a_place_is_where_its_word_begins() {
+        let pieces = ["▁U", "m", ",", "▁the", "▁um", "brella", " uh", "."].map(String::from);
+        let times = [0.4, 0.5, 0.6, 1.0, 1.4, 1.6, 2.4, 2.6];
+        assert_eq!(places(&pieces, &times), [0.4, 2.4]);
+        assert!(places(&pieces, &[]).is_empty());
+    }
+
+    #[test]
     fn a_file_that_is_another_is_not_used() {
         let dir = std::env::temp_dir().join(format!("zephyr-digest-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -591,85 +701,94 @@ mod tests {
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
         assert!(!there(&dir, V3), "a half of it is none");
-        std::fs::write(dir.join(SILERO.name), "").unwrap();
         std::fs::create_dir(dir.join(V3.name)).unwrap();
         assert!(!there(&dir, V3));
         std::fs::write(dir.join(V3.name).join("tokens.txt"), "").unwrap();
         assert!(there(&dir, V3) && !there(&dir, V2));
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!((Model::named(None), Model::named(Some("v2"))), (V3, V2));
-        assert!(V3.url().ends_with("-v3-int8.tar.bz2") && SILERO.url().ends_with("int8.onnx"));
+        let url = V3.url("tokens.txt");
+        assert!(url.contains("-v3-int8/resolve/1b96") && url.ends_with("/tokens.txt"));
     }
 
-    /// All three come as the app fetches them, into `ZEPHYR_SPEECH`; the next test reads with them.
+    /// Both come as the app fetches them, into `ZEPHYR_SPEECH`; the next test reads with them.
     #[test]
     #[ignore = "downloads a gigabyte: hud.yml does"]
     fn models_come() {
         let dir = PathBuf::from(std::env::var("ZEPHYR_SPEECH").expect("ZEPHYR_SPEECH"));
-        for model in [SILERO, V3, V2] {
+        for model in [V3, V2] {
             fetch(&dir, model, &|_| ()).unwrap();
         }
         assert!(there(&dir, V3) && there(&dir, V2));
     }
 
-    /// The real model on this Mac: `ZEPHYR_SPEECH` is a folder with both models. What it reads is
-    /// macOS's own voice (`say`), so it says how fast it is and whether an "um" is heard, not how
-    /// well it understands the owner.
-    #[cfg(target_os = "macos")]
+    /// The real model on a sound file, as it would be on a call: `ZEPHYR_SPEECH` is the folder with the
+    /// models, `ZEPHYR_SOUND` a folder of 16 kHz mono WAV files. For each, a line of JSON for each note
+    /// (`{"t": seconds of the sound, "note": "um"}`) and one for its end (`{"facts": ...}`), by the
+    /// clock of the sound: a reading that takes longer than the sound it waits for comes later.
+    #[cfg(any(target_os = "macos", feature = "listen"))]
     #[test]
     #[ignore = "needs the models: hud.yml has them"]
-    fn the_model_hears_this_macs_voice() {
-        use std::time::{Duration, Instant};
-        let dir = std::path::PathBuf::from(std::env::var("ZEPHYR_SPEECH").expect("ZEPHYR_SPEECH"));
+    fn listens_to_files() {
+        use std::time::Instant;
+        let env = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name}"));
         let model = Model::named(std::env::var("ZEPHYR_MODEL").ok().as_deref());
-        let say = |file: &str, text: &str| -> Vec<f32> {
-            let wav = std::env::temp_dir().join(format!("zephyr-{}-{file}", std::process::id()));
-            let done = std::process::Command::new("say")
-                .args(["-v", "Samantha", "--data-format=LEI16@16000", "-o"])
-                .arg(&wav)
-                .arg(text)
-                .status()
-                .unwrap();
-            assert!(done.success());
-            let wave = sherpa_onnx::Wave::read(wav.to_str().unwrap()).unwrap();
-            assert_eq!(wave.sample_rate(), RATE as i32);
-            wave.samples().to_vec()
-        };
         let began = Instant::now();
-        let names = vec!["Grafana".to_string()];
-        let mut ear = Ear::new(&dir, model, true, true, names).expect("the models load");
-        println!("speech: loaded in {:?}, {} MB", began.elapsed(), memory());
-        let one = say("one.wav", "Um, last spring we saw double charges at checkout. We rolled the change back in twenty minutes, and then, uh, we added a check on the order number in Grafana.");
-        let two = say("two.wav", "There were no repeats in three months. What I took from it is to test what fails, and not only what works.");
-        let quiet = vec![0.0f32; RATE];
-        // Eight seconds read again, as while the owner speaks.
-        let eight = &one[..one.len().min(RATE * 8)];
-        let mut took: Vec<_> = (0..5)
-            .map(|_| {
-                let at = Instant::now();
-                ear.read(eight);
-                at.elapsed()
-            })
+        let new = || Ear::new(Path::new(&env("ZEPHYR_SPEECH")), model, true, true, vec![]);
+        drop(new().expect("the model loads"));
+        println!("speech: {} loads in {:?}", model.name, began.elapsed());
+        let mut files: Vec<_> = (std::fs::read_dir(env("ZEPHYR_SOUND")).unwrap())
+            .map(|f| f.unwrap().path())
+            .filter(|f| f.extension().is_some_and(|e| e == "wav"))
             .collect();
-        took.sort();
-        println!("speech: {} s read in {:?}", eight.len() / RATE, took[2]);
-        let (mut ums, mut slow, mut heard) = (0, Duration::ZERO, 0.0);
-        for sound in [&quiet, &one, &quiet, &two, &quiet, &quiet] {
-            for part in sound.chunks(RATE / 10) {
-                let at = Instant::now();
-                ums += usize::from(ear.hear(part));
-                slow = slow.max(at.elapsed());
-                heard += part.len() as f32 / RATE as f32;
+        files.sort();
+        assert!(!files.is_empty());
+        for file in files {
+            let wave = sherpa_onnx::Wave::read(file.to_str().unwrap()).unwrap();
+            assert_eq!(wave.sample_rate(), RATE as i32);
+            let name = file.file_stem().unwrap().to_str().unwrap().to_string();
+            println!("{}", json!({"sound": name}));
+            let mut ear = new().unwrap();
+            let mut loud = crate::voice::Loud::default();
+            // `clock`: when the reader is free again, in seconds of the sound.
+            let (mut clock, mut busy, mut slow) = (0.0f32, 0.0f32, 0.0f32);
+            let (all, step) = (wave.samples(), RATE / 10);
+            let mut at = 0;
+            while at < all.len() {
+                // What came while it was reading, all at once, as in `voice.rs`.
+                let heard = ((clock * RATE as f32) as usize)
+                    .max(at + step)
+                    .min(all.len());
+                let sound = &all[at..heard];
+                at = heard;
+                let now = at as f32 / RATE as f32;
+                for part in sound.chunks(step) {
+                    let power = part.iter().map(|x| x * x).sum::<f32>() / part.len() as f32;
+                    let level = (10.0 * (power + 1e-10).log10()).max(-100.0);
+                    if let Some(note) = loud.hear(level, part.len() as f32 / RATE as f32) {
+                        println!("{}", json!({"t": now, "note": note}));
+                    }
+                }
+                let began = Instant::now();
+                let ums = ear.hear(sound);
+                let took = began.elapsed().as_secs_f32();
+                (busy, slow) = (busy + took, slow.max(took));
+                clock = now + took;
+                for _ in 0..ums {
+                    println!("{}", json!({"t": clock, "note": "um"}));
+                }
             }
+            println!("{}", json!({"facts": ear.done()}));
+            let long = all.len() as f32 / RATE as f32;
+            println!(
+                "speech: {name}: {:.0}% of the time reading, {slow:.2} s the longest, {} MB",
+                100.0 * busy / long,
+                memory()
+            );
         }
-        let facts = ear.done();
-        println!("speech: {heard:.0} s heard, the longest wait {slow:?}, {} MB, {ums} told live, {facts:?}", memory());
-        assert!((40..=60).contains(&facts.words), "{facts:?}");
-        assert!(facts.fillers >= 1 && ums >= 1, "an um was not heard");
-        assert!(took[2].as_secs_f32() < 2.0, "too slow to use: {took:?}");
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", feature = "listen"))]
     fn memory() -> u64 {
         let pid = std::process::id().to_string();
         let out = std::process::Command::new("ps")

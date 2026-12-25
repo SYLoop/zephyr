@@ -35,6 +35,14 @@ objc2-app-kit = "0.3"
 objc2-core-foundation = "0.3"
 objc2-core-graphics = "0.3"
 
+[features]
+# The listening part on Linux too, for the checks with sound files (speech.rs, `listens_to_files`); on a
+# Mac it is always there.
+listen = ["dep:sherpa-onnx"]
+
+[target."cfg(target_os = \"linux\")".dependencies]
+sherpa-onnx = { version = "=2.0.4", optional = true }
+
 [profile.release]
 strip = true
 lto = true

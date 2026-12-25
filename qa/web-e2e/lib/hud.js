@@ -662,6 +662,7 @@ async function hudPass(browser, server, out) {
     let v = await look();
     eq("what the app is to hear", wants(v), { mic: true, um: true, words: true, texts: false, face: true, alone: true, names: ["Northwind", "Payment outage", "Release split"] });
     eq("an um", await noted("um"), "“um”");
+    eq("whose word it is, for the checks", await page.locator('[data-coach="filler"]').count(), 1);
     await shot("um");
     v = await wait(4);
     eq("gone after three seconds", v.chip, null);

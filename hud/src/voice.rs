@@ -71,12 +71,14 @@ impl Talk {
 
 /// Speech quieter than this is hard to hear on the other side; than `SILENT`, there is no microphone.
 const LOW: f32 = -44.0;
-const SILENT: f32 = -90.0;
+const SILENT: f32 = -95.0;
+/// So much under the owner's own voice so far is too quiet as well.
+const UNDER: f32 = 12.0;
 /// So much speech in a row that is too quiet is said, and then not again for so long.
 const LOW_FOR: f32 = 3.0;
 const AGAIN: f32 = 60.0;
 /// Nothing at all for so long: muted at the microphone, or not the one that is worn.
-const SILENT_FOR: f32 = 15.0;
+const SILENT_FOR: f32 = 10.0;
 
 /// Whether the owner can be heard.
 #[derive(Default)]
@@ -86,6 +88,8 @@ pub struct Loud {
     /// Seconds of speech just now, and the sum of its levels times their length.
     talk: f32,
     sum: f32,
+    /// How loud the owner speaks when they are heard well.
+    usual: Option<f32>,
     since: Option<f32>,
     silent: f32,
     said: bool,
@@ -124,7 +128,11 @@ impl Loud {
         if self.talk < LOW_FOR {
             return None;
         }
-        let low = self.sum / self.talk < LOW;
+        let speech = self.sum / self.talk;
+        let low = speech < LOW || self.usual.is_some_and(|u| speech < u - UNDER);
+        if !low {
+            self.usual = Some(self.usual.map_or(speech, |u| 0.8 * u + 0.2 * speech));
+        }
         (self.talk, self.sum) = (0.0, 0.0);
         let now = low && self.since.is_none_or(|t| t >= AGAIN);
         if now {
@@ -237,7 +245,7 @@ fn read(app: &AppHandle, coach: &Coach) -> Option<Reading> {
             while let Ok(more) = from.try_recv() {
                 sound.extend(more);
             }
-            if ear.hear(&sound) {
+            for _ in 0..ear.hear(&sound) {
                 send(&app, HUD, "zephyr:voice", &json!({"note": "um"}));
             }
         }
@@ -411,6 +419,9 @@ mod tests {
         assert!(speak(&mut l, -28.0, 60.0).is_empty());
         assert_eq!(speak(&mut l, -52.0, 40.0), ["quiet"], "once a minute");
         assert_eq!(speak(&mut l, -52.0, 40.0), ["quiet"]);
+        // Loud enough for another voice, but not for this one.
+        assert!(speak(&mut l, -30.0, 60.0).is_empty());
+        assert_eq!(speak(&mut l, -43.0, 10.0), ["quiet"]);
         // The room alone is nobody.
         let silence = |l: &mut Loud, level: f32, secs: f32| -> Vec<&str> {
             (0..(secs * 10.0) as usize)
@@ -418,7 +429,7 @@ mod tests {
                 .collect()
         };
         assert!(silence(&mut l, -70.0, 300.0).is_empty());
-        assert!(silence(&mut l, -100.0, 14.0).is_empty());
+        assert!(silence(&mut l, -100.0, 9.0).is_empty());
         assert_eq!(silence(&mut l, -100.0, 600.0), ["nothing"], "once a call");
     }
 
@@ -435,8 +446,8 @@ mod tests {
         assert!((level(0.1) + 20.0).abs() < 0.1);
         assert!(level(0.0) <= -99.0);
         assert!(
-            platform::stopped_by(true).is_some(),
-            "nobody allowed it here"
+            platform::stopped_by(false).is_some(),
+            "nobody wears earphones here"
         );
     }
 }

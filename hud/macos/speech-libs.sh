@@ -16,7 +16,17 @@ get() { # URL SHA256 FILE
   curl -fsSL --retry 5 --proto '=https' -o "$WORK/$3" "$1"
   echo "$2  $WORK/$3" | shasum -a 256 -c - >/dev/null
 }
-get https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-osx-universal2-static-lib.tar.bz2 \
+SHERPA=https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4
+if [ "$(uname)" = Linux ]; then # for the checks alone (`--features listen`): as they are
+  get $SHERPA/sherpa-onnx-v2.0.4-linux-x64-static-lib.tar.bz2 26b2dcc7d07885bf3d0662c656bd6f8bdd24f83dad024fead68b1571aba052ed sherpa.tar.bz2
+  tar -xjf "$WORK/sherpa.tar.bz2" -C "$WORK"
+  mkdir "$WORK/out"
+  cp "$WORK"/sherpa-onnx-*/lib/*.a "$WORK/out/"
+  touch "$WORK/out/done-2.0.4-1.32.0"
+  mv "$WORK/out" speech-libs
+  exit 0
+fi
+get $SHERPA/sherpa-onnx-v2.0.4-osx-universal2-static-lib.tar.bz2 \
   01472b216a893aca2f05f4d51b8c6c5f3a33e6cfe6df172bcf05a33595b73b07 sherpa.tar.bz2
 ORT=https://github.com/csukuangfj/onnxruntime-libs/releases/download/v1.32.0
 get $ORT/onnxruntime-osx-arm64-static_lib-1.32.0.zip 29a8e32619a9b2b227d4e19429d0c2a50dafa3f1b624b125a63fcab3d162ba7a arm64.zip

@@ -296,7 +296,7 @@ window.ZephyrInterview = (host) => {
     if (last && now() - last.at < REST) return;
     if (m.play === "real" && (at.notes.length >= CALL || (last && last.turn === at.turn))) return;
     at.notes = at.notes.concat({ at: now(), turn: at.turn }).slice(-CALL);
-    ui.coach = { text, until: now() + NOTE };
+    ui.coach = { text, kind: { um: "filler", face: "face" }[what] || "quiet", until: now() + NOTE };
     setTimeout(host.render, NOTE * 1000 + 50);
     keep();
   }
@@ -348,9 +348,10 @@ window.ZephyrInterview = (host) => {
   function band(m) {
     if (ui.hidden) return time(m) ? { only: time(m) } : null;
     const chip = ui.notice ? ui.notice.text : ui.coach && now() < ui.coach.until ? ui.coach.text : "";
+    const coach = chip && !ui.notice ? ui.coach.kind : undefined; // for the checks: whose word it is
     const l = label(m);
-    if (quiet(m) && !l.text) return chip ? { only: chip, say: true } : null;
-    if (!l.text) return chip ? { only: chip, say: true } : time(m) ? { only: time(m) } : null;
+    if (quiet(m) && !l.text) return chip ? { only: chip, say: true, coach } : null;
+    if (!l.text) return chip ? { only: chip, say: true, coach } : time(m) ? { only: time(m) } : null;
     const at = ui.at;
     const x = item(m);
     const names = on(m, "order") && x.names.length ? x.names : [];
@@ -358,7 +359,7 @@ window.ZephyrInterview = (host) => {
     const hole = (i) => on(m, "cards") && here(m) && (!x.steps[i] || F.isEmpty(x.steps[i]));
     const steps = names.map((name, i) => ({ name, is: i < at.step ? "done" : i === at.step ? "now" : hole(i) ? "hole" : "next" }));
     const fill = plan && at.view === "say" && at.step >= 0 && at.step < names.length - 1 ? Math.min(1, Math.round((spent() / plan[at.step]) * 20) / 20) : 0;
-    return { left: l.text, ink: l.ink, ai: l.ai, right: time(m), steps, fill, chip };
+    return { left: l.text, ink: l.ink, ai: l.ai, right: time(m), steps, fill, chip, coach };
   }
 
   const NOT = "not written yet";
@@ -532,9 +533,14 @@ window.ZephyrInterview = (host) => {
     // The step on now is tied to its card, when it is right above it.
     if (tie !== null && Math.abs(tie - cx) < 245) out.push(svg("path", { d: `M${tie} ${h + hang(tie)}V${H + 6}`, class: "tie" }));
     const box = el("div", "zi-band" + (only ? " only" : ""));
+    if (only && b.coach) box.dataset.coach = b.coach;
     const pic = svg("svg", { viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: "img", "aria-label": only ? b.only : [b.left, b.right, b.steps.map((s) => s.name + (s.is === "now" ? " now" : s.is === "done" ? " done" : "")).join(", ")].filter(Boolean).join(". ") }, out);
     box.append(pic);
-    if (b.chip) box.append(el("span", "zi-chip", b.chip));
+    if (b.chip) {
+      const chip = el("span", "zi-chip", b.chip);
+      if (b.coach) chip.dataset.coach = b.coach;
+      box.append(chip);
+    }
     return [box];
   }
 
@@ -598,7 +604,10 @@ window.ZephyrInterview = (host) => {
       drawType(n);
       return [n];
     }
-    if (c.ai) n.append(el("span", "ai", c.ai));
+    if (c.ai) {
+      n.append(el("span", "ai", c.ai));
+      n.dataset.hint = "";
+    }
     if (c.top) n.append(el("p", "top", c.top));
     if (c.big) n.append(el("p", "big" + (c.big.length > 60 ? " long" : ""), c.big));
     if (c.empty) n.append(el("p", "big", c.empty));
