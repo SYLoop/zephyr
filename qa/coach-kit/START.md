@@ -1,7 +1,7 @@
-# The coach's measuring kit: how to run it on SB's Mac
+# The coach's measuring kit: how to run it on the owner's Mac
 
-For one Claude Code session on that Mac. Every step needs SB's yes to "measuring on the Mac"; without it, stop here.
-SB is at the Mac for steps 2, 5 and 7 (about 25 minutes in all); the rest runs alone. Speak Korean to SB.
+For one Claude Code session on that Mac. Every step needs the owner's yes to "measuring on the Mac"; without it, stop here.
+The owner is at the Mac for steps 2, 5 and 7 (about 25 minutes in all); the rest runs alone. Speak Korean to the owner.
 
 What it touches: only this folder. Python, packages and models go into `.work/` (about 4.5 GB, from GitHub, PyPI and
 Hugging Face, each checked against a fixed sum). It installs nothing elsewhere, changes no setting, and sends nothing out.
@@ -18,27 +18,27 @@ curl -fsSL https://codeload.github.com/SYLoop/zephyr/tar.gz/@COMMIT@ | tar -xz -
 | | Run | Who | About |
 |---|---|---|---|
 | 1 | `./kit.sh setup` | alone | 5 min, 2 GB to download |
-| 2 | `./kit.sh read` | **SB** reads 20 sentences and answers 5 questions in Chrome, with the earphones used for calls | 12 min |
+| 2 | `./kit.sh read` | **the owner** reads 20 sentences and answers 5 questions in Chrome, with the earphones used for calls | 12 min |
 | 3 | `./kit.sh speed` | alone, no other heavy work | 2 min |
 | 4 | `./kit.sh score` | alone | 6 min |
-| 5 | `./kit.sh check` | **SB** listens to the places where the models differ and picks what was said | 5 min |
+| 5 | `./kit.sh check` | **the owner** listens to the places where the models differ and picks what was said | 5 min |
 | 6 | `./kit.sh meet` | a Meet call is open (below); then runs alone | 22 min |
-| 7 | `./kit.sh camera` | **SB** presses Allow, the call is still open; keep the kit's Chrome window in front | 2 min |
+| 7 | `./kit.sh camera` | **the owner** presses Allow, the call is still open; keep the kit's Chrome window in front | 2 min |
 | 8 | `./kit.sh report` | alone; send `results/summary.txt` and `results/*.json` back | |
 | 9 | `./kit.sh clean` | alone, after the results were read | |
 
 `read`, `check`, `meet` and `camera` wait for a person or for a long time: run them in the background and read their output.
 
-**The call for steps 6 and 7.** SB plugs the Mac in, opens a Meet call of SB's own in Chrome with the camera on, joins it from the phone
+**The call for steps 6 and 7.** the owner plugs the Mac in, opens a Meet call of their own in Chrome with the camera on, joins it from the phone
 (muted, camera on) and stands the phone up beside the Mac. Nobody else is in it. Then start step 6.
-After step 6 ask SB: "2분이 지난 뒤에 휴대폰에서 화면이나 소리가 끊겼나요?" and run `./kit.sh note meet no` (or `yes` if it broke up).
-After step 7 ask: "휴대폰에 보이는 SB님 화면이 멈추거나 크기가 바뀌었나요?" and run `./kit.sh note camera no` (or `yes`).
+After step 6 ask the owner: "2분이 지난 뒤에 휴대폰에서 화면이나 소리가 끊겼나요?" and run `./kit.sh note meet no` (or `yes` if it broke up).
+After step 7 ask: "휴대폰에 보이는 내 화면이 멈추거나 크기가 바뀌었나요?" and run `./kit.sh note camera no` (or `yes`).
 
 **If something does not go.**
 - `read` was closed halfway: run it again, it goes on where it stopped.
-- Step 7 says "no permission": SB opens System Settings, Privacy & Security, Camera, turns Terminal on, and you run it once more.
+- Step 7 says "no permission": the owner opens System Settings, Privacy & Security, Camera, turns Terminal on, and you run it once more.
 - 8 GB of memory: close other apps before steps 3 to 6.
 
-**Clean-up.** Step 9 removes `.work/` with the recordings, texts, models and Python. The numbers stay in `results/`. SB can take the
+**Clean-up.** Step 9 removes `.work/` with the recordings, texts, models and Python. The numbers stay in `results/`. the owner can take the
 permissions back in System Settings, Privacy & Security, Camera (Terminal), and in Chrome's settings for `127.0.0.1`.
 Then `~/zephyr-coach-kit` can go to the Trash.

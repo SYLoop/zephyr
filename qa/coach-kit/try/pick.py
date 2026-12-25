@@ -1,4 +1,4 @@
-"""Plays SB on the check page with the known text of the made-up answers, and says how near the check's figure comes to the true one."""
+"""Plays the owner on the check page with the known text of the made-up answers, and says how near the check's figure comes to the true one."""
 import json, sys; from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent)); import kit, re
 A = dict(re.findall(r'^A?=?\{?"(a\d)":"(.*?)"[,}]$', (Path(__file__).with_name("synth.py")).read_text(), re.M)); assert len(A) == 5, list(A)

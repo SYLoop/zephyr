@@ -19,6 +19,7 @@ SHA = {
     "v3": {"encoder.int8.onnx": "75746d7d8c3c386eb12e4a853f97bc821c577f2635aba078777ed3466c5dfd2f", "decoder.int8.onnx": "0222a86147299d4dee90edf95b6d13827edb42ad8b7c9cf0b2582f030937c0b5", "joiner.int8.onnx": "cbd02f3696e9944970111fb439d9c3fd365a80374565f13f2b9c7007d253fc98", "tokens.txt": "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d", "bpe.vocab": "41d5e71b3591642eff088151efd7acd4e750124cc0054c8ba9fa3245187a4804"},
     "ultra": {"encoder.int8.onnx": "11c856ea0e80397aeff33bdb14ff80e7adf67d331da1797626a9c57b16aa1250", "decoder.int8.onnx": "1fab98fe6c12aded87d2da66272cc9e148d0a0044ce3850a12fe56302ec4a922", "joiner.int8.onnx": "8a71aaccfdba3d451775507a889afd2257d2e754463fd81095a8c8f290f924c2", "tokens.txt": "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d", "bpe.vocab": "41d5e71b3591642eff088151efd7acd4e750124cc0054c8ba9fa3245187a4804"},
 }
+ANE = "https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v3-coreml/resolve/7dd20fe6b1797d35f5e3307e8b1732d9a178edfe/"  # v3 for the Neural Engine, sums in ane.sums
 VAD_SHA = "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6"
 # The marks, written before anything was measured (Dec 25, 2026).
 PASS = dict(wer=12.0, found=24, extra=3, delay=1.5, right=90.0, reread=0.40, load=40.0, footprint=1.0, camera_gap=0.5, camera_fps=0.9)
@@ -61,8 +62,10 @@ def setup():
         x = onnx.load(str(d / "encoder.int8.onnx")); (d / "encoder.int8.onnx").unlink()
         onnx.save(x, str(d / "encoder.ext.onnx"), save_as_external_data=True, all_tensors_to_one_file=True, location="encoder.ext.weights")
         (d / "ort.config").write_text("SessionConfig.session.disable_prepacking=1\n"); (d / "ready").write_text("")
+    if MAC:
+        for l in (HERE / "ane.sums").read_text().splitlines(): h, n = l.split(); p = MODELS / "ane" / n; p.parent.mkdir(parents=True, exist_ok=True); fetch(ANE + n, p, h)
     keep_ort(); info = machine(); (OUT / "machine.json").write_text(json.dumps(info, indent=1))
-    print(json.dumps(info, indent=1)); print("SET UP. Next: ./kit.sh read (SB, about 12 min)")
+    print(json.dumps(info, indent=1)); print("SET UP. Next: ./kit.sh read (the owner, about 12 min)")
 
 
 def lib():
@@ -82,6 +85,7 @@ def keep_ort():
 
 
 def use_ort(v):
+    if v == "ane": return True
     if not (WORK / "ort" / v).exists(): return False
     t = lib().with_name("next.tmp"); shutil.copy(WORK / "ort" / v, t); os.replace(t, lib())  # a new file: macOS stops a program whose signed library changes in place
     return True
@@ -99,6 +103,7 @@ def machine():
 
 # ---------- listening ----------
 def load(m, names=False, threads=2, ext=True):
+    if m == "ane": sys.path.insert(0, str(HERE)); import ane; return ane.Ane(MODELS / "ane")
     import sherpa_onnx as so
     d = MODELS / m; k = {}
     if names:
@@ -110,10 +115,10 @@ def load(m, names=False, threads=2, ext=True):
 def words(rec, x):
     """[(word, start, end)] in seconds from the start of x."""
     import numpy as np
-    s = rec.create_stream(); s.accept_waveform(R, np.concatenate([x, np.zeros(int(R * .3), np.float32)])); rec.decode_stream(s); r = s.result; w = []
-    dur = list(getattr(r, "durations", []) or [])
-    for i, (t, a) in enumerate(zip(r.tokens, r.timestamps)):
-        b = a + (dur[i] if i < len(dur) else .08)
+    x = np.concatenate([x, np.zeros(int(R * .3), np.float32)]); w = []
+    if hasattr(rec, "tokens"): T = rec.tokens(x)
+    else: s = rec.create_stream(); s.accept_waveform(R, x); rec.decode_stream(s); r = s.result; d = list(r.durations); T = [(t, a, a + (d[i] if i < len(d) else .08)) for i, (t, a) in enumerate(zip(r.tokens, r.timestamps))]
+    for t, a, b in T:
         if t[:1] in (" ", "▁") or not w: w.append([t.strip(" ▁"), a, b])
         else: w[-1][0] += t; w[-1][2] = b
     return [tuple(v) for v in w if v[0]]
@@ -192,7 +197,7 @@ def marked(t): return ["<f>" if w.startswith("{") else clean(w) for w in t.split
 def score_one(m):
     """One model over every recording; the text stays in .work, the numbers go to results."""
     out = dict(model=m); text = {}
-    for names in (False, True):
+    for names in (False, True) if m != "ane" else (False,):
         rec = load(m, names); per, hit, all_, found, extra, delays, shown, false = [], 0, 0, 0, 0, [], [0, 0], [0, 0]
         for s in S["sentences"]:
             p = REC / f"{s['id']}.wav"
@@ -245,10 +250,10 @@ def lag(H, spans):
 def score():
     """One model after another, so that none slows the other's delay."""
     use_ort(best())
-    for m in REV:
+    for m in [*REV] + (["ane"] if MAC else []):
         print(m, flush=True)
         if subprocess.run([sys.executable, "-I", __file__, "_score", m]).returncode: sys.exit("STOP: a model could not be scored, see above.")
-    n = spots(); print(f"SCORED. {n} places differ between the models. Next: ./kit.sh check (SB, about {max(1, round(n * 6 / 60))} min)")
+    n = spots(); print(f"SCORED. {n} places differ between the models. Next: ./kit.sh check (the owner, about {max(1, round(n * 6 / 60))} min)")
 
 
 # ---------- free answers: only the places where the models differ are asked ----------
@@ -325,7 +330,7 @@ def sound():
 
 
 def speed_one(m, v):
-    x = sound(); t = time.time(); f0 = footprint(); rec = load(m); words(rec, x[:R]); L = time.time() - t; r = {}
+    x = sound(); t = time.time(); rec = load("ane" if v == "ane" else m); words(rec, x[:R]); L = time.time() - t; r = {}
     for s in (2, 4, 8):
         T = []
         for k in range(12): a = (k * 7 * R) % max(1, len(x) - s * R); t = time.perf_counter(); words(rec, x[a:a + s * R]); T.append(time.perf_counter() - t)
@@ -334,16 +339,16 @@ def speed_one(m, v):
 
 
 def speed():
-    for m, v in (("v3", "1.28"), ("v3", "1.32"), ("v2", "1.32"), ("ultra", "1.32")):
+    for m, v in (("v3", "1.28"), ("v3", "1.32"), ("v2", "1.32"), ("ultra", "1.32")) + ((("v3", "ane"),) if MAC else ()):
         if not use_ort(v): print("no runtime", v); continue
         if subprocess.run([sys.executable, "-I", __file__, "_speed", m, v]).returncode: print("could not run:", m, v)
     print("SPEED DONE. Next: ./kit.sh score")
 
 
 def best():
-    """The model and runtime for the long run: v3, on the faster runtime."""
-    r = {v: json.loads(p.read_text())["read"]["8s"]["half"] for v in ("1.28", "1.32") if (p := OUT / f"speed-v3-{v}.json").exists()}
-    return min(r, key=r.get) if r else "1.28"
+    """How v3 is run in the long run and for the delays: on the processor if that is fast enough, else the fastest way there is."""
+    r = {v: json.loads(p.read_text())["read"]["8s"] for v in ("1.28", "1.32", "ane") if (p := OUT / f"speed-v3-{v}.json").exists()}
+    ok = [v for v in r if v != "ane" and r[v]["nine_of_ten"] <= PASS["reread"]]; return min(ok or r, key=lambda v: r[v]["half"]) if r else "1.28"
 
 
 def meet(minutes=20.0, quiet=2.0):
@@ -356,7 +361,7 @@ def meet_one(v, minutes, quiet):
     import numpy as np
     idle = lambda: os.getloadavg()[0]
     print(f"{quiet:g} min of the call alone, then {minutes:g} min with the coach's listening.", flush=True); s0 = swap_mb(); time.sleep(quiet * 60); before = dict(load=round(idle(), 2), swap=swap_mb(), heat=heat())
-    x = sound(); x = np.tile(x, int(np.ceil(minutes * 60 * R / len(x))))[:int(minutes * 60 * R)]; rec = load("v3"); words(rec, x[:R])
+    x = sound(); x = np.tile(x, int(np.ceil(minutes * 60 * R / len(x))))[:int(minutes * 60 * R)]; rec = load("ane" if v == "ane" else "v3"); words(rec, x[:R])
     log, watch, t0, c0, w0 = [], [], time.monotonic(), time.process_time(), [time.monotonic()]
     def tick():
         if time.monotonic() - w0[0] < 10: return
@@ -365,7 +370,7 @@ def meet_one(v, minutes, quiet):
     for e in live(rec, x, real=True, tick=tick): log.append((e[0], e[2]))
     n = time.monotonic() - t0; third = [c for t, c in log if t > n * 2 / 3]
     r = dict(runtime=v, minutes=round(n / 60, 1), reads=len(log), read=quant([c for _, c in log]), read_last_third=quant(third), busy=round(100 * sum(c for _, c in log) / n, 1), cpu=round(100 * (time.process_time() - c0) / n, 1), before=before, swap_grew=round(max([w["swap"] for w in watch] or [0]) - before["swap"]), footprint=max([w["footprint"] for w in watch] or [round(footprint(), 2)]), pressure=max([w["pressure"] for w in watch] or [1]), heat=max([w["heat"] for w in watch] or [0]), watch=watch)
-    (OUT / "meet.json").write_text(json.dumps(r)); print(json.dumps({k: q for k, q in r.items() if k != "watch"}, indent=1)); print("MEET DONE. Ask SB: did the picture or the sound on the phone break up after the first two minutes? Write the answer with ./kit.sh note meet yes|no")
+    (OUT / "meet.json").write_text(json.dumps(r)); print(json.dumps({k: q for k, q in r.items() if k != "watch"}, indent=1)); print("MEET DONE. Ask the owner: did the picture or the sound on the phone break up after the first two minutes? Write the answer with ./kit.sh note meet yes|no")
 
 
 # ---------- the report ----------
@@ -373,23 +378,23 @@ def report():
     J = lambda n: json.loads((OUT / n).read_text()) if (OUT / n).exists() else None
     L, notes, mac = [], J("notes.json") or {}, J("machine.json") or {}
     def line(ok, name, got, want): L.append((dict([(True, "통과"), (False, "실패"), (None, "안 잼")])[ok], name, got, want))
-    sc = {m: J(f"score-{m}.json") for m in REV}; fr = free()
+    sc = {m: J(f"score-{m}.json") for m in REV}; na = J("score-ane.json"); fr = free()
     if fr: (OUT / "free.json").write_text(json.dumps(fr))
     fr = fr or J("free.json")
-    for m, n in (("v3", "v3"), ("v2", "v2"), ("ultra", "Ultra")):
-        s = sc[m]
+    for m, n in (("v3", "v3"), ("v2", "v2"), ("ultra", "Ultra")) + ((("ane", "v3 뉴럴 엔진"),) if na else ()):
+        s = na if m == "ane" else sc[m]
         if not s: line(None, f"{n} 정확도", "-", ""); continue
-        p, q = s["plain"], s["with names"]; line(p["wer"] <= PASS["wer"], f"{n} 틀린 단어, 문장 20개", f"{p['wer']} % ({p['range'][0]}-{p['range'][1]}), 이름 {p['terms']} -> 목록 켜면 {q['terms']}, {q['wer']} %", f"{PASS['wer']:g} % 이하")
-        if fr: line(fr[m] <= PASS["wer"], f"{n} 틀린 단어, 자유 답변", f"{fr[m]} % 넘게 (셋이 함께 틀린 곳은 안 세어짐, {fr['checked']}/{fr['places']}곳 확인)", f"{PASS['wer']:g} % 이하")
+        p, q = s["plain"], s.get("with names"); line(p["wer"] <= PASS["wer"], f"{n} 틀린 단어, 문장 20개", f"{p['wer']} % ({p['range'][0]}-{p['range'][1]}), 이름 {p['terms']}" + (f" -> 목록 켜면 {q['terms']}, {q['wer']} %" if q else ""), f"{PASS['wer']:g} % 이하")
+        if fr and m in fr: line(fr[m] <= PASS["wer"], f"{n} 틀린 단어, 자유 답변", f"{fr[m]} % 넘게 (셋이 함께 틀린 곳은 안 세어짐, {fr['checked']}/{fr['places']}곳 확인)", f"{PASS['wer']:g} % 이하")
         line(p["found"] >= PASS["found"] and p["extra"] <= PASS["extra"], f"{n} 군말", f"30개 중 {p['found']}개, 잘못 찾음 {p['extra']}개", f"{PASS['found']}개 이상, 잘못 {PASS['extra']}개 이하")
         d = s["live"]["first"]; g = s["live"]["twice"]; line(d["n"] > 0 and d["nine_of_ten"] <= PASS["delay"], f"{n} 군말에서 글까지", f"보통 {d.get('half', '-')}초, 열에 아홉 {d.get('nine_of_ten', '-')}초 (두 번 확인하면 {g.get('nine_of_ten', '-')}초)", f"{PASS['delay']}초 안")
     if sc["v3"] and fr:
         for i, n, k in ((0, "처음 보일 때 바로", "once"), (1, "두 번 읽어 확인하고", "twice")):
             c, f = sc["v3"]["live"]["shown"][i] + fr[k]["shown"], sc["v3"]["live"]["false"][i] + fr[k]["false"]; ok = 100 * (c - f) / max(1, c); line(c > 0 and ok >= PASS["right"], f"v3 군말 알림을 {n} 띄우면", f"{c}번 중 {c - f}번 맞음 ({ok:.0f} %)", f"{PASS['right']:g} % 이상")
     for f in sorted(OUT.glob("speed-*.json")):
-        s = json.loads(f.read_text()); q = s["read"]["8s"]; line(q["nine_of_ten"] <= PASS["reread"], f"{s['model']} 8초 다시 읽기, 실행기 {s['runtime']}", f"보통 {q['half']}초, 열에 아홉 {q['nine_of_ten']}초, 메모리 {s['footprint']} GB", f"{PASS['reread']}초 안")
+        s = json.loads(f.read_text()); q = s["read"]["8s"]; line(q["nine_of_ten"] <= PASS["reread"], f"{s['model']} 8초 다시 읽기, " + ("뉴럴 엔진" if s["runtime"] == "ane" else f"실행기 {s['runtime']}"), f"보통 {q['half']}초, 열에 아홉 {q['nine_of_ten']}초, 메모리 {s['footprint']} GB", f"{PASS['reread']}초 안")
     if e := J("meet.json"):
-        line(e["read"]["nine_of_ten"] <= PASS["reread"] and e["read_last_third"]["nine_of_ten"] <= PASS["reread"], f"Meet 켠 채 {e['minutes']}분, 다시 읽기", f"열에 아홉 {e['read']['nine_of_ten']}초, 끝 무렵 {e['read_last_third']['nine_of_ten']}초", f"{PASS['reread']}초 안")
+        line(e["read"]["nine_of_ten"] <= PASS["reread"] and e["read_last_third"]["nine_of_ten"] <= PASS["reread"], f"Meet 켠 채 {e['minutes']}분, 다시 읽기 (" + ("뉴럴 엔진" if e["runtime"] == "ane" else "CPU") + ")", f"열에 아홉 {e['read']['nine_of_ten']}초, 끝 무렵 {e['read_last_third']['nine_of_ten']}초", f"{PASS['reread']}초 안")
         line(e["busy"] <= PASS["load"], "Meet 켠 채 부하", f"{e['busy']} %", f"{PASS['load']:g} % 이하")
         line(e["footprint"] <= PASS["footprint"] and e["pressure"] < 2 and e["swap_grew"] < 200, "Meet 켠 채 메모리", f"{e['footprint']} GB, 스왑 +{e['swap_grew']} MB, 압박 단계 {e['pressure']}", f"{PASS['footprint']:g} GB 이하, 스왑 +200 MB 미만, 단계 1")
         line({"no": True, "yes": False}.get(notes.get("meet")), "휴대폰에서 본 통화", {"no": "안 끊김", "yes": "끊김"}.get(notes.get("meet"), "답이 없음"), "안 끊김")
@@ -408,13 +413,13 @@ def choose(sc, fr):
     ok = lambda m: sc[m]["plain"]["found"] >= PASS["found"] and sc[m]["plain"]["extra"] <= PASS["extra"]
     w = lambda m: (sc[m]["plain"]["wer"] * 252 + fr[m] * fr["words"]) / (252 + fr["words"]) if fr else sc[m]["plain"]["wer"]
     if ok("ultra") and w("v3") - w("ultra") >= 3: return "Ultra (단어가 3점 넘게 정확하고 군말 기준도 통과)"
-    if ok("v3"): return "v3" + (" (단, 단어는 기준 밖: SB님 소리만 클라우드로 보낼지 여쭤봐야 함)" if w("v3") > PASS["wer"] else "")
+    if ok("v3"): return "v3" + (" (단, 단어는 기준 밖: 본인 소리만 클라우드로 보낼지 여쭤봐야 함)" if w("v3") > PASS["wer"] else "")
     if ok("ultra"): return "Ultra (v3가 군말 기준에 못 미침)"
     return "v3로 하되 군말 알림은 빼기 (어느 모델도 군말 기준에 못 미침)"
 
 
 def note(k, v):
-    if k not in ("meet", "camera") or v not in ("yes", "no"): sys.exit("note meet|camera yes|no (yes: SB saw a problem)")
+    if k not in ("meet", "camera") or v not in ("yes", "no"): sys.exit("note meet|camera yes|no (yes: the owner saw a problem)")
     p = OUT / "notes.json"; d = json.loads(p.read_text()) if p.exists() else {}; d[k] = v; p.write_text(json.dumps(d))
 
 
