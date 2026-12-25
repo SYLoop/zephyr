@@ -26,7 +26,20 @@ setInterval(async () => {
   zephyrHud.tell({ live: true, numbers: mode === "on", type: mode === "on" });
 }, 500);
 </script>"""
+# The overlay itself, on a call and with approved aids: the pill at its two usual widths.
+WIDE = b"""<!doctype html><meta charset=utf-8><link rel=stylesheet href="/hud.css"><body class=over><div id=box></div><script src="/hud.js"></script><script>
+const card = { id: 1, text: "Payment outage", kw: "", tag: null, name: "Payment outage", fits: "" };
+const meeting = { id: 1, kind: KIND, play: PLAY, aids: AIDS, minutes: 45, started: Date.now() / 1000, call_at: null, person: "", purpose: "", cur: 0, cards: [card], notes: [], reqs_done: [] };
+const hud = ZephyrHud(document.getElementById("box"), { meeting });
+hud.screen(window.zephyrScreen);
+</script>"""
+PILLS = {360: (b'"chat"', b"null", b"[]"), 440: (b'"interview"', b'"real"', b'["breaks"]')}
 mode, said = None, []
+
+
+def wide(points):
+    kind, play, aids = PILLS[points]
+    return WIDE.replace(b"KIND", kind).replace(b"PLAY", play).replace(b"AIDS", aids)
 
 
 class Web(http.server.BaseHTTPRequestHandler):
@@ -35,7 +48,9 @@ class Web(http.server.BaseHTTPRequestHandler):
         page = WEB / name
         if name == "said":
             said.append(urllib.parse.unquote(self.path.split("?")[1]))
-        if mode and name in ("hud.html", "mode"):
+        if mode in PILLS and name == "hud.html":
+            code, kind, body = 200, "text/html", wide(mode)
+        elif mode in ("on", "off") and name in ("hud.html", "mode"):
             code, kind, body = 200, "text/html", TYPED if name == "hud.html" else mode.encode()
         elif name in ("hud.html", "hud.js", "hud.css"):
             code, kind, body = 200, TYPES[page.suffix], page.read_bytes()
@@ -131,6 +146,28 @@ try:
     left = max(changed(before, hidden, *MIDDLE, bar + 4, bar + 20), changed(before, hidden, 0.7, 0.97, 60, 560))
     print(f"hidden: {left:.1%} left")
     expect(left < 0.02, "something of the HUD is left when it is hidden")
+
+    # The pill at its two usual widths: its first and last words are inside, and nothing past its ends.
+    for mode in PILLS:
+        app.terminate()
+        app.wait()
+        app = subprocess.Popen([os.path.join(APP, "Contents/MacOS/zephyr-hud")])
+        time.sleep(10)
+        seen = look(f"pill-{mode}")
+        middle, half = points / 2, mode / 2
+        part = lambda x0, x1, y0=bar + 6, y1=bar + 32: changed(before, seen, (middle + x0) / points, (middle + x1) / points, y0, y1)
+        first, final = part(-half + 12, -half + 60), part(half - 70, half - 12)
+        past = max(part(-half - 60, -half - 26), part(half + 26, half + 60))
+        covered = part(-half, half, 1, bar - 2)
+        print(f"pill {mode}: first words {first:.0%}, minutes {final:.0%}, past its ends {past:.1%}, menu bar covered {covered:.1%}")
+        expect(first > 0.05 and final > 0.05, f"the {mode} wide pill is not whole")
+        expect(past < 0.02 and covered < 0.01, f"the {mode} wide pill covers more than its place")
+    mode = None
+    app.terminate()
+    app.wait()
+    app = subprocess.Popen([os.path.join(APP, "Contents/MacOS/zephyr-hud")])
+    time.sleep(10)
+    hide_or_show()
 
     # A full-screen window has no menu bar, and an empty TextEdit is white.
     page = OUT / "full.txt"
