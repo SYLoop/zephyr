@@ -8,6 +8,13 @@ Hugging Face, each checked against a fixed sum). It installs nothing elsewhere, 
 Two permissions come up: Chrome's microphone and camera for `127.0.0.1`, and the camera for Terminal. Recordings and texts stay
 in `.work/`; `results/` holds numbers only. If a line starts with STOP, stop and report it; do not work around it.
 
+**Get it** (the commit is fixed, so it is the version that was tried):
+
+```sh
+mkdir -p ~/zephyr-coach-kit && cd ~/zephyr-coach-kit
+curl -fsSL https://codeload.github.com/SYLoop/zephyr/tar.gz/@COMMIT@ | tar -xz --strip-components 3 '*/qa/coach-kit'
+```
+
 | | Run | Who | About |
 |---|---|---|---|
 | 1 | `./kit.sh setup` | alone | 5 min, 2 GB to download |
@@ -34,4 +41,4 @@ After step 7 ask: "휴대폰에 보이는 SB님 화면이 멈추거나 크기가
 
 **Clean-up.** Step 9 removes `.work/` with the recordings, texts, models and Python. The numbers stay in `results/`. SB can take the
 permissions back in System Settings, Privacy & Security, Camera (Terminal), and in Chrome's settings for `127.0.0.1`.
-Then this whole folder can go to the Trash.
+Then `~/zephyr-coach-kit` can go to the Trash.
