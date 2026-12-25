@@ -919,6 +919,9 @@ async function hudPass(browser, server, out) {
   eq("the story marked, and no other", await past.locator('[data-k^="again-"]').allInnerTexts(), ["Release split"]);
   await key("again-0").click();
   await key("save").click();
+  await key("new-chat").waitFor();
+  await key("open-" + talk.id).or(key("all")).first().waitFor();
+  if (await key("all").count()) await key("all").click(); // the list shows the newest few
   await key("open-" + talk.id).waitFor();
   got = await rpc("get", { id: talk.id });
   eq("one to practice again", [got.wrap.actions.map((a) => a.text), got.wrap.done], [["Practice the Release split story again"], true]);

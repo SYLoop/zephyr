@@ -173,12 +173,13 @@ try:
         inside = 34 if mode == BAND else 12
         first, final = part(-half + inside, -half + inside + 48), part(half - inside - 58, half - inside)
         past = max(part(-half - 60, -half - 26), part(half + 26, half + 60))
-        covered = part(-half, half, 1, bar - 2)
+        # No further than the app's own icon in the menu bar, which was not there before.
+        covered = part(-min(half, 200), min(half, 200), 1, bar - 2)
         print(f"pill {mode}: first words {first:.0%}, minutes {final:.0%}, past its ends {past:.1%}, menu bar covered {covered:.1%}")
         expect(first > 0.05 and final > 0.05, f"the {mode} wide pill is not whole")
         expect(past < 0.02 and covered < 0.01, f"the {mode} wide pill covers more than its place")
         if mode == BAND:
-            steps, card, rest = part(-half + 34, half - 34, bar + 40, bar + 62), part(-230, 60, bar + 92, bar + 122), part(-240, 0, bar + 150, bar + 240)
+            steps, card, rest = part(-half + 34, half - 34, bar + 40, bar + 62), part(-230, 60, bar + 114, bar + 140), part(-240, 0, bar + 170, bar + 270)
             under = part(-240, 240, bar + 300, bar + 420)
             print(f"interview: steps {steps:.0%}, card {card:.0%}, the rest of the answer {rest:.0%}, below them {under:.1%}")
             expect(min(steps, card, rest) > 0.03, "a part of the interview's screen is missing")

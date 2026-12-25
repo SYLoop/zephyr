@@ -3885,6 +3885,7 @@ async fn practice_hints_come_from_the_model_and_only_in_practice() {
     // In a real one nothing is asked until the switch is on and the other side said yes.
     let mut cards = cards;
     cards["cards"].as_array_mut().unwrap().pop(); // the one the model refuses
+    cards["cards"][1]["text"] = json!("Another team / I split it"); // and no more made up
     for (kind, rest, aid) in [("interview", cards, "hints"), ("coding", own, "plan")] {
         let m = ws.meeting("save", live(kind, "real", rest)).await;
         let id = m["id"].clone();
