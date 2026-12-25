@@ -7,7 +7,7 @@
 html, body { margin: 0; background: transparent; color: #f5f5f7; overflow: hidden; height: 100%; cursor: default; user-select: none; -webkit-user-select: none;
   font: 15px/1.35 -apple-system, BlinkMacSystemFont, "Pretendard Variable", "Apple SD Gothic Neo", sans-serif; }
 
-/* The pill: in the menu bar's middle. With a notch it is two, one on each side of it. */
+/* The pill: at the top's middle. With a notch it is two, one on each side of it. */
 #pill { position: absolute; top: calc((var(--bar) - 22px) / 2); left: 50%; transform: translateX(-50%); display: flex; gap: 10px; max-width: calc(100% - 8px); font-size: 12.5px; line-height: 22px; font-weight: 500; white-space: nowrap; }
 .half { display: flex; align-items: center; gap: 10px; height: 22px; padding: 0 10px; border-radius: 11px; background: #0a0a0c; }
 #pill:not(.split) { gap: 0; }
@@ -15,7 +15,7 @@ html, body { margin: 0; background: transparent; color: #f5f5f7; overflow: hidde
 #pill:not(.split) .half:last-child { border-radius: 0 11px 11px 0; }
 #pill:not(.split) .half:only-child { border-radius: 11px; padding-right: 10px; }
 #pill.split { left: 0; transform: none; }
-/* No room between the menu bar's icons: right below it, and the rest below the pill. */
+/* A menu bar on show: right below it, and the rest below the pill. */
 .below { --under: 26px; }
 .below #pill { top: calc(var(--bar) + 2px); }
 #pill.split .half { position: absolute; }

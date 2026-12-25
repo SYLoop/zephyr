@@ -45,7 +45,8 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
   macos:
-    runs-on: macos-15
+    # The newest macOS GitHub has (27), as the app's users run: its menu bar is not that of 15.
+    runs-on: xcode-27
     timeout-minutes: 45
     defaults:
       run:

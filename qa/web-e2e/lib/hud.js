@@ -145,23 +145,20 @@ async function hudPass(browser, server, out) {
     let v = await look();
     eq("pill", v.pill.text, "○ Notes only 1/4 new team");
     eq("nothing else is up", [v.line, v.card], [null, null]);
-    eq("the pill is in the menu bar", [v.pill.y, v.pill.h, Math.round(v.pill.x + v.pill.w / 2)], [1, 22, 720]);
+    eq("the pill is right below the menu bar", [v.pill.y, v.pill.h, Math.round(v.pill.x + v.pill.w / 2)], [26, 22, 720]);
     await shot("pill");
-    // A MacBook's notch: the pill is two, one on each side of it, inside a taller menu bar.
     const screen = (detail) => page.evaluate((d) => window.dispatchEvent(new CustomEvent("zephyr:screen", { detail: d })), detail);
-    await screen({ bar: 37, notch: { left: 620, width: 200 } });
+    await screen({ bar: 37, notch: { left: 620, width: 200 }, menu: true });
+    eq("below it with a notch too", [(await look()).pill.y, await page.locator("#pill.split").count()], [39, 0]);
+    // A full-screen call has no menu bar: at the very top, and with a notch in two halves around it.
+    await screen({ bar: 37, notch: { left: 620, width: 200 }, menu: false });
     const halves = await page.locator("#pill .half").evaluateAll((all) => all.map((n) => n.getBoundingClientRect()).map((r) => [r.left, r.right, r.top, r.bottom].map(Math.round)));
     eq("clear of the notch", [halves.length, halves[0][1] <= 620, halves[1][0] >= 820, halves.every((h) => h[2] >= 0 && h[3] <= 37)], [2, true, true, true]);
     await shot("notch");
-    // The menu bar's icons reach the middle: right below the bar, with or without a notch.
-    for (const notch of [{ left: 620, width: 200 }, null]) {
-      await screen({ bar: 24, notch, icons: 838 });
-      const at = await look();
-      eq("clear of the icons", [at.pill.y, at.pill.h, Math.round(at.pill.x + at.pill.w / 2)], [26, 22, 720]);
-    }
-    await shot("below");
-    await screen({ bar: 24, notch: null, icons: 1000 });
-    eq("room enough: in the menu bar", (await look()).pill.y, 1);
+    await screen({ bar: 24, notch: null, menu: false });
+    eq("at the very top", (await look()).pill.y, 1);
+    await shot("full");
+    await screen({ bar: 24, notch: null, menu: true });
     v = await tap();
     eq("a tap", v.line.text, "Your cue card Ask how the new team is going");
     eq("two lines, narrow", v.line.w <= 380 && v.line.h <= 130, true);

@@ -565,8 +565,8 @@
     const box = $("pill");
     box.hidden = !p;
     if (!p) return;
-    const split = screen.notch && !below();
-    document.body.classList.toggle("below", below());
+    const split = screen.notch && !screen.menu;
+    document.body.classList.toggle("below", screen.menu);
     box.className = p.tone + (p.late ? " late" : "") + (split ? " split" : "");
     const a = el("span", "half");
     a.append(el("span", "tag", p.tag));
@@ -660,13 +660,9 @@
   }
 
   // The screen as the core sees it: the menu bar's height, and the notch in the page's points.
-  // `icons`: where the menu bar's first icon starts, when that is known.
-  const screen = { bar: 24, notch: null, icons: null };
-  // What the pill may take right of the middle (right of a notch) at its longest. Where the icons
-  // come nearer it goes right below the menu bar, whatever it says now, so it never jumps.
-  const ROOM = 200;
-  const ROOM_NOTCH = 270;
-  const below = () => screen.icons !== null && screen.icons < (screen.notch ? screen.notch.left + screen.notch.width + ROOM_NOTCH : window.innerWidth / 2 + ROOM);
+  // `menu`: whether the menu bar is on show. macOS does not tell where its icons are, so the pill
+  // goes right below it, and to the very top (split around a notch) over a full-screen window.
+  const screen = { bar: 24, notch: null, menu: true };
   let drawn = "";
 
   function render() {
