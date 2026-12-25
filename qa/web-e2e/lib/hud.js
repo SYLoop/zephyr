@@ -537,6 +537,27 @@ async function hudPass(browser, server, out) {
     eq("its keys are not taken", (await look()).told.some((t) => t.live), false);
     await shot("pill");
   });
+  // Advice of the app's own belongs to "where I was": before the start and near the end too.
+  const ADVICE = /Say it back|test it|First move|by hand|Pick one/;
+  for (const aids of [["breaks", "reqs"], ["place"]]) {
+    const has = aids.includes("place");
+    await on("code-real-before-" + aids[0], Object.assign({}, REAL, { minutes: 45, plan_at: Math.floor(Date.now() / 1000) + 600 }), { aids }, async () => {
+      let v = await tap();
+      eq("before the start", ADVICE.test(v.line.text), has);
+      if (!has) eq("what will show", v.line.text, "Starts in 10 min Will show: the time left breaks, requirements Tap when it starts");
+      v = await tap();
+      eq("it started", v.pill.text, /^Approved aids/);
+      v = await wait(35 * 60 + 5);
+      eq("ten minutes left", v.pill.text, has ? "Approved aids 10 min left · test it" : "Approved aids 10 min left");
+    }, false);
+  }
+  // An aid with nothing written for it is named, not another.
+  for (const [aids, want] of [[["breaks"], "Only breaks are on"], [["steps"], "Nothing written: my steps"], [["breaks", "reqs", "checks"], "Breaks on · empty: requirements +1"]]) {
+    await on("code-real-empty-" + aids.join("-"), { kind: "coding", play: "real", minutes: 45 }, { aids }, async () => {
+      const v = await tap();
+      eq("what is on", v.pill.text, "Approved aids " + want + " 45 min");
+    });
+  }
   const MARKS = { place: /Say it back|Pick one|Testing|by hand/, steps: /STEP|SAY/, reqs: /Requirements|Did you do this\?.*REQ/, reading: /Read it aloud|\[1, 1\] → 2/, checks: /LAST/, breaks: /break\?/ };
   for (const aid of Object.keys(MARKS)) {
     await on("code-real-" + aid, REAL, { aids: [aid] }, async () => {
@@ -545,7 +566,7 @@ async function hudPass(browser, server, out) {
       eq("no hint", /hint/i.test(all), false);
       eq("the label", (await look()).pill.text, /^Approved aids/);
       const v = await tap();
-      eq("a tap always answers", !!(v.line || v.card || /Only breaks are on/.test(v.pill.text)), true);
+      eq("a tap always answers", !!(v.line || v.card || /Only breaks are on|Nothing written|empty:/.test(v.pill.text)), true);
       await shot("after");
     });
   }

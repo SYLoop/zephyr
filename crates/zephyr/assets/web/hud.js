@@ -34,6 +34,8 @@
     Code: ["Smallest version", "that runs"],
     Test: ["Run the sample", "then one edge case"],
   };
+  // What was approved, in the pill's few words.
+  const AID = { place: "where I was", breaks: "breaks", steps: "my steps", reqs: "requirements", reading: "reading help", checks: "last checks" };
   const STAGE_NAME = { Read: "Reading", Test: "Testing" };
   const STAR = ["Situation", "Task", "Action", "Result"];
   // Kept in sight while the code is written, where the talking stops first; the owner's own
@@ -383,7 +385,7 @@
         once("late", rest > 0 && rest <= lateAt(m), () => {
           const start = minutes(rest) + " left";
           if (timeOnly(m)) return null; // the pill shows it already
-          if (isCode(m)) return start + " · test it";
+          if (isCode(m)) return start + (may(m, "place") ? " · test it" : ""); // advice is a part of "where I was"
           const ask = list(m).find((x, i) => x.must && !ui.at.seen.includes(i));
           ui.must = !!ask;
           return start + (ask ? " · ask " + cut(ask.name, 22).replace(/^ask /i, "") : "");
@@ -515,7 +517,10 @@
     // A test with no step to show: the list to check off, or a word on why nothing comes.
     function instead(m) {
       if (cardOf(m)) return show("card", "now");
-      say("Only breaks are on");
+      const empty = (m.aids || []).filter((a) => a !== "breaks").map((a) => AID[a]);
+      const breaks = (m.aids || []).includes("breaks");
+      if (!empty.length) return say("Only breaks are on");
+      say((breaks ? "Breaks on · empty: " : "Nothing written: ") + empty[0] + (empty.length > 1 ? " +" + (empty.length - 1) : ""));
     }
 
     // The lines before the start, in order: what it is for and what was left open last time, then
@@ -535,7 +540,7 @@
           ["Say this first", { cue: "“Hi" + (name ? " " + name : "") + "”", rest: "thanks for making time" }],
         ].map(([top, l], i, all) => Object.assign({ top, starts }, l, i === all.length - 1 ? { foot: tap } : {}));
       }
-      if (isCode(m)) return [timeOnly(m) ? { top: starts, cue: "Only the time left will show", rest: "", foot: tap } : { top: "First move", cue: STAGES.Read[0], rest: STAGES.Read[1], foot: tap }];
+      if (isCode(m)) return [timeOnly(m) ? { top: starts, cue: "Only the time left will show", rest: "", foot: tap } : !may(m, "place") ? { top: starts, cue: "Will show: the time left", rest: m.aids.map((a) => AID[a]).join(", "), foot: tap } : { top: "First move", cue: STAGES.Read[0], rest: STAGES.Read[1], foot: tap }];
       const names = list(m).filter((x) => x.story).map((x) => x.name);
       const blank = tagged(m, "if_blank")[0];
       return [
