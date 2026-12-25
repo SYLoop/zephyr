@@ -301,6 +301,8 @@ async function windowPass(newPage, out) {
       await shot("who");
       await click(page, "next");
       await fill("line-1", "How is the new team going?");
+      await page.locator(k("line-1")).press("Enter");
+      if (!(await page.locator(k("line-2")).evaluate((n) => n === document.activeElement))) failures.push(`${scheme}: Enter did not go to the next line`);
       await fill("line-2", "I still owe you my portfolio link, I will send it today");
       const big = await page.locator(".preview .zh-line .big").innerText();
       if (big !== "I still owe you my portfolio link") failures.push(`${scheme}: the preview shows "${big}"`);
@@ -319,7 +321,11 @@ async function windowPass(newPage, out) {
       await click(page, "new-interview");
       await fill("person", "Northwind");
       await click(page, "play-real");
+      // Ticking moves nothing: the next click lands where it was aimed.
+      const place = () => page.locator(k("aid-question")).boundingBox();
+      const before = await place();
       await page.locator(k("aid-breaks")).check();
+      if (JSON.stringify(await place()) !== JSON.stringify(before)) failures.push(`${scheme}: the list moved under the pointer`);
       await shot("aids");
       await click(page, "next");
       await fill("story-1-name", "Payment outage");
@@ -332,8 +338,8 @@ async function windowPass(newPage, out) {
       await shot("which-test");
       await click(page, "next");
       await fill("steps", "Read it twice");
-      const warn = await page.locator("#meeting .warn").innerText();
-      if (!/only the time left/.test(warn)) failures.push(`${scheme}: no word on the missing approval`);
+      const warn = await page.locator("#meeting .state").innerText();
+      if (warn !== "Will show: the time left. Nothing else.") failures.push(`${scheme}: no word on the missing approval`);
       if (await page.locator(".preview .zh-line, .preview .zh-card").count()) failures.push(`${scheme}: the preview shows a step nobody approved`);
       await shot("steps");
       await click(page, "start");

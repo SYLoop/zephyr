@@ -740,7 +740,9 @@ pub fn prefill(m: &Meeting) -> Wrap {
     }
     actions.truncate(ACTIONS_MAX);
     let draft = if m.kind == "chat" {
-        draft(m.person.trim(), &actions, english(&m.lang))
+        // The name alone: how the owner knows them is a note of their own.
+        let name = m.person.split(" · ").next().unwrap_or_default().trim();
+        draft(name, &actions, english(&m.lang))
     } else {
         Draft::default()
     };
@@ -2143,7 +2145,7 @@ mod tests {
     fn an_english_meeting_is_wrapped_up_in_english_from_the_call_clock() {
         let mut m = Meeting::new("chat", 0);
         assert_eq!(m.lang, "en", "English by default");
-        m.person = "Kim".into();
+        m.person = "Kim · ex-teammate".into();
         m.started = Some(0);
         m.call_at = Some(300);
         m.cards = vec![card("Topic", "")];

@@ -30,7 +30,7 @@
   const STAGES = {
     Read: ["Say it back", "in one sentence, out loud"],
     Example: ["One example by hand", "before any code"],
-    Plan: ["Pick one way", "then type"],
+    Plan: ["Pick one way", "in 3 minutes, then type"],
     Code: ["Smallest version", "that runs"],
     Test: ["Run the sample", "then one edge case"],
   };
@@ -72,7 +72,7 @@
   }
 
   // A card in two or three words: its name, the words chosen, else its first clause.
-  const nameOf = (card) => clean(card.name || card.kw || card.text.split(/[:.,;?!/]/)[0]).trim();
+  const nameOf = (card) => clean(card.name || card.kw || card.text.split(/[:.,;?!/]/)[0]).trim().replace(/[.,;:!]+$/, "");
 
   function el(name, cls, text) {
     const node = document.createElement(name);
@@ -83,7 +83,8 @@
 
   // `options`: `rpc(method, params)` asks the daemon (none: a preview, which changes only its own
   // copy); `core(message)` tells the desktop app something; `meeting` is drawn from the start;
-  // `keep`: the place is kept on this device; `numbers`: the keys 1 to 9 reach this page; `rows`:
+  // `keep`: the place is kept on this device; `numbers`: the keys 1 to 9 reach this page; `find`:
+  // looks for a live meeting now; `rows`:
   // how much of a chat's list shows at once.
   function ZephyrHud(box, options) {
     const o = Object.assign({ core: () => null, keep: false, numbers: true, types: true, rows: 5 }, options);
@@ -205,7 +206,7 @@
     function track(m) {
       if (timeOnly(m)) return [];
       const place = may(m, "place");
-      const stage = (st) => ({ stage: st, name: STAGE_NAME[st] || st, top: STAGE_NAME[st] || st, beats: [{ cue: STAGES[st][0], rest: STAGES[st][1] }] });
+      const stage = (st) => ({ stage: st, name: STAGE_NAME[st] || st, top: (STAGE_NAME[st] || st) + " · tip", beats: [{ cue: STAGES[st][0], rest: STAGES[st][1] }] });
       const read = sentences(m);
       const own = steps(m);
       const ex = example(m);
@@ -453,7 +454,7 @@
       at.help = 0;
       if (ui.what === "req") return yes(m);
       const all = list(m);
-      if (!all.length) return isCode(m) ? null : say("No lines · write some in Zephyr");
+      if (!all.length) return isCode(m) ? instead(m) : say("No lines · write some in Zephyr");
       const talk = !isCode(m);
       if (ui.kept && talk) {
         if (ui.open !== "card" || ui.what !== "now") return show("card", "now");
@@ -510,6 +511,12 @@
       show("line", "now");
     }
 
+    // A test with no step to show: the list to check off, or a word on why nothing comes.
+    function instead(m) {
+      if (cardOf(m)) return show("card", "now");
+      say("Only breaks are on");
+    }
+
     // The lines before the start, in order: what it is for and what was left open last time, then
     // the first words of a chat; an interview's stories and the line for a blank mind; the first
     // move of a test.
@@ -541,7 +548,11 @@
     async function start() {
       const m = ui.soon;
       if (ui.out) return o.core({ open: "signin" });
-      if (!m) return o.core({ open: "app" });
+      if (!m) {
+        // One may have begun since the last look: then this is its first tap.
+        if (o.find) await o.find();
+        return ui.m ? tap() : ui.soon ? start() : o.core({ open: "app" });
+      }
       const all = before(m);
       const up = ui.open === "line" && ui.what === "pre";
       if (!up) ui.pre = m.plan_at <= now() + 30 ? all.length - 1 : 0;
@@ -572,7 +583,7 @@
       }
       if (!ladder(m)) {
         if (practice(m)) return say(m.assist ? "Paste the problem in Zephyr first" : "Hints are off");
-        return list(m).length ? show("line", "now") : null; // approved aids: where you were, never a hint
+        return list(m).length ? show("line", "now") : instead(m); // approved aids: where you were, never a hint
       }
       if (await syntax(m)) return;
       const at = ui.at;
@@ -674,6 +685,7 @@
     async function mark(text) {
       const m = ui.m;
       if (!m || timeOnly(m)) return;
+      if (isCode(m) && !may(m, "place")) return say("Marks are not approved");
       ui.field = false;
       try {
         // On a call the mark remembers what was on: the wrap-up names it.
@@ -744,10 +756,10 @@
     function onward(m) {
       const { all, next } = unchecked(m);
       if (next) return show("line", "req");
-      const open = all.filter((x) => !x.done).length;
+      const open = all.filter((x) => !x.done);
       ui.kept = false;
       close();
-      say(open ? open + " not done yet" : "All checked");
+      say(open.length ? "Not yet: " + cut(open[0].text, 22) + (open.length > 1 ? " +" + (open.length - 1) : "") : "All checked");
     }
 
     async function tickOff(m, x, on) {
@@ -876,7 +888,7 @@
 
     const clockText = (m) => {
       const r = left(m);
-      return r <= 0 ? "+" + Math.floor(-r / 60) + " min" : r > 930 ? Math.round(r / 300) * 5 + " min" : minutes(r);
+      return r <= 0 ? "+" + Math.floor(-r / 60) + " min" : minutes(r);
     };
 
     function mode(m) {
@@ -898,8 +910,7 @@
       const only = timeOnly(m);
       if (only) return { only, min, bar, say: r <= lateAt(m), mode: ui.offline ? "Offline" : "" };
       const item = here(m);
-      const choosing = item && item.stage === "Plan" ? PICK - (now() - ui.at.since) : 0;
-      const cue = ui.notice ? ui.notice.text : choosing > 0 ? "Pick one: " + Math.ceil(choosing / 60) + " min" : item ? cut(item.name, 17) : "";
+      const cue = ui.notice ? ui.notice.text : item ? cut(item.name, 17) : "";
       return { mode: mode(m), ai: practice(m), wide: m.play !== null && m.play !== undefined && mode(m) !== "Notes", cue, say: !!ui.notice, min: ui.notice && /min left/.test(cue) ? "" : min, bar };
     }
     const startsIn = (m) => (m.plan_at > now() + 30 ? "Starts in " + minutes(m.plan_at - now()) : "Starts now");
@@ -909,7 +920,7 @@
         const { all, next } = unchecked(m);
         if (!next) return null;
         const l = split(next.text);
-        return { top: "Did you do this? " + (all.indexOf(next) + 1) + " of " + all.length, cue: l.cue, rest: l.rest, foot: "Tap: yes · ⌥⇧/: not yet" };
+        return { top: "Did you do this? " + (all.indexOf(next) + 1) + " of " + all.length, cue: l.cue, rest: l.rest, foot: "⌥⇧Space: yes · ⌥⇧/: not yet" };
       }
       if (ui.what !== "now") return ui.say;
       const item = m && here(m);
@@ -1171,7 +1182,7 @@
   // browser, as in the tests, there is no app, and every key is the page's own.
   const app = window.zephyrHud;
   const core = (message) => app && app.tell && app.tell(message);
-  const hud = ZephyrHud(page, { rpc, core, keep: true, numbers: !app || !!app.types, types: !app || !!app.types });
+  const hud = ZephyrHud(page, { rpc, core, find: read, keep: true, numbers: !app || !!app.types, types: !app || !!app.types });
   const { ui } = hud;
 
   function rpc(method, params) {

@@ -335,6 +335,13 @@ window.ZephyrMeetings = (shell) => {
     }
   }
 
+  // What will show in a real session, always in the same place: ticking a box moves nothing.
+  function approved(d) {
+    const names = AIDS[d.kind].filter(([id]) => d.aids.includes(id)).map((x) => x[1].toLowerCase());
+    const always = d.kind === "coding" ? "the time left" : "your stories, the time left";
+    return h("p", { class: "state" + (names.length ? "" : " warn"), role: "status" }, "Will show: " + [always, ...names].join(", ") + ". Nothing else.");
+  }
+
   // The overlay in a box of this page, on the meeting as it is written now.
   function look(m, more) {
     const box = h("div", {});
@@ -406,18 +413,18 @@ window.ZephyrMeetings = (shell) => {
       const aids = AIDS[c];
       return page(h("h1", {}, c === "chat" ? "Who is it, and what do you want?" : c === "interview" ? "Which interview?" : "Which test?"),
         h("div", { class: "box" },
-          c === "coding" ? null : field(c === "chat" ? "Name" : "Company", d.person, (v) => { d.person = v; }, { ph: c === "chat" ? "Dana" : "Northwind", k: "person", max: 50 }),
-          c === "chat" ? field("How you know them", d.role, (v) => { d.role = v; }, { ph: "ex-teammate", sub: "Optional", k: "role", max: 28 }) : null,
+          c === "coding" ? null : field(c === "chat" ? "Name" : "Company", d.person, (v) => { d.person = v; }, { ph: c === "chat" ? "e.g. Dana" : "e.g. Northwind", k: "person", max: 50 }),
+          c === "chat" ? field("How you know them", d.role, (v) => { d.role = v; }, { ph: "e.g. ex-teammate", sub: "Optional", k: "role", max: 28 }) : null,
           c !== "chat" ? h("div", { class: "lab" }, h("span", {}, "Practice or real"), seg(d.play, [["practice", "Practice"], ["real", "Real"]], "Practice or real", "play", (v) => { d.play = v; d.assist = v === "practice"; if (!d.timed) d.minutes = (v === "practice" && (problemOf(d) || {}).minutes) || 45; })) : null,
           c !== "chat" && !real ? check(d.assist, "assist", "AI hints on. They always say so on screen.", "", (on) => { d.assist = on; }) : null,
           real ? h("fieldset", { class: "aids" }, h("legend", {}, c === "coding" ? "What did the proctor approve?" : "What did the interviewer approve?"),
             h("p", { class: "sub" }, "Tick only what was approved. Anything else never shows."),
             aids.map(([id, name, sub]) => check(d.aids.includes(id), "aid-" + id, name, sub, (on) => { d.aids = d.aids.filter((a) => a !== id).concat(on ? [id] : []); })),
-            d.aids.length ? null : h("p", { class: "warn" }, c === "coding" ? "Nothing ticked: a real test shows only the time left." : "Nothing ticked: your own stories and the time left, and no more.")) : null,
+            approved(d)) : null,
           c === "coding" && !real ? h("label", {}, "Problem", h("select", { k: "problem", onchange: (e) => { pick(d, (built || []).find((p) => p.id === e.target.value)); draw(); } },
             built ? null : h("option", { value: "" }, "Loading…"),
             (built || []).map((p) => h("option", { value: p.id, selected: p.id === d.problem }, p.title)), h("option", { value: "", selected: d.problem === "" }, "My own problem"))) : null,
-          c === "chat" ? field("What do you want from this call?", d.goal, (v) => { d.goal = v; }, { ph: "Ask for a referral", sub: "Shown to you once more when 5 minutes are left", k: "goal" }) : null),
+          c === "chat" ? field("What do you want from this call?", d.goal, (v) => { d.goal = v; }, { ph: "e.g. Ask for a referral", sub: "Shown to you once more when 5 minutes are left", k: "goal" }) : null),
         h("div", { class: "box" },
           h("div", { class: "lab" }, h("label", { for: "zw-min" }, "How long, in minutes"), h("div", { class: "row" },
             h("input", { id: "zw-min", type: "number", min: 5, max: 240, inputmode: "numeric", value: d.minutes, k: "minutes", oninput: (e) => { d.timed = true; d.minutes = Math.max(5, Math.min(240, Math.round(+e.target.value) || 30)); } }),
@@ -425,7 +432,7 @@ window.ZephyrMeetings = (shell) => {
           h("label", {}, "When", h("span", { class: "sub" }, "Optional. The HUD says so 15 minutes before."), h("input", { type: "datetime-local", value: localTime(d.planAt), k: "plan-at", oninput: (e) => { d.planAt = e.target.value ? Math.floor(new Date(e.target.value).getTime() / 1000) || 0 : 0; } }))),
         more("More", "who",
           field("Title", d.title, (v) => { d.title = v; }, { ph: autoTitle(d), k: "title", max: 80, sub: "Only for your list" }),
-          c === "interview" ? field("Your goal", d.goal, (v) => { d.goal = v; }, { ph: "Get to the next round", k: "goal" }) : null,
+          c === "interview" ? field("Your goal", d.goal, (v) => { d.goal = v; }, { ph: "e.g. Get to the next round", k: "goal" }) : null,
           h("div", { class: "lab" }, h("span", {}, "Language of the call"), seg(d.lang, [["en", "English"], ["ko", "Korean"], ["mix", "Both"]], "Language of the call", "lang", (v) => { d.lang = v; if (c === "coding") problems(d); })),
           d.id ? drop() : null),
         foot([btn("Back", "back", () => leave("home"))], [btn("Start now", "start", () => start()), btn(c === "chat" ? "Write my lines" : c === "interview" ? "Add my stories" : "Add my steps", "next", () => leave("lines"), "go")]));
@@ -448,31 +455,33 @@ window.ZephyrMeetings = (shell) => {
       let rest;
       if (c === "chat") {
         body.append(h("p", { class: "sub" }, "One line for each thing you want to say. Or paste your whole slip into the first line: it is cut into lines for you."));
-        d.lines.forEach((l, i) => body.append(lineRow(d, l, i, show)));
+        // The words of the line being written are chosen below them all, so no line moves while typing.
+        const chips = h("div", { class: "row words" });
+        d.lines.forEach((l, i) => body.append(lineRow(d, l, i, show, chips)));
+        words(d.lines[meet.row] || d.lines[0], chips, show);
         if (d.lines.length < MAX_LINES) body.append(h("div", {}, btn("Add a line", "more", () => { d.lines.push({ text: "" }); draw(); focus("line-" + d.lines.length); })));
-        if (d.goal.trim()) body.append(h("p", { class: "sub" }, "Your goal is already the last line: “" + d.goal.trim() + "”"));
+        body.append(chips);
+        if (d.goal.trim()) body.append(h("p", { class: "sub" }, "Your goal comes after these: “" + d.goal.trim() + "”"));
         rest = more("More to have ready", "lines",
-          extra("close", "How I will end", { ph: "I will send the link today. Thank you.", sub: "Comes last, and first when you ask for words in the last 5 minutes" }),
-          extra("they_ask", "If they ask", { area: 2, ph: "Why are you leaving? I want to build again", sub: "One on each line, with your short answer" }),
-          extra("promise", "What I promised them before", { area: 2, ph: "Send the portfolio link", sub: "One on each line. Shown before the call, and a to-do after it" }));
+          extra("close", "How I will end", { ph: "e.g. I will send the link today. Thank you.", sub: "Comes last, and first when you ask for words in the last 5 minutes" }),
+          extra("they_ask", "If they ask", { area: 2, ph: "e.g. Why are you leaving? I want to build again", sub: "One on each line, with your short answer" }),
+          extra("promise", "What I promised them before", { area: 2, ph: "e.g. Send the portfolio link", sub: "One on each line. Shown before the call, and a to-do after it" }));
       } else if (c === "interview") {
         d.stories.forEach((s, i) => body.append(storyRow(s, i, show)));
         if (d.stories.length < MAX_LINES) body.append(h("div", {}, btn("Add a story", "more", () => { d.stories.push({ name: "", fits: "", b: ["", "", ""] }); draw(); focus("story-" + d.stories.length + "-name"); })));
-        body.append(extra("my_q", "Questions I will ask them", { area: 2, ph: "What are the first 90 days like?", sub: "One on each line. The first one comes up when 5 minutes are left." }));
+        body.append(extra("my_q", "Questions I will ask them", { area: 2, ph: "e.g. What are the first 90 days like?", sub: "One on each line. The first one comes up when 5 minutes are left." }));
         rest = more("More to have ready", "lines",
-          extra("if_blank", "If I go blank, I say", { ph: "Let me think for a second." }),
-          extra("they_ask", "If they ask", { area: 2, ph: "Why us? The team ships every week", sub: "One on each line, with your short answer" }));
+          extra("if_blank", "If I go blank, I say", { ph: "e.g. Let me think for a second." }),
+          extra("they_ask", "If they ask", { area: 2, ph: "e.g. Why us? The team ships every week", sub: "One on each line, with your short answer" }));
       } else {
-        if (d.play === "real" || !d.problem) body.append(field(d.play === "real" ? "Requirements" : "The problem", d.reqs, (v) => { d.reqs = v; }, { area: 4, ph: "Paste the lines you must meet, one on each line", sub: d.play === "real" ? "You can also paste them after the test starts" : "The hints are made from these lines", k: "reqs", max: MAX_REQS * 202, then: show }));
-        body.append(field("My steps", d.steps, (v) => { d.steps = v; }, { area: 4, ph: "Read it twice\nOne example by hand\nWrite the loop first", sub: "One on each line, in order", k: "steps", max: 2400, then: show }));
+        if (d.play === "real" || !d.problem) body.append(field(d.play === "real" ? "Requirements" : "The problem", d.reqs, (v) => { d.reqs = v; }, { area: 4, ph: "Paste the lines you must meet, one on each line", sub: d.play !== "real" ? "The hints are made from these lines" : d.aids.includes("reqs") || d.aids.includes("reading") ? "You can also paste them after the test starts" : "Not approved, so these will not show", k: "reqs", max: MAX_REQS * 202, then: show }));
+        body.append(field("My steps", d.steps, (v) => { d.steps = v; }, { area: 4, ph: "e.g. Read it twice\nOne example by hand\nWrite the loop first", sub: d.play === "real" && !d.aids.includes("steps") ? "Not approved, so these will not show" : "One on each line, in order", k: "steps", max: 2400, then: show }));
         if (d.play === "real") {
-          const off = [["reqs", d.reqs.trim(), "Requirements"], ["steps", d.steps.trim(), "My own steps"]].filter(([id, text]) => text && !d.aids.includes(id)).map((x) => x[2]);
-          if (!d.aids.length) body.append(h("p", { class: "warn" }, "Without approval, a real test shows only the time left."));
-          else if (off.length) body.append(h("p", { class: "warn" }, "Not approved yet, so not shown: " + off.join(" and ") + ". Tick it on the screen before this one."));
+          body.append(approved(d));
         }
         rest = more("More to have ready", "lines",
-          extra("say", "What I say while I code", { ph: "I'm trying … because …" }),
-          extra("check", "Before I hand in", { area: 3, ph: "Sample run\nEmpty input\nPrints removed", sub: "One on each line" }));
+          extra("say", "What I say while I code", { ph: "e.g. I'm trying … because …" }),
+          extra("check", "Before I hand in", { area: 3, ph: "e.g. Sample run\nEmpty input\nPrints removed", sub: "One on each line" }));
       }
       setTimeout(() => { if (pv.isConnected) show(); }, 0);
       return page(h("h1", {}, c === "chat" ? "What will you say?" : c === "interview" ? "Your stories" : "Your steps"), pv, body, rest,
@@ -488,14 +497,20 @@ window.ZephyrMeetings = (shell) => {
         return h("div", { class: "row" }, h("button", { type: "button", k: "key-" + name, onpointerdown: (e) => { e.preventDefault(); hud.key(name, true); }, onpointerup: up, onpointerleave: up,
           onkeydown: (e) => { if ((e.key === " " || e.key === "Enter") && !e.repeat) { e.preventDefault(); hud.key(name, true); } }, onkeyup: (e) => { if (e.key === " " || e.key === "Enter") up(); } }, label), h("span", { class: "sub" }, sub));
       };
-      const real = d.kind === "coding" && d.play === "real";
+      // Of a real test only the keys that do something with what was approved.
+      const code = d.kind === "coding";
+      const real = code && d.play === "real";
+      const may = (...ids) => !real || ids.some((id) => d.aids.includes(id));
+      const along = may("place", "steps", "reading");
+      const list = may("reqs", "checks");
       return page(h("h1", {}, "Try it for 20 seconds"), pv,
-        h("div", { class: "box" }, real && !d.aids.length ? h("p", { class: "warn" }, "Nothing was approved, so these keys show nothing in this test.") : null,
-          key("⌥⇧ Space", "space", "Tap: your next line. Hold: everything."),
-          key("⌥⇧ /", "help", d.kind === "coding" ? (d.play === "practice" ? "Stuck? One tap, one hint." : "Lost? One tap shows where you were.") : "Blank? One tap gives you words to say."),
-          more("The other three keys", "keys",
-            d.kind === "coding" ? key("⌥⇧ G", "pin", "Goes through the requirements, one at a time.") : key("⌥⇧ G", "pin", "Keeps the whole list open."),
-            key("⌥⇧ M", "mark", d.kind === "coding" ? "Marks this moment." : "Marks this moment. Hold: type what they asked."),
+        h("div", { class: "box" }, real && !d.aids.length ? h("p", { class: "warn" }, "Nothing was approved, so no key shows anything in this test: only the time left.") : null,
+          along || list ? key("⌥⇧ Space", "space", along ? "Tap: your next line. Hold: everything." : "Shows your list.") : null,
+          along ? key("⌥⇧ /", "help", code ? (real ? "Lost? One tap shows where you were." : "Stuck? One tap, one hint.") : "Blank? One tap gives you words to say.") : null,
+          real && list ? key("⌥⇧ G", "pin", "Asks you each one: did you do this?") : null,
+          more("The other keys", "keys",
+            real ? null : code ? key("⌥⇧ G", "pin", "Goes through the requirements, one at a time.") : key("⌥⇧ G", "pin", "Keeps the whole list open."),
+            !may("place") ? null : key("⌥⇧ M", "mark", code ? "Marks this moment." : "Marks this moment. Hold: type what they asked."),
             key("⌥⇧ H", "hide", "Hides everything, or shows it again."))),
         foot([btn("Back", "back", () => go("lines"))], [btn("Start", "start", () => start(), "go")]));
     },
@@ -522,14 +537,14 @@ window.ZephyrMeetings = (shell) => {
         !code && (!real || m.aids.includes("question")) ? h("div", { class: "box" }, h("form", { onsubmit: (e) => { e.preventDefault(); note(e.target.elements.asked); } }, h("label", {}, "What did they ask?", h("span", { class: "sub" }, "Two or three words. They stay over your answer."), h("div", { class: "row" }, h("input", { name: "asked", type: "text", class: "grow", k: "asked", maxlength: 200, placeholder: "part 1 / part 2", autocomplete: "off" }), h("button", { type: "submit", k: "asked-go" }, "Show it"))))) : null,
         code && !(m.problem && m.problem.id) && (practice || m.aids.includes("reqs") || m.aids.includes("reading")) ? h("div", { class: "box" }, field("Requirements", meet.reqs === null ? (m.reqs_custom || []).join("\n") : meet.reqs, (v) => { meet.reqs = v; }, { area: 4, ph: "Paste the lines you must meet, one on each line", k: "reqs", max: MAX_REQS * 202 }), h("div", {}, btn("Save them", "reqs-save", saveReqs))) : null,
         code && reqs.length && (practice || m.aids.includes("reqs")) ? h("div", { class: "box" }, h("h2", {}, "Done so far: " + done.length + " of " + reqs.length), reqs.map((r, i) => check(done.includes(i), "req-" + i, r, "", (on) => set({ req: { index: i, on } }, "Not saved.")))) : null,
-        code && practice && m.assist ? h("div", { class: "box" }, field("Paste an error", meet.error, (v) => { meet.error = v; }, { area: 3, ph: "IndexError: list index out of range", sub: "AI says it in plain words, here and on the HUD", k: "error", max: 4000 }),
+        code && practice && m.assist ? h("div", { class: "box" }, field("Paste an error", meet.error, (v) => { meet.error = v; }, { area: 3, ph: "e.g. IndexError: list index out of range", sub: "AI says it in plain words, here and on the HUD", k: "error", max: 4000 }),
           m.error ? h("p", { role: "status" }, h("span", { class: "ai" }, "AI"), " " + m.error.pre + m.error.kw + m.error.post) : null, h("div", {}, btn(meet.asking ? "One moment…" : "Say it in plain words", "error-go", askError, null, { disabled: meet.asking }))) : null,
         more(real ? "What was approved, and the clock" : practice ? "Hints and the clock" : "The clock", "live",
           real ? AIDS[m.kind].map(([id, name, sub]) => check(m.aids.includes(id), "aid-" + id, name, sub, (on) => set({ aids: m.aids.filter((a) => a !== id).concat(on ? [id] : []) }, "Not changed."))) : null,
           practice ? check(m.assist, "assist", "AI hints on. They always say so on screen.", "", (on) => set({ assist: on }, "Not changed.")) : null,
           h("div", {}, btn("Start the clock again from 0", "clock", () => set({ call_start: true }, "The clock did not change.").then(() => toast("The clock starts now."))))),
       ];
-      const end = meet.ask === "end" ? h("div", { class: "row", role: "group", "aria-label": "Confirm the end" }, h("span", {}, "Is the call over?"), btn("Not yet", "end-no", () => { meet.ask = null; draw(); }), btn("Yes, it ended", "end-yes", finish, "go")) : btn(code ? "End the test" : "End the call", "end", () => { meet.ask = "end"; draw(); });
+      const end = meet.ask === "end" ? h("div", { class: "row", role: "group", "aria-label": "Confirm the end" }, h("span", {}, code ? "Is the test over?" : "Is the call over?"), btn("Not yet", "end-no", () => { meet.ask = null; draw(); }), btn("Yes, it ended", "end-yes", finish, "go")) : btn(code ? "End the test" : "End the call", "end", () => { meet.ask = "end"; draw(); });
       if (meet.phone) return remote(m, only, tools, end);
       return page(h("div", {}, h("p", { class: "sub" }, "On now"), h("h1", {}, nameOf(m))), h("p", { class: "sub" }, only ? "Your HUD shows the time left and nothing else." : "Your lines are on the HUD, over the call. You do not need this window until the end."), only ? null : tools.slice(0, 4), tools[4], foot([], [end]));
     },
@@ -545,10 +560,10 @@ window.ZephyrMeetings = (shell) => {
         const said = marks.slice(0, 3).map((n) => { const c = m.cards[n.card]; const min = Math.max(0, Math.floor((n.at - (m.call_at || m.started)) / 60)); return (c ? "“" + (c.name || c.kw || split(c.text).cue) + "”" : "a moment") + ", " + min + " min in"; });
         return page(h("h1", {}, "What did you promise" + (who ? " " + who : "") + "?"), said.length ? h("p", { class: "sub" }, "You marked " + said.join(" and ") + ".") : null,
           h("div", { class: "box" }, w.actions.map((a, i) => h("div", { class: "row promise" },
-            h("input", { type: "text", class: "grow", value: a.text, placeholder: i ? "Anything else" : "Send my portfolio link", "aria-label": "Promise " + (i + 1), k: "promise-" + (i + 1), maxlength: 500, autocomplete: "off", oninput: (e) => { a.text = e.target.value; soon(); } }),
+            h("input", { type: "text", class: "grow", value: a.text, placeholder: i ? "Anything else" : "e.g. Send my portfolio link", "aria-label": "Promise " + (i + 1), k: "promise-" + (i + 1), maxlength: 500, autocomplete: "off", oninput: (e) => { a.text = e.target.value; soon(); } }),
             seg(a.due, [["Today", "Today"], ["Tomorrow", "Tomorrow"], [late, late]], "When, promise " + (i + 1), "due" + (i + 1), (v) => { a.due = a.due === v ? "" : v; soon(); }))),
           w.actions.length < 3 ? h("div", {}, btn("Add another", "more", () => { w.actions.push({ text: "", due: "", on: true }); draw(); focus("promise-" + w.actions.length); })) : null),
-          h("div", { class: "box" }, field((who || "They") + " promised me", w.theirs, (v) => { w.theirs = v; soon(); }, { ph: "An introduction to someone", sub: "Optional. You will see it before your next call with them.", k: "theirs", max: 500 })),
+          h("div", { class: "box" }, field((who || "They") + " promised me", w.theirs, (v) => { w.theirs = v; soon(); }, { ph: "e.g. An introduction to someone", sub: "Optional. You will see it before your next call with them.", k: "theirs", max: 500 })),
           notesOf(m, w), saved(),
           foot([btn("Finish later", "later", () => later(false))], [btn("Next: a short thank-you", "next", toMail, "go")]));
       }
@@ -564,7 +579,7 @@ window.ZephyrMeetings = (shell) => {
       if (marks.length) facts.push(["Marked", String(marks.length)]);
       const chips = iv ? again(m).map((c) => [c.name || c.kw || split(c.text).cue, "Practice the " + (c.name || c.kw || split(c.text).cue) + " story again"]) : slow ? [[NEXT[slow.stage], NEXT[slow.stage]]] : [];
       return page(h("h1", {}, "Done. One line, then stop."),
-        h("div", { class: "box" }, field("One thing to try next time", next.text, (v) => { next.text = v; soon(); }, { ph: iv ? "Tell the outage story in half the time" : "Test the empty input first", k: "next-one", max: 500 }),
+        h("div", { class: "box" }, field("One thing to try next time", next.text, (v) => { next.text = v; soon(); }, { ph: iv ? "e.g. Tell the outage story in half the time" : "e.g. Test the empty input first", k: "next-one", max: 500 }),
           chips.length ? h("div", { class: "row" }, chips.map(([label, text], i) => btn(label, "again-" + i, () => { next.text = text; soon(); draw(); }, null, { "aria-pressed": String(next.text === text) }))) : null),
         h("div", { class: "list" }, facts.map(([k, v]) => h("div", { class: "item fact" }, h("div", { class: "sub" }, k), h("b", {}, v)))),
         notesOf(m, w), saved(),
@@ -591,11 +606,20 @@ window.ZephyrMeetings = (shell) => {
     },
   };
 
-  function lineRow(d, l, i, show) {
-    const chips = h("div", { class: "row words" });
-    const input = h("input", { type: "text", value: l.text, "aria-label": "Line " + (i + 1), k: "line-" + (i + 1), maxlength: 200, autocomplete: "off",
-      placeholder: ["How is the new team going?", "I have five years in payments", "Who else should I talk to?"][i] || "Another line",
-      onfocus: () => { meet.row = i; show(); },
+  function lineRow(d, l, i, show, chips) {
+    return h("input", { type: "text", value: l.text, "aria-label": "Line " + (i + 1), k: "line-" + (i + 1), maxlength: 200, autocomplete: "off",
+      placeholder: ["e.g. How is the new team going?", "e.g. I have five years in payments", "e.g. Who else should I talk to?"][i] || "Another line",
+      onfocus: () => { meet.row = i; words(l, chips, show); show(); },
+      onkeydown: (e) => {
+        // Enter is the next line, and a new one after the last.
+        if (e.key !== "Enter" || e.isComposing) return;
+        e.preventDefault();
+        if (i === d.lines.length - 1 && l.text.trim() && d.lines.length < MAX_LINES) {
+          d.lines.push({ text: "" });
+          draw();
+        }
+        focus("line-" + (i + 2));
+      },
       onpaste: (e) => {
         const got = cutUp((e.clipboardData && e.clipboardData.getData("text")) || "");
         if (got.length < 2) return;
@@ -606,8 +630,6 @@ window.ZephyrMeetings = (shell) => {
         draw();
       },
       oninput: (e) => { l.text = e.target.value; meet.row = i; words(l, chips, show); show(); } });
-    words(l, chips, show);
-    return h("div", {}, input, chips);
   }
 
   // A long line's big words: the first ones, unless others are tapped. They stay next to each other,
@@ -620,7 +642,7 @@ window.ZephyrMeetings = (shell) => {
       return;
     }
     if (!l.choose) {
-      box.append(h("span", { class: "sub" }, l.kw && l.text.includes(l.kw) ? "“" + l.kw + "” shows big, the whole line small." : "The first words show big, the rest small."), btn("Choose other words", "choose", () => { l.choose = true; words(l, box, show); }, "link"));
+      box.append(h("span", { class: "sub" }, l.kw && l.text.includes(l.kw) ? "“" + l.kw + "” shows big, the whole line small." : "The first words of this line show big, the rest small."), btn("Choose other words", "choose", () => { l.choose = true; words(l, box, show); }, "link"));
       return;
     }
     const text = l.text.trim().replace(/\s+/g, " ");
@@ -644,12 +666,12 @@ window.ZephyrMeetings = (shell) => {
     const n = i + 1;
     const set = (k) => (e) => { s[k] = e.target.value; meet.row = i; show(); };
     const label = ["What happened, a few words", "What I did", "How it ended, the number first"];
-    const ph = ["Double charges at checkout", "Rolled back in 20 min", "3 days, 0 repeats"];
+    const ph = ["e.g. Double charges at checkout", "e.g. Rolled back in 20 min", "e.g. 3 days, 0 repeats"];
     const four = ["The situation", "My task", "What I did", "How it ended, the number first"];
     const of = s.b.length === 4 ? four : label;
     return h("div", { class: "story" },
-      h("div", { class: "row two" }, h("label", { class: "grow" }, "Story " + n, h("input", { type: "text", value: s.name, placeholder: "Payment outage", k: "story-" + n + "-name", maxlength: 60, autocomplete: "off", onfocus: () => { meet.row = i; show(); }, oninput: set("name") })),
-        h("label", { class: "grow" }, "Good for questions about", h("input", { type: "text", value: s.fits, placeholder: "failure, pressure", k: "story-" + n + "-fits", maxlength: 80, autocomplete: "off", oninput: set("fits") }))),
+      h("div", { class: "row two" }, h("label", { class: "grow" }, "Story " + n, h("input", { type: "text", value: s.name, placeholder: "e.g. Payment outage", k: "story-" + n + "-name", maxlength: 60, autocomplete: "off", onfocus: () => { meet.row = i; show(); }, oninput: set("name") })),
+        h("label", { class: "grow" }, "Good for questions about", h("input", { type: "text", value: s.fits, placeholder: "e.g. failure, pressure", k: "story-" + n + "-fits", maxlength: 80, autocomplete: "off", oninput: set("fits") }))),
       s.b.map((t, k) => h("label", {}, of[k] || "Part " + (k + 1), h("input", { type: "text", value: t, placeholder: ph[k], maxlength: s.b.length > 3 ? 200 : 64, k: "story-" + n + "-" + (k + 1), autocomplete: "off", onfocus: () => { meet.row = i; show(); }, oninput: (e) => { s.b[k] = e.target.value; meet.row = i; show(); } }))));
   }
 

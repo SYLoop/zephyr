@@ -48,7 +48,9 @@
 .zw legend { padding: 0; font-weight: 600; }
 .zw .aids .check { padding: 6px 0; }
 .zw .warn { color: var(--warn); font-weight: 600; font-size: 14px; }
-.zw .aids .warn { margin-top: 6px; }
+.zw .aids .state { margin-top: 6px; min-height: 42px; }
+.zw .state { font-weight: 600; font-size: 14px; color: var(--ink2); }
+.zw .state.warn { color: var(--warn); }
 .zw .kinds { margin-top: 8px; }
 .zw h1 + section .kinds { margin-top: 0; }
 .zw .preview { position: relative; border-radius: 14px; background: linear-gradient(160deg, #7d918b, #5e7079); min-height: 200px; overflow: hidden; }
@@ -70,8 +72,8 @@
 .zw .more summary::before { content: "+"; width: 20px; font-weight: 500; }
 .zw .more[open] summary::before { content: "−"; }
 .zw .more .in { display: flex; flex-direction: column; gap: 14px; padding: 4px 0 6px; }
-.zw .saved:empty { display: none; }
-.zw .ai { display: inline-block; font-size: 14px; line-height: 20px; font-weight: 650; color: #17132e; background: #c5bfff; border-radius: 6px; padding: 0 7px; }
+.zw .saved { min-height: 22px; }
+.zw .ai:not(.mode) { display: inline-block; font-size: 14px; line-height: 20px; font-weight: 650; color: #17132e; background: #c5bfff; border-radius: 6px; padding: 0 7px; }
 
 #zw-toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 3; max-width: calc(100vw - 32px); pointer-events: none; font: 550 15px/1.4 "Pretendard Variable", Pretendard, -apple-system, system-ui, sans-serif; }
 #zw-toast span { display: block; background: #1d1d1f; color: #fff; border-radius: 12px; padding: 11px 16px; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14), 0 6px 22px rgba(0, 0, 0, 0.3); }

@@ -224,7 +224,7 @@ async function hudPass(browser, server, out) {
     v = await press("help");
     eq("and how to end", v.line.text, "To end I'll send the link today. Thank you.");
     v = await press("mark");
-    eq("marked", v.pill.text, "Notes Marked 30 min");
+    eq("marked", v.pill.text, "Notes Marked 28 min");
     eq("a mark is a note without words", (await rpc("get", { id: m.id })).notes.map((n) => [n.text, n.card]), [["", 1]]);
     // The clock alone speaks, in the pill, for 20 seconds.
     v = await wait(23 * 60);
@@ -280,6 +280,16 @@ async function hudPass(browser, server, out) {
   eq("the stage on now", await page.locator(".zh-pill .cue").innerText(), "Testing");
   await page.close();
   await rpc("delete", { id: code.id });
+  // Started a moment ago, before the page looked again: the first tap finds it and shows its line.
+  page = await ctx.newPage();
+  await page.goto(server.origin + "/hud.html");
+  await page.waitForTimeout(500);
+  const quick = await rpc("save", { title: "quick", kind: "chat", person: "Lee", cards: [{ text: "Say hello" }] });
+  await rpc("start", { id: quick.id });
+  await page.evaluate(() => { for (const down of [true, false]) window.dispatchEvent(new CustomEvent("zephyr:key", { detail: { key: "space", down } })); });
+  await page.locator(".zh-line .big").waitFor({ timeout: 3000 }).catch(() => failures.push("quick: the first tap showed no line"));
+  await page.close();
+  await rpc("delete", { id: quick.id });
 
   const IV = [
     { text: "Double charges at checkout / Rolled back in 20 min, then found the bug / 3 days, 0 repeats", name: "Payment outage", fits: "failure, pressure" },
@@ -333,7 +343,7 @@ async function hudPass(browser, server, out) {
     v = await tap();
     eq("the question from the phone", v.line.text, "They asked: conflict with a team Two teams, one day");
     v = await wait(92);
-    eq("90 seconds into an answer", v.pill.text, "Practice 90 s on this 40 min");
+    eq("90 seconds into an answer", v.pill.text, "Practice 90 s on this 41 min");
     await shot("90s");
     v = await wait(36 * 60);
     eq("what to ask near the end", v.pill.text, /^Practice (5 min left · ask First 90 days|Release split \d+ min)$/);
@@ -390,7 +400,7 @@ async function hudPass(browser, server, out) {
 
   await on("code-practice", { kind: "coding", play: "practice", problem_id: "pair", minutes: 45 }, { assist: true }, async (m) => {
     let v = await tap();
-    eq("reading", v.line.text, "Reading Say it back in one sentence, out loud");
+    eq("reading", v.line.text, "Reading · tip Say it back in one sentence, out loud");
     eq("beside the code", v.line.x + v.line.w, 1424);
     v = await hold();
     eq("requirements", v.card.text, /^Requirements 0 of 5 1 Take a list/);
@@ -451,14 +461,14 @@ async function hudPass(browser, server, out) {
   const REQS = ["Take a list", "Return a count", "The list may be empty"];
   await on("code-check", { kind: "coding", play: "practice", reqs_custom: REQS, cards: [{ text: "Write the loop first" }, { text: "Two equal numbers", tag: "check" }] }, null, async (m) => {
     let v = await press("pin");
-    eq("the first one", v.line.text, "Did you do this? 1 of 3 Take a list Tap: yes · ⌥⇧/: not yet");
+    eq("the first one", v.line.text, "Did you do this? 1 of 3 Take a list ⌥⇧Space: yes · ⌥⇧/: not yet");
     await shot("one");
     v = await tap();
     eq("yes, next", v.line.text, /^Did you do this\? 2 of 3 Return a count/);
     v = await press("help");
     eq("not yet, next", v.line.text, /^Did you do this\? 3 of 3 The list may be empty/);
     v = await tap();
-    eq("what is left", [v.line, v.pill.text], [null, "Practice 1 not done yet 30 min"]);
+    eq("what is left", [v.line, v.pill.text], [null, "Practice Not yet: Return a count 30 min"]);
     eq("kept", (await rpc("get", { id: m.id })).reqs_done, [0, 2]);
     v = await press("pin");
     eq("only the open one comes again", v.line.text, /^Did you do this\? 2 of 3/);
@@ -506,6 +516,8 @@ async function hudPass(browser, server, out) {
       for (const [other, mark] of Object.entries(MARKS)) eq(`${other} with only ${aid} approved`, mark.test(all), other === aid);
       eq("no hint", /hint/i.test(all), false);
       eq("the label", (await look()).pill.text, /^Approved aids/);
+      const v = await tap();
+      eq("a tap always answers", !!(v.line || v.card || /Only breaks are on/.test(v.pill.text)), true);
       await shot("after");
     });
   }
@@ -548,19 +560,19 @@ async function hudPass(browser, server, out) {
   await on("code-read", { kind: "coding", play: "practice", problem_id: "pair", minutes: 45, cards: [{ text: "First I check the types, because …", tag: "say" }] }, null, async (m) => {
     let v = null;
     for (let i = 0; i < 9 && !(v && /Example/.test(v.pill.text)); i++) v = await tap();
-    eq("the example", v.line.text, "Example One example by hand before any code");
+    eq("the example", v.line.text, "Example · tip One example by hand before any code");
     v = await hold();
     eq("held in sight", v.card.text, "Example [2, 7, 11], goal 9 → [0, 1]");
     await release();
     v = await tap();
-    eq("three minutes to choose", v.pill.text, "Practice Pick one: 3 min 45 min");
+    eq("three minutes to choose", [v.pill.text, v.line.text], ["Practice Plan 45 min", "Plan · tip Pick one way in 3 minutes, then type"]);
     v = await wait(3 * 60 + 5);
     eq("and up", v.pill.text, /^Practice 3 min up · pick one/);
     await tap();
     v = await tap();
-    eq("my own sentence under the code", v.line.text, "Code Smallest version First I check the types, because …");
+    eq("my own sentence under the code", v.line.text, "Code · tip Smallest version First I check the types, because …");
     v = await tap();
-    eq("testing", v.line.text, "Testing Run the sample then one edge case");
+    eq("testing", v.line.text, "Testing · tip Run the sample then one edge case");
     // Told again by the next read, if the socket was away just then.
     for (let i = 0; i < 3; i++) await wait(11);
     const got = await rpc("get", { id: m.id });
