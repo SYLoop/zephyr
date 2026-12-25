@@ -713,7 +713,7 @@ window.ZephyrMeetings = (shell) => {
     const said = h("div", { class: "said", role: "status" });
     const buttons = h("div", { class: "buttons-big" });
     if (!meet.hud || meet.hud.ui.m === null || meet.hud.ui.m.id !== m.id || !meet.remote) {
-      meet.hud = window.ZephyrHud(h("div", {}), { rpc, keep: true, types: false, drawn: (s) => { meet.shown = s; if (meet.paint) meet.paint(); } });
+      meet.hud = window.ZephyrHud(h("div", {}), { rpc, keep: true, types: false, rows: 20, drawn: (s) => { meet.shown = s; if (meet.paint) meet.paint(); } });
       meet.remote = true;
     }
     const hud = meet.hud;
@@ -725,8 +725,8 @@ window.ZephyrMeetings = (shell) => {
       const rows = (list) => h("ol", {}, list.map((r) => h("li", { class: r.sub ? "sub" + (r.at ? " at" : "") : r.state }, r.n !== undefined && !r.sub ? btn(String(r.n), "row-" + r.n, async () => { if (!/^\d$/.test(String(r.n))) return; await hud.key(String(r.n), true); if (m.kind !== "coding") hud.release(); }) : null, h("span", {}, r.text, r.small ? h("small", {}, r.small) : null, r.fits ? h("small", {}, r.fits) : null))));
       said.replaceChildren(...[say, only ? h("div", { class: "big" }, pill.min + " left") : null,
         line ? [line.ai ? h("span", { class: "ai" }, line.ai) : line.top ? h("p", { class: "top" }, line.top) : null, h("div", { class: "big" }, line.cue), line.rest ? h("p", { class: "rest" }, line.rest) : null] : null,
-        card ? [card.ai ? h("span", { class: "ai" }, card.ai) : null, card.title ? h("p", { class: "top" }, card.title) : null, card.rows ? rows(card.rows) : null, card.code ? h("pre", {}, card.code) : null, card.under ? rows(card.under) : null, card.more ? h("p", { class: "top" }, card.more) : null] : null,
-        !line && !card && !only ? h("div", { class: "big quiet" }, pill.cue) : null].flat().filter(Boolean));
+        card ? [card.ai ? h("span", { class: "ai" }, card.ai) : null, card.title ? h("p", { class: "top" }, card.title) : null, card.rows ? rows(card.rows) : null, card.code ? h("pre", {}, card.code) : null, card.under ? [h("p", { class: "top" }, card.underTitle || "Not checked yet"), rows(card.under)] : null, card.more ? h("p", { class: "top" }, card.more) : null] : null,
+        !line && !card && !only ? h("div", { class: "big quiet" }, pill.cue) : null].flat(3).filter(Boolean));
       const req = hud.ui.what === "req";
       const held = !!hud.ui.held;
       const tap = async () => { if (hud.ui.held) hud.release(); else await hud.tap(); };

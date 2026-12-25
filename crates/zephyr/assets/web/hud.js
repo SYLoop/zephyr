@@ -49,15 +49,15 @@
   const wordsOf = (text) => clean(text).trim().split(/\s+/).filter(Boolean);
   const upper = (s) => (/^[a-z][^A-Z]/.test(s) ? s[0].toUpperCase() + s.slice(1) : s);
 
-  // A line as {cue, rest}: what is big and what is small. Up to nine words are big as they stand.
-  // Of a longer line the big ones are the words the owner chose (`kw`), else those before its first
+  // A line as {cue, rest}: what is big and what is small. The words the owner chose (`kw`) are big;
+  // without them up to nine words are big as they stand, and of a longer line those before its first
   // comma, else its first six.
   function split(text, kw) {
     const t = clean(text).trim();
     const w = wordsOf(t);
-    if (w.length <= 9) return { cue: t, rest: "" };
     const key = clean(kw).trim();
-    if (key && t.includes(key)) return { cue: upper(key.replace(/[.,;:!]+$/, "")), rest: t };
+    if (key && key !== t && t.includes(key)) return { cue: upper(key.replace(/[.,;:!]+$/, "")), rest: t };
+    if (w.length <= 9) return { cue: t, rest: "" };
     const at = w.findIndex((s, i) => i >= 2 && i <= 7 && /[,;:.!?]$/.test(s)) + 1;
     const k = at || 6;
     return { cue: w.slice(0, k).join(" ").replace(/[,;:]$/, "") + (at ? "" : "…"), rest: (at ? "" : "… ") + w.slice(k).join(" ") };
@@ -83,9 +83,10 @@
 
   // `options`: `rpc(method, params)` asks the daemon (none: a preview, which changes only its own
   // copy); `core(message)` tells the desktop app something; `meeting` is drawn from the start;
-  // `keep`: the place is kept on this device; `numbers`: the keys 1 to 9 reach this page.
+  // `keep`: the place is kept on this device; `numbers`: the keys 1 to 9 reach this page; `rows`:
+  // how much of a chat's list shows at once.
   function ZephyrHud(box, options) {
-    const o = Object.assign({ core: () => null, keep: false, numbers: true, types: true }, options);
+    const o = Object.assign({ core: () => null, keep: false, numbers: true, types: true, rows: 5 }, options);
     const ui = {
       m: null, // the live meeting
       soon: null, // the prep whose start is near
@@ -161,7 +162,7 @@
     // The steps of the code: the problem's own once that hint is open, else the ones the owner wrote.
     const hinted = (m) => ladder(m) && ui.at.rung >= 3 && !!ui.rungs[3];
     function steps(m) {
-      if (hinted(m)) return ui.rungs[3].steps.map((s) => split([s.pre, s.kw, s.post].join(""), s.kw));
+      if (hinted(m)) return ui.rungs[3].steps.map((s) => split([s.pre, s.kw, s.post].join("")));
       if (!may(m, "steps")) return [];
       return (m.cards || []).filter((c) => !["they_ask", "if_blank", "say", "check"].includes(c.tag)).map((c) => split(c.text, c.kw));
     }
@@ -207,16 +208,18 @@
       const stage = (st) => ({ stage: st, name: STAGE_NAME[st] || st, top: STAGE_NAME[st] || st, beats: [{ cue: STAGES[st][0], rest: STAGES[st][1] }] });
       const read = sentences(m);
       const own = steps(m);
+      const ex = example(m);
+      const last = may(m, "checks") ? checksOf(m) : [];
       const said = may(m, "steps") ? tagged(m, "say")[0] : null;
       const aloud = said ? clean(said.text) : real(m) ? "" : ALOUD; // in a real test only their own words
       const code = own.map((s, i) => ({ stage: "Code", i, name: "Step " + (i + 1) + " of " + own.length, beats: [{ cue: s.cue, rest: s.rest || aloud }] }));
       return [
         ...(place ? [stage("Read")] : []),
         ...read.map((t, i) => ({ stage: "Read", name: "Reading", top: "Read it aloud · " + (i + 1) + " of " + read.length, beats: [split(t)] })),
-        ...(place || example(m) ? [stage("Example")] : []),
+        ...(place ? [stage("Example")] : ex ? [Object.assign(stage("Example"), { top: "Example", beats: [split(ex[0] + " → " + ex[1])] })] : []),
         ...(place ? [stage("Plan")] : []),
         ...(code.length ? code : place ? [Object.assign(stage("Code"), { beats: [{ cue: STAGES.Code[0], rest: said ? clean(said.text) : STAGES.Code[1] }] })] : []),
-        ...(place || may(m, "checks") ? [stage("Test")] : []),
+        ...(place ? [stage("Test")] : last.length ? [{ stage: "Test", name: "Last checks", top: "Before you hand in", beats: [{ cue: last[0], rest: last.slice(1).join(" · ") }] }] : []),
       ];
     }
 
@@ -241,7 +244,7 @@
     // What is still to be checked: the requirements, and before handing in the checks too.
     const checksOf = (m) => {
       const own = tagged(m, "check").map((c) => clean(c.text));
-      return own.length ? own : CHECKS;
+      return own.length || real(m) ? own : CHECKS; // in a real test only their own list
     };
     const reqsOf = (m) => (may(m, "reqs") && m.problem && m.problem.reqs ? m.problem.reqs : []);
     function unchecked(m) {
@@ -330,7 +333,7 @@
       if (m.error && m.error.at !== ui.at.error) {
         ui.at.error = m.error.at;
         keep();
-        show("line", "say", Object.assign({ ai: "AI · your error" }, split([m.error.pre, m.error.kw, m.error.post].join(""), m.error.kw)));
+        show("line", "say", Object.assign({ ai: "AI · your error" }, split([m.error.pre, m.error.kw, m.error.post].join(""))));
       }
       // The card another device moved to is the one on now here too.
       if (!isCode(m) && ui.at.cur !== m.cur) {
@@ -578,7 +581,7 @@
       else if (got.rung < 3 && at.s < first(m, "Plan")) go(m, first(m, "Plan"));
       keep();
       const ai = aiTag(got, 5);
-      if (got.rung === 1) return show("line", "say", Object.assign({ ai }, split([got.pre, got.kw, got.post].join(""), got.kw)));
+      if (got.rung === 1) return show("line", "say", Object.assign({ ai }, split([got.pre, got.kw, got.post].join(""))));
       if (got.rung === 2) return show("card", "rung", { ai, title: "Two ways", rows: got.methods.map((w, i) => ({ text: w.name, small: [w.cost, w.why].filter(Boolean).join(" · "), state: i ? "" : "on" })) });
       if (got.rung === 3) return show("line", "now");
       show("card", "rung", got.rung === 4 ? { ai, title: "Fill the blanks", code: got.code, foot: "Hold ⌥⇧/ to see the answer" } : { ai, title: "Answer", code: got.code });
@@ -605,7 +608,7 @@
         const got = await rung(m, Math.min(3, n - 1));
         if (!got) return;
         at.help = Math.min(n, 4);
-        return show("line", "say", Object.assign({ ai: aiTag(got, 3) }, split([got.pre, got.kw, got.post].join(""), got.kw)));
+        return show("line", "say", Object.assign({ ai: aiTag(got, 3) }, split([got.pre, got.kw, got.post].join(""))));
       }
       at.help = n;
       show("line", "say", said[(n - 1) % said.length]);
@@ -721,7 +724,7 @@
     async function yes(m) {
       const { next } = unchecked(m);
       if (next) await tickOff(m, next, true);
-      onward(m);
+      onward(ui.m || m); // as the daemon has it now
     }
     function notYet(m) {
       const { next } = unchecked(m);
@@ -943,9 +946,9 @@
         const asked = question(m);
         const title = asked ? "They asked: " + asked.join(" + ") : null;
         if (m.kind === "chat") {
-          // At most five rows, the one on now in view, opened to the whole sentence.
-          const from = Math.max(0, Math.min(all.length - 5, at.s - 2));
-          const rows = all.slice(from, from + 5).map((x, k) => ({ n: from + k + 1, text: x.name, state: state(from + k), small: from + k === at.s ? x.beats[0].rest || (x.beats[0].cue === x.name ? "" : x.beats[0].cue) : "" }));
+          // A few rows at a time, the one on now in view, opened to the whole sentence.
+          const from = Math.max(0, Math.min(all.length - o.rows, at.s - 2));
+          const rows = all.slice(from, from + o.rows).map((x, k) => ({ n: from + k + 1, text: x.name, state: state(from + k), small: from + k === at.s ? x.beats[0].rest || (x.beats[0].cue === x.name ? "" : x.beats[0].cue) : "" }));
           return { title, rows, foot: (marks ? "Marked " + marks + " · " : "") + (ui.kept ? G + " closes" : "⌥⇧/ moves down · " + G + " keeps this open") };
         }
         const telling = ui.moved || at.b > 0 || at.check;
@@ -966,7 +969,7 @@
       const own = steps(m);
       const byNumber = o.numbers ? "Its number checks it off" : G + " goes through them one by one";
       const ticked = (list) => list.map((x, i) => ({ n: x.done ? "✓" : o.numbers ? i + 1 : "○", text: x.text, state: x.done ? "seen" : "" }));
-      if (st === "Test" && may(m, "checks")) {
+      if (st === "Test" && may(m, "checks") && checksOf(m).length) {
         const checks = unchecked(m).all.filter((x) => x.check);
         return Object.assign({ title: "Before you hand in", rows: ticked(checks), ticks: checks, foot: byNumber }, openReqs(reqs));
       }
@@ -975,7 +978,7 @@
         return Object.assign({ ai: hinted(m) ? aiTag(ui.rungs[3], 5) : null, title: hinted(m) ? "All the steps" : "My steps", rows }, openReqs(reqs));
       }
       if (!reqs.length) return own.length ? { title: "My steps", rows: own.map((s, i) => ({ n: i + 1, text: s.cue, state: "" })) } : null;
-      return { title: "Requirements " + reqs.filter((x) => x.done).length + " of " + reqs.length, rows: ticked(reqs), ticks: reqs, foot: byNumber };
+      return { title: "Requirements " + reqs.filter((x) => x.done).length + " of " + reqs.length, rows: ticked(reqs), ticks: reqs, foot: byNumber, underTitle: "My steps", under: own.length ? own.map((s) => ({ n: "·", text: s.cue, state: "" })) : null };
     }
 
     // The requirements not checked off yet, by name: two at most, then how many more.
@@ -1033,6 +1036,7 @@
         f.placeholder = "What did they ask? part 1 / part 2";
         f.setAttribute("aria-label", "What did they ask?");
         f.maxLength = 200;
+        for (const [k, v] of [["autocomplete", "off"], ["autocorrect", "off"], ["autocapitalize", "off"], ["spellcheck", "false"]]) f.setAttribute(k, v);
         f.addEventListener("keydown", async (event) => {
           event.stopPropagation();
           if (event.isComposing) return;
@@ -1057,7 +1061,7 @@
         clean(r.text).split(/([$€£₩]?\d[\d.,]*(?:\s?%|[kKmMbBx]\b)?)/).forEach((t, i) => d.append(i % 2 ? el("b", "", t) : t));
       } else d.append(clean(r.text));
       if (r.small) d.append(el("small", "", r.small));
-      if (r.fits) d.append(el("span", "fits", r.fits));
+      if (r.fits) d.append(" ", el("span", "fits", r.fits));
       li.append(d);
       return li;
     }
@@ -1083,7 +1087,7 @@
       }
       if (c.foot) n.append(el("p", "foot", c.foot));
       if (c.under) {
-        n.append(el("h4", "more", "Not checked yet"));
+        n.append(el("h4", "more", c.underTitle || "Not checked yet"));
         rows(c.under);
       }
       if (c.more) n.append(el("p", "foot", c.more));

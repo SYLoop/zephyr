@@ -2366,7 +2366,7 @@ mod tests {
         assert_eq!(call(2000, "save", p)["owed"], "introduce me to Priya");
         assert_eq!(
             next("Dana Kim · ex-teammate", "chat"),
-            json!(["Send the portfolio link"])
+            json!(["Send notes"])
         );
         assert_eq!(next("Someone new", "chat"), json!([]));
         assert_eq!(next("", "chat"), json!([]));

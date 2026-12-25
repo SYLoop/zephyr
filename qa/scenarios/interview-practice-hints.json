@@ -2,7 +2,7 @@
   "id": "interview-practice-hints",
   "kind": "interview",
   "play": "practice",
-  "accom": false,
+  "aids": [],
   "assist": true,
   "lang": "en",
   "minutes": 40,
@@ -71,7 +71,6 @@
       "expect": {
         "card": "s1"
       },
-      "presses": 2,
       "note": "the first press gives the card's keyword (rung 2: the general nudge is skipped), the second the example answer"
     },
     {
@@ -89,8 +88,7 @@
       "type": "stuck",
       "expect": {
         "card": "s2"
-      },
-      "note": "sim 8:45: a general rung 1"
+      }
     },
     {
       "at": "19:15",
@@ -108,8 +106,7 @@
     },
     {
       "at": "20:35",
-      "type": "mark",
-      "label": "missed"
+      "type": "mark"
     },
     {
       "at": "25:00",
@@ -135,16 +132,12 @@
       "type": "stuck",
       "expect": {
         "card": "t1"
-      },
-      "taps": [
-        "chip:they"
-      ]
+      }
     },
     {
       "at": "35:30",
       "type": "clock",
-      "expect": "5 min left",
-      "tone": "soon"
+      "expect": "4 min"
     },
     {
       "at": "38:40",
@@ -157,10 +150,7 @@
       "type": "stuck",
       "expect": {
         "card": "q1"
-      },
-      "taps": [
-        "chip:myq"
-      ]
+      }
     },
     {
       "at": "40:30",

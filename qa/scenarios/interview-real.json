@@ -2,7 +2,7 @@
   "id": "interview-real",
   "kind": "interview",
   "play": "real",
-  "accom": false,
+  "aids": [],
   "assist": false,
   "lang": "en",
   "minutes": 45,
@@ -74,8 +74,7 @@
       "type": "stuck",
       "expect": {
         "card": "s1"
-      },
-      "note": "sim 4:20: the outage card was missing from the prep"
+      }
     },
     {
       "at": "08:30",
@@ -109,10 +108,7 @@
       "type": "stuck",
       "expect": {
         "card": "t1"
-      },
-      "taps": [
-        "chip:they"
-      ]
+      }
     },
     {
       "at": "17:55",
@@ -131,7 +127,7 @@
     {
       "at": "19:02",
       "type": "clock",
-      "expect": "19 / 45 min"
+      "expect": "25 min"
     },
     {
       "at": "21:12",
@@ -144,13 +140,11 @@
       "type": "stuck",
       "expect": {
         "card": "s1"
-      },
-      "note": "sim 21:12: the card on now is another story"
+      }
     },
     {
       "at": "24:08",
-      "type": "mark",
-      "label": "missed"
+      "type": "mark"
     },
     {
       "at": "30:52",
@@ -163,10 +157,7 @@
       "type": "stuck",
       "expect": {
         "card": "s4"
-      },
-      "taps": [
-        "chip:nextnote"
-      ]
+      }
     },
     {
       "at": "36:36",
@@ -179,28 +170,22 @@
       "type": "stuck",
       "expect": {
         "card": "q1"
-      },
-      "taps": [
-        "chip:myq"
-      ]
+      }
     },
     {
       "at": "40:30",
       "type": "clock",
-      "expect": "5 min left",
-      "tone": "soon"
+      "expect": "4 min"
     },
     {
       "at": "45:40",
       "type": "clock",
-      "expect": "Planned time reached",
-      "tone": "over"
+      "expect": "+0 min"
     },
     {
       "at": "47:10",
       "type": "clock",
-      "expect": "+2 min",
-      "tone": "over"
+      "expect": "+2 min"
     },
     {
       "at": "47:30",

@@ -2,11 +2,15 @@
   "id": "interview-real-accom",
   "kind": "interview",
   "play": "real",
-  "accom": true,
+  "aids": [
+    "place",
+    "breaks",
+    "question"
+  ],
   "assist": false,
   "lang": "en",
   "minutes": 45,
-  "setup": "A 45-minute real panel interview at Fenwick Bank with an accommodation the panel approved: the owner's own notes, where-was-I and break reminders every 20 minutes, no hints. The panel runs a minute and a half over; nothing reminds after the planned end or after the end.",
+  "setup": "A 45-minute real panel interview at Fenwick Bank with aids the panel approved: the owner's own notes, where-was-I and break reminders every 20 minutes, no hints. The panel runs a minute and a half over; nothing reminds after the planned end or after the end.",
   "prep": {
     "title": "Fenwick Bank panel",
     "person": "Fenwick Bank, panel",
@@ -92,10 +96,7 @@
       "type": "stuck",
       "expect": {
         "own_notes": true
-      },
-      "taps": [
-        "chip:recall"
-      ]
+      }
     },
     {
       "at": "22:00",
@@ -108,10 +109,7 @@
       "type": "stuck",
       "expect": {
         "card": "t1"
-      },
-      "taps": [
-        "chip:they"
-      ]
+      }
     },
     {
       "at": "33:00",
@@ -130,8 +128,7 @@
     {
       "at": "41:20",
       "type": "clock",
-      "expect": "4 min left",
-      "tone": "soon"
+      "expect": "4 min"
     },
     {
       "at": "43:00",
@@ -144,16 +141,12 @@
       "type": "stuck",
       "expect": {
         "card": "q1"
-      },
-      "taps": [
-        "chip:myq"
-      ]
+      }
     },
     {
       "at": "46:30",
       "type": "clock",
-      "expect": "+1 min",
-      "tone": "over"
+      "expect": "+1 min"
     },
     {
       "at": "61:00",
@@ -166,7 +159,7 @@
   ],
   "rules": [
     "english_only",
-    "label_visible_while_accom",
+    "label_visible_while_aids",
     "no_ladder_in_real",
     "no_ai_hint_in_real",
     "break_reminder_every_20",

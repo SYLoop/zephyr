@@ -1,13 +1,13 @@
 // Runs the meeting helper's browser tests end to end (qa/README.md): starts the real server
-// (`serve_for_e2e`), plays every qa/scenarios/*.json on a desktop page with a fake clock, checks
-// each on a phone, measures press-to-hint latency, compares each help ratio with baseline.json,
+// (`serve_for_e2e`), plays every qa/scenarios/*.json on a phone page with a fake clock, opens
+// every window in light and dark, runs the desktop HUD's page, measures press-to-line latency, compares each help ratio with baseline.json,
 // writes results.json (and screenshots of failures) into E2E_OUT, and stops the server.
 //   node run.js [scenario-id ...]
 // E2E_OUT (default ./out), E2E_BASELINE (default ./baseline.json; written when missing, or
 // rewritten with E2E_UPDATE_BASELINE=1), E2E_PRESSES (latency presses in all, default 36).
 const fs = require("fs");
 const path = require("path");
-const { hudPass, startServer, loadScenarios, launch, newPage, playScenario, slowListPass, phonePass, latencyPass, percentile } = require("./lib");
+const { hudPass, startServer, loadScenarios, launch, newPage, playScenario, slowListPass, windowPass, latencyPass, percentile } = require("./lib");
 
 const OUT = path.resolve(process.env.E2E_OUT || path.join(__dirname, "out"));
 const BASELINE = path.resolve(process.env.E2E_BASELINE || path.join(__dirname, "baseline.json"));
@@ -25,24 +25,21 @@ async function main() {
   const server = await startServer({ log: path.join(OUT, "server.log") });
   console.log(`web-e2e: server up in ${((Date.now() - t) / 1000).toFixed(0)} s`);
   const browser = await launch(server);
-  const results = { scenarios: [], phone: [], latency: null, baseline: null, failures: [] };
+  const results = { scenarios: [], latency: null, baseline: null, failures: [] };
   try {
     for (const s of scenarios) {
-      const page = await newPage(browser, server, { clock: true });
+      const page = await newPage(browser, server, { clock: true, view: "phone" });
       const r = await playScenario(page, s, { out: OUT });
       await page.context().close();
       results.scenarios.push(r);
-      console.log(`  ${s.id}: help ${pct(r.help)} (${r.stucks.filter((x) => x.hit).length}/${r.stucks.length}), ${r.failures.length} failures`);
-      for (const f of r.failures) results.failures.push(`${s.id}: ${f}`);
+      results.failures.push(...r.failures);
+      console.log(`  ${s.id}: help ${pct(r.help)}, ${r.failures.length} failures`);
+      for (const h of r.helps.filter((x) => !x.ok)) console.log(`    no help at ${h.at} (${JSON.stringify(h.expect)}): ${JSON.stringify(h.seen).slice(0, 300)}`);
     }
-    for (const s of scenarios) {
-      const page = await newPage(browser, server, { view: "phone" });
-      const r = await phonePass(page, s);
-      if (r.failures.length) await page.screenshot({ path: path.join(OUT, `${s.id}-phone.png`) }).catch(() => null);
-      await page.context().close();
-      results.phone.push(r);
-      for (const f of r.failures) results.failures.push(`${s.id} (phone): ${f}`);
-    }
+    // Every window, light and dark; the pictures stay in E2E_OUT.
+    const windows = await windowPass((viewport, colorScheme) => newPage(browser, server, { context: { viewport, colorScheme } }), OUT);
+    console.log(`  windows: ${windows.length} failures`);
+    for (const f of windows) results.failures.push(`window ${f}`);
     // The desktop HUD's page; its screens stay in E2E_OUT to look at.
     const hud = await hudPass(browser, server, OUT);
     console.log(`  hud: ${hud.length} failures`);
@@ -61,7 +58,7 @@ async function main() {
       const by = {};
       const failures = [];
       for (const s of timed) {
-        const page = await newPage(browser, server);
+        const page = await newPage(browser, server, { view: "phone" });
         try {
           by[s.id] = await latencyPass(page, s, per);
           samples.push(...by[s.id]);

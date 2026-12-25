@@ -73,7 +73,7 @@ async function screen(page) {
       const st = getComputedStyle(n);
       return r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none';
     };
-    const toast = (document.getElementById('mz-toast') || {}).innerText || '';
+    const toast = (document.getElementById('zw-toast') || {}).innerText || '';
     const buttons = [];
     for (const b of root.querySelectorAll('button, [role="button"], [role="switch"]')) {
       if (!vis(b) || b.disabled) continue;
@@ -87,11 +87,6 @@ const showScreen = (sc) =>
   `${cut(sc.text, 1500)}${sc.toast ? `\n[toast] ${sc.toast}` : ''}\nButtons: ${sc.buttons.map((b) => `"${b.name}"`).join(', ') || '(none)'}`;
 
 async function act(page, a, sc) {
-  if (a.do === 'key') {
-    await page.evaluate(() => document.activeElement && document.activeElement.blur && document.activeElement.blur());
-    await page.keyboard.press('Space');
-    return 'pressed Space';
-  }
   const b = sc.buttons.find((x) => x.name === a.name) || sc.buttons.find((x) => x.name.toLowerCase() === String(a.name).toLowerCase());
   if (!b) return `no button "${a.name}"`;
   const loc = b.k ? page.locator(`#meeting [data-k="${b.k}"]`).first() : page.locator('#meeting').getByRole('button', { name: b.name, exact: true }).first();
@@ -109,10 +104,9 @@ function autoRules(s, v) {
   const out = [];
   if (v.korean.length) out.push(['english_only', 'Korean on screen: ' + v.korean[0]]);
   if (!v.live) return out;
-  if (s.play === 'real' && (v.assistSwitch || v.ladderWords || (v.hint && v.hint.ladder))) out.push(['no_ladder_in_real', 'a hint ladder in a real session']);
-  if (s.play === 'real' && v.aiTag) out.push(['no_ai_hint_in_real', 'an [AI] line in a real session']);
-  if (s.assist && !v.pills.some((p) => p.cls.includes('assist'))) out.push(['label_visible_while_assist', 'no hints-on label']);
-  if (s.accom && !v.pills.some((p) => p.cls.includes('accom'))) out.push(['label_visible_while_accom', 'no accommodation label']);
+  if (s.play === 'real' && v.ai) out.push(['no_ladder_in_real', 'a hint in a real session: ' + v.ai]);
+  if (s.assist && v.mode !== 'Practice · AI on') out.push(['label_visible_while_assist', 'no AI label']);
+  if (s.aids.length && v.mode !== 'Approved aids') out.push(['label_visible_while_aids', 'no aids label']);
   return out;
 }
 
@@ -120,7 +114,7 @@ function autoRules(s, v) {
 const dry = {
   interviewer: (beat) => () => ({ text: beat || 'Mm-hm, go on.' }),
   seeker: (blank, round, sc) => () => {
-    const stuck = sc.buttons.find((b) => /stuck/i.test(b.name));
+    const stuck = sc.buttons.find((b) => /words to say|hint|where was i/i.test(b.name));
     if (blank && round === 0 && stuck) {
       return { json: { inner: 'Blank. Press the big button.', blanked: true, actions: [{ do: 'click', name: stuck.name }], say: '' } };
     }
@@ -135,7 +129,7 @@ const dry = {
 
 // ---- one scenario ----
 async function runScenario(browser, server, s) {
-  const page = await e2e.newPage(browser, server, { clock: true });
+  const page = await e2e.newPage(browser, server, { clock: true, view: 'phone' });
   const log = { id: s.id, turns: [], moments: [], auto_violations: [], errors: [], stopped: null };
   const sHist = [], iHist = [];
   const sSys = seekerSystem(s), iSys = interviewerSystem(s);
@@ -168,7 +162,6 @@ async function runScenario(browser, server, s) {
 
   try {
     await e2e.prepMeeting(page, s);
-    await page.locator('#meeting [data-k="call-start"]').click();
     t0 = Math.floor((await fake()) / 1000) * 1000;
     const start = s.timeline.find((e) => e.type === 'call_start');
     const startAt = start ? e2e.secs(start.at) : 0;
@@ -224,10 +217,9 @@ async function runScenario(browser, server, s) {
       }
     }
     // The end, as the owner ends a meeting.
-    const key = (await page.locator('#meeting [data-k="end2"]').count()) ? 'end2' : 'end';
-    await page.locator(`#meeting [data-k="${key}"]`).click();
-    await page.locator(`#meeting [data-k="${key}-yes"]`).click();
-    await page.locator('#meeting [data-k="wrap-close"]').waitFor({ timeout: 10000 });
+    await page.locator('#meeting [data-k="end"]').click();
+    await page.locator('#meeting [data-k="end-yes"]').click();
+    await page.locator('#meeting [data-k="later"]').waitFor({ timeout: 10000 });
   } catch (e) {
     if (e instanceof BudgetExceeded) log.stopped = e.message;
     // Playwright's first lines: the failure, then (after "Call log:") which locator it waited for.
@@ -245,7 +237,7 @@ async function judgeScenario(s, log) {
     ...t.rounds.map((r, i) => `  seeker ${i ? '(after the screen changed) ' : ''}thinks: ${r.inner}${r.blanked ? ' [blank]' : ''}; presses: ${r.actions.join('; ') || 'nothing'}; says: "${r.say}"`),
   ].join('\n'));
   const moments = log.moments.map((m) => `${m.id} (turn ${m.turn}, ${m.at}${m.forced ? ', scripted blank-out' : ', self-reported'}; a helpful screen would show ${JSON.stringify(m.expect)})\n  screen before: ${m.before}\n  pressed: ${m.actions.join('; ') || 'nothing'}\n  screen after: ${m.after}\n  then said: "${m.said}"`);
-  const user = `Scenario ${s.id}: ${s.kind}${s.play ? ` (${s.play})` : ''}${s.assist ? ', hints on' : ''}${s.accom ? ', accommodation' : ''}.\nSetup: ${s.setup}\nRules: ${s.rules.join(', ') || '(none beyond the defaults)'}; always: english_only, no hint ladder or AI hint in a real session, a visible label while hints or accommodation are on.\n\nLog:\n${lines.join('\n')}\n\nBlank-out moments to score:\n${moments.join('\n') || '(none)'}`;
+  const user = `Scenario ${s.id}: ${s.kind}${s.play ? ` (${s.play})` : ''}${s.assist ? ', hints on' : ''}${s.aids.length ? `, approved aids: ${s.aids.join(', ')}` : ''}.\nSetup: ${s.setup}\nRules: ${s.rules.join(', ') || '(none beyond the defaults)'}; always: english_only, no hint ladder or AI hint in a real session, a visible label while hints or approved aids are on.\n\nLog:\n${lines.join('\n')}\n\nBlank-out moments to score:\n${moments.join('\n') || '(none)'}`;
   const hist = [{ role: 'user', content: user }];
   const { json } = await llm.call({ role: 'judge', model: MODELS.judge, system: JUDGE_SYSTEM, history: hist, schema: JUDGE_SCHEMA, effort: 'medium', maxOut: judgeMaxTokens, dry: dry.judge(log.moments) });
   return json;

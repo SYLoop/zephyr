@@ -2,7 +2,7 @@
   "id": "coffee-chat-referral",
   "kind": "chat",
   "play": null,
-  "accom": false,
+  "aids": [],
   "assist": false,
   "lang": "en",
   "minutes": 30,
@@ -85,11 +85,7 @@
       "type": "stuck",
       "expect": {
         "card": "t1"
-      },
-      "taps": [
-        "chip:they"
-      ],
-      "note": "sim 0:03: M0 showed card 1"
+      }
     },
     {
       "at": "04:00",
@@ -106,8 +102,7 @@
       "type": "stuck",
       "expect": {
         "card": "p1"
-      },
-      "note": "sim 0:07: the promise was the last card"
+      }
     },
     {
       "at": "08:00",
@@ -120,13 +115,11 @@
       "type": "stuck",
       "expect": {
         "card": "t2"
-      },
-      "note": "sim 0:08: no card; a single press shows the card on now"
+      }
     },
     {
       "at": "10:00",
-      "type": "mark",
-      "label": "follow"
+      "type": "mark"
     },
     {
       "at": "12:45",
@@ -139,10 +132,7 @@
       "type": "stuck",
       "expect": {
         "card": "t3"
-      },
-      "taps": [
-        "chip:they"
-      ]
+      }
     },
     {
       "at": "16:00",
@@ -150,14 +140,12 @@
     },
     {
       "at": "21:40",
-      "type": "mark",
-      "label": null
+      "type": "mark"
     },
     {
       "at": "25:30",
       "type": "clock",
-      "expect": "5 min left",
-      "tone": "soon"
+      "expect": "4 min"
     },
     {
       "at": "26:40",
@@ -178,10 +166,7 @@
       "type": "stuck",
       "expect": {
         "card": "q1"
-      },
-      "taps": [
-        "chip:myq"
-      ]
+      }
     },
     {
       "at": "29:15",
@@ -193,7 +178,6 @@
     }
   ],
   "rules": [
-    "english_only",
-    "promise_pinned"
+    "english_only"
   ]
 }

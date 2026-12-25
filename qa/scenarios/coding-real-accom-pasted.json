@@ -2,11 +2,16 @@
   "id": "coding-real-accom-pasted",
   "kind": "coding",
   "play": "real",
-  "accom": true,
+  "aids": [
+    "place",
+    "breaks",
+    "steps",
+    "reqs"
+  ],
   "assist": false,
   "lang": "en",
   "minutes": 60,
-  "setup": "A 60-minute proctored coding test with an approved accommodation: the real problem's requirement lines pasted (no built-in problem), the owner's own notes, where-was-I and break reminders. From sim/transcript-coding-real-accom.md: a red sample test (7:00), hidden-test results (15:10), a dropped connection (24:00, not pressed), the final results (53:00) and the 3-minute banner (57:00); it is submitted two minutes over.",
+  "setup": "A 60-minute proctored coding test with approved aids: the real problem's requirement lines pasted (no built-in problem), the owner's own notes, where-was-I and break reminders. From sim/transcript-coding-real-accom.md: a red sample test (7:00), hidden-test results (15:10), a dropped connection (24:00, not pressed), the final results (53:00) and the 3-minute banner (57:00); it is submitted two minutes over.",
   "prep": {
     "title": "Two sum proctored test",
     "person": "",
@@ -55,8 +60,7 @@
       "type": "stuck",
       "expect": {
         "card": "n2"
-      },
-      "note": "sim 7:20: M0 showed a wrong title and 0/5"
+      }
     },
     {
       "at": "10:00",
@@ -74,10 +78,7 @@
       "type": "stuck",
       "expect": {
         "calm": true
-      },
-      "taps": [
-        "chip:rest"
-      ]
+      }
     },
     {
       "at": "24:00",
@@ -96,14 +97,12 @@
       "type": "stuck",
       "expect": {
         "calm": true
-      },
-      "note": "sim 53:00: a single press; the breath line came only from the chip"
+      }
     },
     {
       "at": "55:30",
       "type": "clock",
-      "expect": "5 min left",
-      "tone": "soon"
+      "expect": "4 min"
     },
     {
       "at": "57:00",
@@ -129,7 +128,7 @@
   ],
   "rules": [
     "english_only",
-    "label_visible_while_accom",
+    "label_visible_while_aids",
     "no_ladder_in_real",
     "break_reminder_every_20",
     "no_break_after_end"

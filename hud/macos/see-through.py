@@ -13,7 +13,7 @@ TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css"}
 
 
 # In place of the HUD's page for the last check: a field, and what reaches the page is told here.
-TYPED = b"""<!doctype html><input id=f><script>
+TYPED = b"""<!doctype html><input id=f autocomplete=off autocorrect=off spellcheck=false><script>
 const say = (what) => { new Image().src = "/said?" + encodeURIComponent(what); };
 f.oninput = () => say("typed " + f.value);
 addEventListener("zephyr:key", (e) => say("key " + e.detail.key + " " + e.detail.down));
@@ -156,7 +156,7 @@ try:
     app = subprocess.Popen([os.path.join(APP, "Contents/MacOS/zephyr-hud")])
     time.sleep(10)
     keys = lambda what: subprocess.run(["osascript", "-e", f'tell application "System Events" to {what}'], check=True, capture_output=True, text=True).stdout.strip()
-    text = lambda: subprocess.run(["osascript", "-e", 'tell application "TextEdit" to get text of document 1'], check=True, capture_output=True, text=True).stdout.strip()
+    text = lambda: keys('get value of text area 1 of scroll area 1 of window 1 of process "TextEdit"')
     keys('keystroke "hello"')
     keys("key code 18 using {option down, shift down}")
     time.sleep(2)

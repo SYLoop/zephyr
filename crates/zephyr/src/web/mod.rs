@@ -1133,7 +1133,7 @@ mod tests {
         // Every script that is served, noVNC's too.
         let app = FILES.iter().filter(|f| f.1 == JS).map(|f| (f.0, f.2));
         let scripts: Vec<_> = app.chain(NOVNC.iter().copied()).collect();
-        assert_eq!(scripts.len(), 3 + NOVNC.len());
+        assert_eq!(scripts.len(), 4 + NOVNC.len());
         for (name, js) in scripts {
             let js = std::str::from_utf8(js).unwrap();
             for banned in [
