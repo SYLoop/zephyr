@@ -1,0 +1,43 @@
+# Tries the coach's measuring kit (qa/coach-kit) on GitHub's Mac with made-up voices, before anything runs on the owner's Mac.
+# Only on its own branch and by hand; no secrets.
+name: coach-kit
+on:
+  push:
+    branches: [claude/project-thread-9qkqp3]
+    paths: ["qa/coach-kit/**", ".github/workflows/coach-kit.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: coach-kit
+  cancel-in-progress: true
+jobs:
+  mac:
+    runs-on: xcode-27
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: qa/coach-kit
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: time ./kit.sh setup
+      - name: made-up voices
+        run: |
+          .work/uv venv -q --python 3.13.14 "$RUNNER_TEMP/v"
+          .work/uv pip install -q --python "$RUNNER_TEMP/v/bin/python" piper-tts==1.9.2 scipy==1.18.1 numpy==2.5.5
+          mkdir voices
+          curl -fsSL -o voices/en_US-l2arctic-medium.onnx "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/l2arctic/medium/en_US-l2arctic-medium.onnx"
+          curl -fsSL -o voices/en_US-l2arctic-medium.onnx.json "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/l2arctic/medium/en_US-l2arctic-medium.onnx.json"
+          "$RUNNER_TEMP/v/bin/python" try/synth.py 11 .work/rec
+      - run: .work/venv/bin/python -I try/mac.py
+      - run: time ./kit.sh speed
+      - run: time ./kit.sh score
+      - run: time ./kit.sh meet 2 0.2
+      - run: |
+          .work/venv/bin/python -I try/pick.py
+          ./kit.sh report
+      - if: always()
+        run: cat results/*.json
+      - run: ./kit.sh clean; ls -la

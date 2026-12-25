@@ -1,0 +1,33 @@
+{
+ "note": "Invented companies and projects. {um} and {uh} are said out loud on purpose. terms: technical words and names that count apart.",
+ "sentences": [
+  {"id": "s01", "text": "We {um} rolled back the release at three, and the errors stopped right away.", "terms": []},
+  {"id": "s02", "text": "The ferry app at Harborline sold {uh} fifteen thousand tickets, not fifty thousand.", "terms": ["Harborline"]},
+  {"id": "s03", "text": "First I {um} read the slow query, then I added {uh} an index in PostgreSQL.", "terms": ["PostgreSQL"]},
+  {"id": "s04", "text": "Redis kept the seat list, so most requests never reached the database.", "terms": ["Redis"]},
+  {"id": "s05", "text": "{Um} the worker threads were really waiting on {uh} one shared lock.", "terms": []},
+  {"id": "s06", "text": "We used Kafka because {um} five services needed the same events {uh} in order.", "terms": ["Kafka"]},
+  {"id": "s07", "text": "An umbrella term for that is {uh} eventual consistency.", "terms": []},
+  {"id": "s08", "text": "The payment call had to be idempotent, so {um} a retry never charged anyone twice.", "terms": ["idempotent"]},
+  {"id": "s09", "text": "{Uh} our slowest requests went from {um} nine hundred milliseconds to about three hundred.", "terms": []},
+  {"id": "s10", "text": "I would choose GraphQL here, {um} but only if the clients {uh} really differ.", "terms": ["GraphQL"]},
+  {"id": "s11", "text": "The first version of the bike map crashed whenever {um} the JSON had {uh} an empty field.", "terms": ["JSON"]},
+  {"id": "s12", "text": "Kubernetes restarted the pod, but {um} the memory leak was still there.", "terms": ["Kubernetes"]},
+  {"id": "s13", "text": "{Um} I think both designs work, and {uh} the simpler one is easier to test.", "terms": []},
+  {"id": "s14", "text": "The hash map gives us {uh} constant time lookup, while the sorted list takes {um} much longer.", "terms": []},
+  {"id": "s15", "text": "OAuth handles the login, and the refresh token lives for thirty days.", "terms": ["OAuth"]},
+  {"id": "s16", "text": "My part was {um} the fallback path, {uh} the cache, and the alerts.", "terms": []},
+  {"id": "s17", "text": "At Bluefern the plant shop asked for {uh} a weekly report, and we shipped it {um} in four days.", "terms": ["Bluefern"]},
+  {"id": "s18", "text": "Terraform keeps the setup in plain files, so {uh} every change gets a review.", "terms": ["Terraform"]},
+  {"id": "s19", "text": "The parser was {um} pretty hard to debug, {uh} so I wrote smaller tests first.", "terms": []},
+  {"id": "s20", "text": "If I did it again, {um} I would measure first and {uh} build the smaller thing.", "terms": []}
+ ],
+ "answers": [
+  {"id": "a1", "ask": "What happens when you type a web address and press Enter?", "words": ["DNS", "connection", "request", "server", "the page draws"]},
+  {"id": "a2", "ask": "Imagine you built the ferry ticket app at Harborline. Tell me the story from start to end.", "words": ["long lines on Saturdays", "sell tickets on the phone", "seats held for ten minutes", "lines got shorter"]},
+  {"id": "a3", "ask": "A page became slow overnight. How would you find out why?", "words": ["what changed", "compare numbers", "database or network", "roll back"]},
+  {"id": "a4", "ask": "A team of four people starts a new product. One big service, or many small ones? Why?", "words": ["your choice", "two reasons", "when you would change it"]},
+  {"id": "a5", "ask": "Imagine the bike map at Northwick stopped working on a busy Saturday. What went wrong, and what would you change?", "words": ["who noticed", "first hour", "the cause", "next time"]}
+ ],
+ "list": ["Harborline", "PostgreSQL", "Redis", "Kafka", "idempotent", "GraphQL", "JSON", "Kubernetes", "OAuth", "Bluefern", "Terraform", "Northwick", "MongoDB", "Elasticsearch", "RabbitMQ", "Grafana", "Prometheus", "Django", "FastAPI", "Pydantic", "DynamoDB", "Datadog", "Snowflake", "Airflow", "gRPC", "Playwright", "Cypress", "Helm", "Istio", "Celery"]
+}

@@ -1,0 +1,10 @@
+sherpa-onnx==2.0.4
+sherpa-onnx-core==2.0.4
+onnxruntime==1.32.0
+onnx
+numpy
+jiwer
+whisper-normalizer
+pyobjc-framework-AVFoundation; sys_platform == "darwin"
+pyobjc-framework-Vision; sys_platform == "darwin"
+pyobjc-framework-libdispatch; sys_platform == "darwin"

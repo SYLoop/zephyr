@@ -1,0 +1,42 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>영어 문장 읽기</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fbfaf7,#15171a);--fg:light-dark(#1c1e21,#eef0f2);--dim:light-dark(#62676e,#9aa1a9);--hi:light-dark(#ffe08a,#6b5310);--line:light-dark(#dcdad3,#2f3338);--red:light-dark(#c8321f,#ff7a66)}
+*{box-sizing:border-box}body{margin:0;height:100vh;display:flex;flex-direction:column;background:var(--bg);color:var(--fg);font:18px/1.5 -apple-system,"Apple SD Gothic Neo",sans-serif}
+header{display:flex;gap:20px;align-items:center;padding:14px 28px;color:var(--dim)}header b{color:var(--fg)}#bar{flex:1;height:6px;border-radius:3px;background:var(--line);overflow:hidden}#bar i{display:block;height:100%;background:var(--fg);width:0}
+main{flex:1;display:flex;flex-direction:column;justify-content:flex-start;padding:4vh 8vw 0;gap:24px;min-height:0}
+#t{font-size:clamp(34px,4.4vw,60px);line-height:1.42;font-weight:600;text-wrap:balance}mark{background:var(--hi);color:inherit;border-radius:10px;padding:0 .22em;font-weight:750}
+#w{display:flex;flex-wrap:wrap;gap:10px;margin:0;padding:0;list-style:none}#w li{border:1.5px solid var(--line);border-radius:999px;padding:6px 18px;font-size:24px}
+#m{min-height:1.6em;font-size:20px;color:var(--dim)}#m.bad{color:var(--red);font-weight:650}
+footer{display:flex;gap:16px;align-items:center;padding:20px 28px 28px;border-top:1px solid var(--line)}button{font:inherit;font-weight:650;border:1.5px solid var(--line);background:none;color:inherit;border-radius:12px;padding:12px 22px;cursor:pointer}button:focus-visible{outline:3px solid #3b82f6;outline-offset:2px}
+#go{background:var(--fg);color:var(--bg);border-color:var(--fg);min-width:230px}#go.on{background:var(--red);border-color:var(--red);color:#fff}#lv{width:180px;height:10px;border-radius:5px;background:var(--line);overflow:hidden}#lv i{display:block;height:100%;width:0;background:#3fa66a}kbd{font:inherit;font-size:.85em;border:1px solid currentColor;border-radius:5px;padding:0 6px;opacity:.75;margin-left:8px}
+</style>
+<header><b id="n"></b><div id="bar"><i></i></div><span id="left"></span></header>
+<main><div id="t" lang="en"></div><ul id="w" lang="en"></ul><div id="m" role="status"></div></main>
+<footer><button id="go"></button><button id="re">다시 하기<kbd>R</kbd></button><div id="lv" aria-hidden="true"><i></i></div><span id="mic" style="color:var(--dim)"></span></footer>
+<script>
+const $=(i)=>document.getElementById(i);let I=[],k=0,on=false,ctx,node,buf=[],t0=0,ready=false,busy=false;
+const isA=(x)=>x.id[0]==="a",SECS=60;
+async function boot(){const d=await(await fetch("/script")).json();I=[...d.sentences,...d.answers].map((x)=>({...x,done:d.done.includes(x.id)}));k=I.findIndex((x)=>!x.done);if(k<0)k=I.length;draw()}
+function draw(){const x=I[k];$("bar").firstChild.style.width=100*I.filter((x)=>x.done).length/I.length+"%";$("left").textContent=x?`남은 것 ${I.filter((x)=>!x.done).length}개`:"";$("w").innerHTML="";$("re").disabled=!k||on;
+ if(!ready){$("n").textContent="영어 문장 읽기";$("t").innerHTML="문장 20개를 읽고, 질문 5개에 1분씩 답해요.";$("m").textContent="통화 때 쓰는 이어폰을 끼고, 조용한 곳에서 해 주세요. 노란 um, uh는 꼭 소리 내서 읽어요. 12분쯤 걸리고, 중간에 닫아도 이어서 할 수 있어요.";$("go").innerHTML="마이크 켜기<kbd>Space</kbd>";return}
+ if(!x){$("n").textContent="끝";$("t").textContent="다 했어요. 고마워요.";$("m").textContent="이 창은 닫아도 돼요.";$("go").style.display="none";fetch("/done",{method:"POST",body:"{}"});return}
+ $("n").textContent=isA(x)?`질문 ${k-19} / 5`:`문장 ${k+1} / 20`;
+ if(isA(x)){$("t").textContent=x.ask;for(const w of x.words){const l=document.createElement("li");l.textContent=w;$("w").append(l)}}else $("t").innerHTML=x.text.replace(/\{(\w+)\}/g,"<mark>$1</mark>");
+ $("go").className=on?"on":"";$("go").innerHTML=(on?"멈추고 다음":"녹음 시작")+"<kbd>Space</kbd>";
+ if(on)say(isA(x)?"편하게 답해요. 1분쯤 말하면 돼요.":"읽고 있어요")}
+function say(s,bad){$("m").textContent=s;$("m").className=bad?"bad":""}
+async function mic(){try{const s=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false,channelCount:1}});ctx=new AudioContext({sampleRate:16000});
+ const src=`registerProcessor("tap",class extends AudioWorkletProcessor{process(i){if(i[0][0])this.port.postMessage(i[0][0].slice());return true}})`;await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([src],{type:"text/javascript"})));
+ node=new AudioWorkletNode(ctx,"tap");ctx.createMediaStreamSource(s).connect(node);let pk=0;node.port.onmessage=(e)=>{let m=0;for(const v of e.data)m=Math.max(m,Math.abs(v));pk=Math.max(m,pk*.94);$("lv").firstChild.style.width=Math.min(100,pk*140)+"%";if(on)buf.push(e.data)};
+ const t=s.getAudioTracks()[0];$("mic").textContent=t.label;fetch("/mic",{method:"POST",body:JSON.stringify({label:t.label,...t.getSettings(),deviceId:0,groupId:0})});ready=true;draw();say("준비됐어요. 문장을 한 번 눈으로 읽고, 스페이스를 눌러 시작하세요.")}catch(e){say("마이크를 쓸 수 없어요. 주소창 왼쪽에서 마이크를 허용하고 새로 고쳐 주세요. ("+e.name+")",1)}}
+function start(){buf=[];on=true;t0=Date.now();draw()}
+async function stop(){busy=true;await new Promise((r)=>setTimeout(r,250));on=false;const n=buf.reduce((a,b)=>a+b.length,0),x=new Float32Array(n);let o=0;for(const b of buf){x.set(b,o);o+=b.length}
+ let pk=0,clip=0,sum=0;for(const v of x){const a=Math.abs(v);if(a>pk)pk=a;if(a>.985)clip++;sum+=v*v}const it=I[k],sec=n/16000;
+ let bad=sec<(isA(it)?20:1.5)?"너무 짧아요. 한 번 더 해 주세요.":pk<.03?"소리가 너무 작아요. 마이크를 확인하고 한 번 더 해 주세요.":clip>40?"소리가 깨졌어요. 조금 떨어져서 한 번 더 해 주세요.":"";
+ if(!bad){const p=new Int16Array(n);for(let i=0;i<n;i++)p[i]=Math.max(-1,Math.min(1,x[i]))*32767;const r=await fetch("/rec/"+it.id,{method:"POST",body:p.buffer}).catch(()=>({}));if(r.ok){it.done=true;do k++;while(k<I.length&&I[k].done)}else bad="저장하지 못했어요. 한 번 더 해 주세요."}
+ busy=false;draw();if(bad)say(bad,1);else if(k<I.length)say("저장했어요. um을 빼먹었거나 틀리게 읽었으면 R을 눌러 다시 하세요.")}
+function go(){if(busy)return;if(!ready)return mic();if(k>=I.length)return;on?stop():start()}
+function again(){if(on||busy||!k)return;k--;I[k].done=false;draw();say("이 문장을 다시 해요.")}
+$("go").onclick=go;$("re").onclick=again;addEventListener("keydown",(e)=>{if(e.repeat)return;if(e.code==="Space"){e.preventDefault();go()}if(e.code==="KeyR"&&!e.metaKey)again()});
+setInterval(()=>{if(on&&isA(I[k])){const s=Math.round((Date.now()-t0)/1000);say(s<SECS?`${s}초`:`${s}초, 이제 마무리해도 돼요`)}},500);boot();
+</script></html>

@@ -1,0 +1,10 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><title>카메라 함께 쓰기</title>
+<style>:root{color-scheme:light dark}body{margin:0;font:18px/1.6 -apple-system,"Apple SD Gothic Neo",sans-serif;display:grid;place-content:center;min-height:100vh;gap:16px;justify-items:center;text-align:center;padding:24px}video{width:min(640px,80vw);border-radius:14px;background:#0002}</style>
+<video id="v" autoplay muted playsinline></video><div id="m" role="status">카메라를 허용해 주세요.</div>
+<script>
+const v=document.getElementById("v"),m=document.getElementById("m");let n=0,last=0,gap=0,w=0,h=0;
+(async()=>{let s;try{s=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30}}})}catch(e){m.textContent="카메라를 쓸 수 없어요. 주소창 왼쪽에서 허용하고 새로 고쳐 주세요. ("+e.name+")";return}
+v.srcObject=s;m.textContent="1분 30초쯤 걸려요. 이 창을 앞에 둔 채 기다려 주세요. 터미널이 카메라를 물으면 허용을 눌러 주세요.";
+const f=(t,d)=>{const q=performance.now();if(last)gap=Math.max(gap,(q-last)/1000);last=q;n++;w=d.width;h=d.height;v.requestVideoFrameCallback(f)};v.requestVideoFrameCallback(f);
+let p=performance.now();const T=setInterval(async()=>{const q=performance.now(),b={t:Date.now()/1000,fps:+(n/(q-p)*1000).toFixed(1),n,gap:Math.max(gap,last?(q-last)/1000:0),w,h};n=0;gap=0;p=q;const r=await fetch("/page",{method:"POST",body:JSON.stringify(b)}).catch(()=>null);if(!r||!r.ok){clearInterval(T);s.getTracks().forEach((t)=>t.stop());m.textContent="끝났어요. 이 창은 닫아도 돼요."}},1000)})();
+</script></html>
