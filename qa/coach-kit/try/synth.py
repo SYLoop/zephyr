@@ -2,7 +2,7 @@
 import json,re,sys,wave,numpy as np,random
 from pathlib import Path
 from scipy.signal import resample_poly
-from piper import PiperVoice,SynthesisConfig
+from piper_tts import PiperVoice,SynthesisConfig
 sid=int(sys.argv[1]); out=Path(sys.argv[2]); out.mkdir(parents=True,exist_ok=True)
 V=PiperVoice.load("voices/en_US-l2arctic-medium.onnx"); sr=V.config.sample_rate
 SAY={"PostgreSQL":"post gres Q L","GraphQL":"graph Q L","JSON":"jason","OAuth":"oh auth","Kubernetes":"Koobernetties","DNS":"D N S","Redis":"reddiss"}
@@ -28,7 +28,7 @@ A={"a1":"So first the browser needs an address, {um} so it asks DNS for the numb
 "a4":"I would choose one big service. {Um} four people can not look after ten small ones. It is easier to test and easier to release. {Uh} I would still keep the parts clean inside, so we can split them later. I would change my mind when two teams start to wait for each other.",
 "a5":"The bike map at Northwick showed an empty city. {Uh} the shop called us before our alerts did. In the first hour we put back the old version. The cause was {um} a file with the stations that was empty. Next time I would check the file before we use it, and {uh} keep the last good one."}
 if __name__=="__main__":
-    S=json.load(open("kit/script.json")); T={}
+    S=json.load(open(Path(__file__).resolve().parent.parent/"script.json")); T={}
     for s in S["sentences"]: x,F=build(s["text"]); save(out/f"{s['id']}.wav",x); T[s["id"]]=dict(f=F,sec=len(x)/16000)
     for k,t in A.items(): x,F=build(t); save(out/f"{k}.wav",x); T[k]=dict(f=F,sec=len(x)/16000,text=t)
     json.dump(T,open(out/"truth.json","w")); print(sum(v["sec"] for k,v in T.items() if k[0]=="s"),sum(v["sec"] for k,v in T.items() if k[0]=="a"))
