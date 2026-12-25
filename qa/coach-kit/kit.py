@@ -133,13 +133,16 @@ def vad():
     return so.VadModel.create(so.VadModelConfig(silero_vad=so.SileroVadModelConfig(model=str(HERE / "silero_vad.onnx"), threshold=.5, min_silence_duration=.5, min_speech_duration=.1, window_size=512), sample_rate=R))
 
 
-def pieces(x, most=15.0):
-    """Cut long talk at quiet moments: one long clip reads badly."""
+def pieces(x, most=14.0):
+    """Cut long talk at quiet moments: one long clip reads badly. Talk without a break is cut at its quietest tenth of a second."""
+    import numpy as np
     v, on, out, n = vad(), None, [], 512
     for i in range(0, len(x) - n + 1, n):
         t = (i + n) / R; s = v.is_speech(x[i:i + n])
         if s and on is None: on = max(0, t - .4)
-        if on is not None and (not s or t - on > most): out.append((on, t)); on = None if not s else t
+        if on is None: continue
+        if not s: out.append((on, t)); on = None
+        elif t - on > most: k = min(np.arange(t - 4, t - .1, .05), key=lambda k: float((x[int(k * R):int((k + .1) * R)] ** 2).sum())) + .05; out.append((on, k)); on = k
     if on is not None: out.append((on, len(x) / R))
     return out
 

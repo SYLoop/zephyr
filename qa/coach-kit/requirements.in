@@ -8,3 +8,4 @@ whisper-normalizer
 pyobjc-framework-AVFoundation; sys_platform == "darwin"
 pyobjc-framework-Vision; sys_platform == "darwin"
 pyobjc-framework-libdispatch; sys_platform == "darwin"
+coremltools==9.0; sys_platform == "darwin"
