@@ -36,4 +36,6 @@ jobs:
           curl -fsSL -o voices/en_US-l2arctic-medium.onnx.json "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/l2arctic/medium/en_US-l2arctic-medium.onnx.json"
           "$RUNNER_TEMP/v/bin/python" try/synth.py 11 .work/rec
       - run: .work/venv/bin/python -I try/mac.py && .work/venv/bin/python -I try/check.py
-      - run: .work/venv/bin/python -I try/order.py
+      - run: |
+          for i in 1 2 3; do .work/venv/bin/python -I -X faulthandler kit.py _score ane 2>&1 | tail -40; echo "== ${PIPESTATUS[0]}"; done
+          sleep 5; ls -la ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports 2>/dev/null | tail; for f in $(ls -t ~/Library/Logs/DiagnosticReports/*.ips 2>/dev/null | head -1); do head -c 9000 "$f"; done
