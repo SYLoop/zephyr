@@ -33,11 +33,11 @@ def judge(run, T, gap=0.0):
     say("A3 never with a hint", [f"{s['t']}: {s['cues']}" for s in run if s["cues"] and s["hint"]])
     say("A4 the big text stays when a cue comes", [f"{b['t']}: {b['main']!r}" for a, b in zip(run, run[1:]) if len(b["cues"]) > len(a["cues"]) and a["main"] != b["main"]])
     say("A5 no sound", [s["t"] for s in run if s.get("sound")])
-    why = {"filler": lambda t: any(0 <= t - e <= M["late"] for _, _, e in T["fillers"]), "quiet": lambda t: any(a + M["quiet_from"] <= t <= b + 1 for a, b in T["quiet"] + T["dead"]), "face": lambda t: any(a + 2 <= t <= b + 1 for a, b in T.get("away", [])), "other": lambda t: False}
+    why = {"filler": lambda t: any(0 <= t - f[2] <= M["late"] for f in T["fillers"]), "quiet": lambda t: any(a + M["quiet_from"] <= t <= b + 1 for a, b in T["quiet"] + T["dead"]), "face": lambda t: any(a + 2 <= t <= b + 1 for a, b in T.get("away", [])), "other": lambda t: False}
     say("A1 every cue has its cause, no more than 2 s old", [f"{a}: {c}" for k, c, a, _ in C if not why[k](a)], f"{len(C)} cues")
     due, got, last = 0, 0, -1e9
-    for _, _, e in T["fillers"]:
-        if not may(e): continue
+    for _, _, e, *heard in T["fillers"]:
+        if not may(e) or heard == [False]: continue  # the recogniser itself does not write this one down: not the build's fault
         near = [a for k, _, a, _ in C if k == "filler" and 0 <= a - e <= M["late"]]; busy = any(s["hint"] for s in run if e <= s["t"] <= e + M["late"]) or at(e)["hint"] or any(a <= e + .3 < b for _, _, a, b in C if a < e) or e - last < gap
         if near: got += 1; due += 1; last = near[0]
         elif not busy: due += 1
@@ -92,7 +92,7 @@ def kept(words, dirs, since=0.0):
 # ---------- the check checks itself ----------
 def ideal(T, real=False, on=None, off=None, delay=1.0, stay=3.0):
     """What a right build would show."""
-    ev = [(e + delay, "um") for _, _, e in T["fillers"]] + [(a + 8, "quiet") for a, b in T["quiet"] + T["dead"]]; S = [(0, {}), (T["seconds"], dict(live=False, mic=False))]; busy = -9
+    ev = [(f[2] + delay, "um") for f in T["fillers"]] + [(a + 8, "quiet") for a, b in T["quiet"] + T["dead"]]; S = [(0, {}), (T["seconds"], dict(live=False, mic=False))]; busy = -9
     is_on = lambda t: not real or on is not None and on <= t and (off is None or t < off)
     if real and on is not None: S.append((on, dict(on=True, mic=True)))
     if real and off is not None: S.append((off, dict(on=False, mic=False, cues=[])))

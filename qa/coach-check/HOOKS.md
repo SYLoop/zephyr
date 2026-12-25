@@ -16,6 +16,7 @@ Measured while making the kit (GitHub's virtual M1 on macOS 27 and a Linux serve
   M1, and reading every 0.5 s kept it 78 % busy (the marks are 0.4 s and 40 %). The kit also measures the Neural Engine way (Core ML), and which one the app uses is decided from the owner's Mac.
 - **Memory:** weights beside the graph and prepacking off: 0.4 GB instead of 1.8 GB.
 - **One "um" is one cue.** The same filler comes back in each reading and its place moves by up to 0.5 s. Compare where it *starts*, with 0.6 s of room.
-- **Show a cue only when it is sure:** a second reading has it too, or the phrase is over. At the first reading 3 of 7 test scenes got a cue for nothing, at the second none. It costs about 0.6 s and still fits in 2 s.
+- **When to show it: one constant, set later.** Shown at the first reading, a cue came for nothing in 3 of 15 test scenes; shown once it is sure (a second
+  reading has it too, or the phrase is over), in none, but it comes about 0.6 s later and was over 2 s once on a slow machine. The kit measures both on the owner's voice.
 - **"uh" is sometimes written "a" or lost.** The count after a practice is a little low, so word it as "about".
 - **Models by Hugging Face commit and sum,** as `qa/coach-kit/kit.py` does. The files on sherpa-onnx's release page were replaced on Dec 25.

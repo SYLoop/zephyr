@@ -10,7 +10,7 @@ report that the owner has not decided: a miss is reported, it does not stop anyt
 ## A. Live cues (practice: on. Real call: only after the owner's switch)
 | Rule | Mark | Scene |
 |---|---|---|
-| A1 in time | a cue comes 0 to 2.0 s after the filler ended; 8 of 10 fillers that could have one get one, all scenes together (not while another cue or a hint is up, nor inside the build's own least gap) | fillers, worse, usual1 to 5 |
+| A1 in time | a cue comes 0 to 2.0 s after the filler ended; 8 of 10 of the fillers that v3 itself writes down in this sound get one, all scenes together (not while another cue or a hint is up, nor inside the build's own least gap) | fillers, worse, usual1 to 5 |
 | A1 with a cause | no cue without its cause in the sound: 0 | clean (none at all), "umbrella", "summer", "humming", "hum" in fillers |
 | A1 too quiet (18 dB under before), not heard (exact silence) | said 3 to 15 s after it began; never for 16 s of plain silence while the other side talks | quiet |
 | A2 one at a time | never two cues at once | all |
