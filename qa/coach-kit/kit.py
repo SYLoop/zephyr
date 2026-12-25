@@ -275,10 +275,11 @@ def spots():
 
 
 def at(al, i, end=False):
-    """Where word i of v3 stands in the other model's words."""
+    """Where v3's word i stands in the other model's words. Words put in before word i belong to a stretch that starts at i, not to one that ends there."""
+    if end and al and i == al[-1].src_end: return al[-1].dest_end
     for o in al:
-        if o.src_start <= i < o.src_end or (i == o.src_end and (end or o is al[-1])): return min(o.dest_end, o.dest_start + i - o.src_start) if o.tag == "equal" or not (end and i == o.src_end) else o.dest_end
-    return al[-1].dest_end if al else 0
+        if (o.src_start < i <= o.src_end) if end else (o.src_start == i or o.src_start < i < o.src_end): return min(o.dest_end, o.dest_start + i - o.src_start)
+    return 0 if end or not al else al[-1].dest_end
 
 
 def free():

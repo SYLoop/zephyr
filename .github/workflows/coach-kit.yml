@@ -31,7 +31,7 @@ jobs:
           curl -fsSL -o voices/en_US-l2arctic-medium.onnx "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/l2arctic/medium/en_US-l2arctic-medium.onnx"
           curl -fsSL -o voices/en_US-l2arctic-medium.onnx.json "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/l2arctic/medium/en_US-l2arctic-medium.onnx.json"
           "$RUNNER_TEMP/v/bin/python" try/synth.py 11 .work/rec
-      - run: .work/venv/bin/python -I try/mac.py
+      - run: .work/venv/bin/python -I try/mac.py && .work/venv/bin/python -I try/check.py
       - run: time ./kit.sh speed
       - run: time ./kit.sh score
       - run: time ./kit.sh meet 2 0.2
