@@ -11,19 +11,30 @@ def look(px):
     return len(q.results() or [])
 
 
-def main(port):
-    import AVFoundation as AV, CoreMedia, Vision, Quartz
-    from Foundation import NSObject, NSRunLoop, NSDate
-    from libdispatch import dispatch_queue_create
+def eye():
+    """Takes the camera's frames: counts them all, looks at two a second, keeps none."""
+    import CoreMedia, objc
+    from Foundation import NSObject
+    if hasattr(eye, "it"): return eye.it.alloc().init()
 
-    def say(**k): k["t"] = time.time(); print(k); urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}/cam", json.dumps(k).encode(), {"Content-Type": "application/json"}), timeout=5).read()
-    def wait(s): NSRunLoop.currentRunLoop().runUntilDate_(NSDate.dateWithTimeIntervalSinceNow_(s))
+    class Eye(NSObject, protocols=[objc.protocolNamed("AVCaptureVideoDataOutputSampleBufferDelegate")]):
+        def init(self): self = objc.super(Eye, self).init(); self.n, self.last, self.ms, self.face = 0, 0, [], []; return self
 
-    class Eye(NSObject):
         def captureOutput_didOutputSampleBuffer_fromConnection_(self, out, buf, con):
             self.n += 1
             if time.time() - self.last < .5: return
             self.last = time.time(); t = time.perf_counter(); f = look(CoreMedia.CMSampleBufferGetImageBuffer(buf)); self.ms.append((time.perf_counter() - t) * 1000); self.face.append(f)
+
+    eye.it = Eye; return Eye.alloc().init()
+
+
+def main(port):
+    import AVFoundation as AV, CoreMedia, Vision, Quartz
+    from Foundation import NSRunLoop, NSDate
+    from libdispatch import dispatch_queue_create
+
+    def say(**k): k["t"] = time.time(); print(k); urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}/cam", json.dumps(k).encode(), {"Content-Type": "application/json"}), timeout=5).read()
+    def wait(s): NSRunLoop.currentRunLoop().runUntilDate_(NSDate.dateWithTimeIntervalSinceNow_(s))
 
     state = AV.AVCaptureDevice.authorizationStatusForMediaType_(AV.AVMediaTypeVideo)
     if state == 0:
@@ -40,9 +51,9 @@ def main(port):
     for i in range(3):
         was = size(); s = AV.AVCaptureSession.alloc().init(); inp, err = AV.AVCaptureDeviceInput.deviceInputWithDevice_error_(dev, None)
         if inp is None or not s.canAddInput_(inp): say(what="why", why=f"cannot open: {err}"); return
-        s.addInput_(inp); out = AV.AVCaptureVideoDataOutput.alloc().init(); out.setAlwaysDiscardsLateVideoFrames_(True); eye = Eye.alloc().init(); eye.n, eye.last, eye.ms, eye.face = 0, 0, [], []
-        out.setSampleBufferDelegate_queue_(eye, dispatch_queue_create(b"zephyr.kit", None)); s.addOutput_(out); say(what="open"); s.startRunning(); wait(15); s.stopRunning()
-        ms = sorted(eye.ms); say(what="close", frames=eye.n, face=sum(f > 0 for f in eye.face), looked=len(ms), ms=round(ms[len(ms) // 2], 1) if ms else None, was=was, now=size()); wait(8)
+        s.addInput_(inp); out = AV.AVCaptureVideoDataOutput.alloc().init(); out.setAlwaysDiscardsLateVideoFrames_(True); e = eye()
+        out.setSampleBufferDelegate_queue_(e, dispatch_queue_create(b"zephyr.kit", None)); s.addOutput_(out); say(what="open"); s.startRunning(); wait(15); s.stopRunning()
+        ms = sorted(e.ms); say(what="close", frames=e.n, face=sum(f > 0 for f in e.face), looked=len(ms), ms=round(ms[len(ms) // 2], 1) if ms else None, was=was, now=size()); wait(8)
     urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}/done", b"{}"), timeout=5).read(); print("Done. This window can be closed.")
 
 

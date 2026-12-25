@@ -12,7 +12,7 @@ in `.work/`; `results/` holds numbers only. If a line starts with STOP, stop and
 
 ```sh
 mkdir -p ~/zephyr-coach-kit && cd ~/zephyr-coach-kit
-curl -fsSL https://codeload.github.com/SYLoop/zephyr/tar.gz/@COMMIT@ | tar -xz --strip-components 3 '*/qa/coach-kit'
+curl -fsSL https://codeload.github.com/SYLoop/zephyr/tar.gz/@COMMIT@ | tar -xz --strip-components 3 '*/qa/coach-kit/*'
 ```
 
 | | Run | Who | About |

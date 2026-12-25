@@ -9,3 +9,8 @@ for _ in range(10): t = time.perf_counter(); n = cam.look(px); T.append((time.pe
 print("one 1280x720 look for a face:", round(sorted(T)[5], 1), "ms;", n, "faces in an empty picture"); assert n == 0
 print("camera permission here:", AV.AVCaptureDevice.authorizationStatusForMediaType_(AV.AVMediaTypeVideo), "| camera:", AV.AVCaptureDevice.defaultDeviceWithMediaType_(AV.AVMediaTypeVideo))
 s = AV.AVCaptureSession.alloc().init(); o = AV.AVCaptureVideoDataOutput.alloc().init(); assert s.canAddOutput_(o); q = libdispatch.dispatch_queue_create(b"try", None); print("session and queue made", bool(q))
+# one frame handed over the way macOS does it: through the delegate's own Objective-C entry
+o.setSampleBufferDelegate_queue_(e := cam.eye(), q); print("delegate:", type(e).captureOutput_didOutputSampleBuffer_fromConnection_.signature)
+ok, fmt = CoreMedia.CMVideoFormatDescriptionCreateForImageBuffer(None, px, None); assert ok == 0
+t = CoreMedia.CMSampleTimingInfo(CoreMedia.CMTimeMake(1, 30), CoreMedia.CMTimeMake(0, 30), CoreMedia.kCMTimeInvalid); ok, buf = CoreMedia.CMSampleBufferCreateReadyWithImageBuffer(None, px, fmt, t, None); assert ok == 0, ok
+e.captureOutput_didOutputSampleBuffer_fromConnection_(o, buf, None); assert (e.n, len(e.ms), e.face) == (1, 1, [0]), (e.n, e.ms, e.face); print("a frame went through")
