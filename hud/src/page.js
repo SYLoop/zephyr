@@ -79,6 +79,8 @@
     value: Object.freeze({
       // The HUD's own page (hud.js) says what it shows: `src/main.rs`, `Say`.
       tell,
+      // This app can type into the HUD and sends the keys 1 to 9 while its list is up.
+      types: true,
       answer(id, result, error) {
         const one = waiting.get(id);
         waiting.delete(id);

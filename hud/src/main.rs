@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tauri::menu::{Menu, MenuItem};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Url, WebviewUrl, WindowEvent};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
@@ -41,6 +41,16 @@ const KEYS: [(&str, &str, &str); 5] = [
 /// The first two always work; the rest are the owner's editor's again when no meeting is live, and
 /// in a real test without approved aids.
 const ALWAYS: usize = 2;
+/// The keys 1 to 9 with Option and Shift: taken only while the HUD shows its list, to pick from it.
+const NUMBERS: std::ops::RangeInclusive<u8> = 1..=9;
+/// What the menu does to the HUD, as the page calls it, while a meeting is live.
+const MENU: [(&str, &str); 5] = [
+    ("space", "Next line"),
+    ("help", "Words to say"),
+    ("mark", "Mark this moment"),
+    ("pin", "Keep the list open"),
+    ("end", "End the call"),
+];
 
 /// `hud.json` in the app's config folder, all optional: `url`, the web app (`https://<host>/`;
 /// unset: the probe page), and a shortcut for each of `KEYS`.
@@ -81,15 +91,21 @@ struct Say {
     id: Option<i64>,
     /// Whether a meeting is live that has more than a clock: its keys work.
     live: Option<bool>,
-    /// The part of the window that takes clicks: a card kept open. `null`: none.
-    clicks: Option<Place>,
+    /// Whether its list is up: the keys 1 to 9 pick from it.
+    numbers: Option<bool>,
+    /// Whether it is typed into: the question, in two or three words.
+    #[serde(rename = "type")]
+    typing: Option<bool>,
 }
 
 #[derive(Default)]
 struct State {
     /// What `Say` last said of each.
     live: Mutex<bool>,
-    clicks: Mutex<Option<Place>>,
+    numbers: Mutex<bool>,
+    typing: Mutex<bool>,
+    /// The menu's items that need a live meeting.
+    menu: Mutex<Vec<MenuItem<tauri::Wry>>>,
     /// The screen as the HUD's page was last told.
     screen: Mutex<serde_json::Value>,
 }
@@ -316,71 +332,79 @@ fn heard(app: &AppHandle, server: &Url, say: Say) {
         let (main, server) = (app.clone(), server.clone());
         let _ = app.run_on_main_thread(move || open_app(&main, Some(&server), meeting));
     }
-    if let Some(live) = say.live {
-        let state = app.state::<State>();
-        let changed = std::mem::replace(&mut *lock(&state.live), live) != live;
-        if changed {
+    let state = app.state::<State>();
+    let turn = |now: Option<bool>, kept: &Mutex<bool>, act: fn(&AppHandle, bool)| {
+        let Some(on) = now else { return };
+        if std::mem::replace(&mut *lock(kept), on) != on {
             let main = app.clone();
-            let _ = app.run_on_main_thread(move || meeting_keys(&main, live));
+            let _ = app.run_on_main_thread(move || act(&main, on));
         }
-        let before = std::mem::replace(&mut *lock(&state.clicks), say.clicks);
-        if before.is_none() && say.clicks.is_some() {
-            follow_pointer(app);
-        }
-    }
+    };
+    turn(say.live, &state.live, meeting_keys);
+    turn(say.numbers, &state.numbers, number_keys);
+    turn(say.typing, &state.typing, type_into);
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// While a card is kept open: the HUD's window takes clicks when the pointer is on the card, and
-/// lets them through to what is under it everywhere else.
-fn follow_pointer(app: &AppHandle) {
-    let app = app.clone();
-    std::thread::spawn(move || {
-        let mut takes = false;
-        loop {
-            let card = *lock(&app.state::<State>().clicks);
-            let Some(w) = app.get_webview_window(HUD) else {
-                return;
-            };
-            let on = card.is_some_and(|card| {
-                let (Ok(at), Ok(origin), Ok(scale)) =
-                    (app.cursor_position(), w.outer_position(), w.scale_factor())
-                else {
-                    return false;
-                };
-                let (x, y) = (
-                    (at.x - f64::from(origin.x)) / scale,
-                    (at.y - f64::from(origin.y)) / scale,
-                );
-                within(card, x, y)
-            });
-            if on != takes {
-                takes = on;
-                let _ = w.set_ignore_cursor_events(!on);
-            }
-            if card.is_none() {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(40));
+/// The keys 1 to 9, taken as the HUD's list comes up and given back as it goes.
+fn number_keys(app: &AppHandle, on: bool) {
+    for n in NUMBERS {
+        let key: Shortcut = format!("Alt+Shift+Digit{n}").parse().expect("a number key");
+        let keys = app.global_shortcut();
+        let done = match on {
+            true => keys.on_shortcut(key, move |app, _, e| {
+                tell_key(app, &n.to_string(), e.state() == ShortcutState::Pressed);
+            }),
+            false => keys.unregister(key),
+        };
+        if let (true, Err(e)) = (on, done) {
+            eprintln!("zephyr hud: Option+Shift+{n} is not ours: {e}");
         }
-    });
+    }
 }
 
-fn within(p: Place, x: f64, y: f64) -> bool {
-    (p.x..p.x + p.w).contains(&x) && (p.y..p.y + p.h).contains(&y)
+/// Lets the HUD be typed into, or no longer: the panel takes the keyboard without making this the
+/// front app, so the call stays where it is and gets the keyboard back after.
+fn type_into(app: &AppHandle, on: bool) {
+    #[cfg(target_os = "macos")]
+    {
+        use tauri_nspanel::ManagerExt;
+        if let Ok(panel) = app.get_webview_panel(HUD) {
+            match on {
+                true => {
+                    panel.make_key_window();
+                    if let Some(w) = app.get_webview_window(HUD) {
+                        let page: &tauri::Webview = w.as_ref();
+                        let _ = page.set_focus();
+                    }
+                }
+                false => {
+                    panel.resign_key_window();
+                    // Out and in again: the front app's own window is the one typed into.
+                    panel.hide();
+                    panel.show();
+                }
+            }
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    if let Some(w) = app.get_webview_window(HUD).filter(|_| on) {
+        let _ = w.set_focus();
+    }
 }
 
 #[cfg(target_os = "macos")]
 mod panel {
     use tauri_nspanel::tauri_panel;
-    // Never the key window: the HUD has nothing to type into, and the call keeps its caret.
+    // It may be the key window, but only when the page asks (`type_into`): it takes no clicks, and
+    // everything else keeps the call's caret where it is.
     tauri_panel! {
         panel!(HudPanel {
             config: {
-                can_become_key_window: false,
+                can_become_key_window: true,
                 can_become_main_window: false,
                 is_floating_panel: true
             }
@@ -599,9 +623,14 @@ fn send(app: &AppHandle, label: &str, name: &str, detail: &serde_json::Value) {
     }
 }
 
-/// Key `n` of `KEYS` went down or up. The probe page counts them in the other window.
+/// Key `n` of `KEYS` went down or up.
 fn press(app: &AppHandle, n: usize, down: bool) {
-    let detail = serde_json::json!({"key": KEYS[n].0, "down": down});
+    tell_key(app, KEYS[n].0, down);
+}
+
+/// Tells both windows a key: the web app's lets the owner try them, the probe page counts them.
+fn tell_key(app: &AppHandle, key: &str, down: bool) {
+    let detail = serde_json::json!({"key": key, "down": down});
     for label in [HUD, APP] {
         send(app, label, "zephyr:key", &detail);
     }
@@ -621,6 +650,9 @@ fn take_key(app: &AppHandle, cfg: &Config, n: usize) {
 
 /// The keys only a live meeting needs, taken as it starts and given back as it ends.
 fn meeting_keys(app: &AppHandle, live: bool) {
+    for item in lock(&app.state::<State>().menu).iter() {
+        let _ = item.set_enabled(live);
+    }
     let cfg = load_config(app);
     for n in ALWAYS..KEYS.len() {
         match live {
@@ -661,7 +693,17 @@ fn main() {
             let hide = MenuItem::with_id(app, "hide", "Show or hide the HUD", true, None::<&str>)?;
             let probe = MenuItem::with_id(app, "probe", "Probe page", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open, &hide, &probe, &quit])?;
+            let mut acts = vec![];
+            for (key, text) in MENU {
+                acts.push(MenuItem::with_id(app, key, text, false, None::<&str>)?);
+            }
+            let line = PredefinedMenuItem::separator(app)?;
+            let menu = Menu::new(app)?;
+            for item in &acts {
+                menu.append(item)?;
+            }
+            menu.append_items(&[&hide, &line, &open, &probe, &quit])?;
+            *lock(&app.state::<State>().menu) = acts;
             let mut tray = TrayIconBuilder::new().menu(&menu).tooltip("Zephyr HUD");
             if let Some(icon) = app.default_window_icon() {
                 tray = tray.icon(icon.clone());
@@ -684,6 +726,10 @@ fn main() {
                 "quit" => {
                     save_place(app);
                     app.exit(0)
+                }
+                key if MENU.iter().any(|(k, _)| *k == key) => {
+                    tell_key(app, key, true);
+                    tell_key(app, key, false);
                 }
                 _ => {}
             })
@@ -724,6 +770,9 @@ mod tests {
 
     #[test]
     fn the_default_shortcuts_parse_and_differ() {
+        for n in NUMBERS {
+            assert!(format!("Alt+Shift+Digit{n}").parse::<Shortcut>().is_ok());
+        }
         let cfg = Config::default();
         let keys: Vec<Shortcut> = (0..KEYS.len()).map(|n| cfg.key(n)).collect();
         for (i, a) in keys.iter().enumerate() {
@@ -809,11 +858,11 @@ mod tests {
             message::<Say>(&sent.to_string())
         };
         assert!(say(r#"{"ready": true}"#).is_some_and(|s| s.ready && s.live.is_none()));
-        let s = say(r#"{"clicks": {"x": 10, "y": 20, "w": 30, "h": 40}, "live": true}"#).unwrap();
-        let card = s.clicks.unwrap();
-        assert!(within(card, 10.0, 20.0) && within(card, 39.0, 59.0));
-        assert!(!within(card, 40.0, 30.0) && !within(card, 9.0, 30.0));
-        assert!(say(r#"{"clicks": null, "live": false}"#).is_some_and(|s| s.clicks.is_none()));
+        let s = say(r#"{"live": true, "numbers": true, "type": false}"#).unwrap();
+        assert_eq!(
+            (s.live, s.numbers, s.typing),
+            (Some(true), Some(true), Some(false))
+        );
         let s = say(r#"{"open": "wrap", "id": 7}"#).unwrap();
         assert_eq!((s.open.as_deref(), s.id), (Some("wrap"), Some(7)));
         assert!(say("not json").is_none());

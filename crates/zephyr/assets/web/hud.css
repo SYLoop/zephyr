@@ -1,70 +1,75 @@
-/* The desktop HUD's page (hud/, docs/hud.md): three shapes on a transparent window as wide as the
-   screen. Sizes are points on the Mac's screen. Nothing moves or fades by animation. */
+/* The overlay (hud.js, docs/hud.md): three shapes over a call or an editor. Sizes are points on the
+   Mac's screen. Nothing moves or fades by animation. In /hud.html it fills a transparent window as
+   wide as the screen; in the web app it is drawn into a preview box. */
 @font-face { font-family: "Pretendard Variable"; src: url("/fonts/PretendardVariable.woff2") format("woff2"); font-weight: 45 920; }
-:root { --bar: 24px; }
-* { box-sizing: border-box; min-width: 0; }
-[hidden] { display: none !important; }
-html, body { margin: 0; background: transparent; color: #f5f5f7; overflow: hidden; height: 100%; cursor: default; user-select: none; -webkit-user-select: none;
-  font: 15px/1.35 -apple-system, BlinkMacSystemFont, "Pretendard Variable", "Apple SD Gothic Neo", sans-serif; }
+html:has(body.over), body.over { margin: 0; height: 100%; background: transparent; overflow: hidden; cursor: default; user-select: none; -webkit-user-select: none; }
 
-/* The pill: at the top's middle. With a notch it is two, one on each side of it. */
-#pill { position: absolute; top: calc((var(--bar) - 22px) / 2); left: 50%; transform: translateX(-50%); display: flex; gap: 10px; max-width: calc(100% - 8px); font-size: 12.5px; line-height: 22px; font-weight: 500; white-space: nowrap; }
-.half { display: flex; align-items: center; gap: 10px; height: 22px; padding: 0 10px; border-radius: 11px; background: #0a0a0c; }
-#pill:not(.split) { gap: 0; }
-#pill:not(.split) .half:first-child { border-radius: 11px 0 0 11px; padding-right: 0; }
-#pill:not(.split) .half:last-child { border-radius: 0 11px 11px 0; }
-#pill:not(.split) .half:only-child { border-radius: 11px; padding-right: 10px; }
-#pill.split { left: 0; transform: none; }
-/* A menu bar on show: right below it, and the rest below the pill. */
-.below { --under: 26px; }
-.below #pill { top: calc(var(--bar) + 2px); }
-#pill.split .half { position: absolute; }
-.tag { font-weight: 600; color: #d6d6dc; }
-.notes .tag { color: #ff9f47; }
-.prac .tag { color: #c9cbff; }
-.aid .tag { color: #a6f0bc; }
-.st { color: #e4e4ea; overflow: hidden; text-overflow: ellipsis; max-width: 320px; }
-.bar { flex: none; width: 52px; height: 5px; border-radius: 3px; background: #46464f; overflow: hidden; }
-.bar i { display: block; height: 100%; border-radius: 3px; background: #b4b4be; }
-.late .bar { height: 9px; border-radius: 5px; }
-.late .bar i { background: #fff; }
-.late .st { color: #fff; font-weight: 600; }
+.zh { position: absolute; inset: 0; pointer-events: none; color: #fff; letter-spacing: 0; text-align: left; -webkit-font-smoothing: antialiased;
+  font-family: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", system-ui, sans-serif;
+  --plate: rgba(17, 17, 19, 0.92); --edge: rgba(255, 255, 255, 0.16); --soft: #d2d2d8; --ai: #c5bfff; }
+.zh, .zh * { box-sizing: border-box; min-width: 0; }
+.zh.coding { --plate: rgba(17, 17, 19, 0.96); }
+.zh-pill, .zh-line, .zh-card { background: var(--plate); box-shadow: inset 0 0 0 1px var(--edge), 0 6px 22px rgba(0, 0, 0, 0.28); }
 
-/* Two lines, right under the camera. */
-#line { position: absolute; top: calc(var(--bar) + var(--under, 0px) + 6px); left: 50%; transform: translateX(-50%); width: 380px; max-width: calc(100% - 12px); padding: 11px 18px; border-radius: 20px; background: rgba(10, 10, 12, 0.88); text-align: center; }
-#line small, #card small { display: block; font-size: 13px; line-height: 1.35; color: #b0b0ba; }
-#line p { margin: 5px 0 6px; font-size: 21px; line-height: 1.28; font-weight: 500; color: #dedee4; overflow-wrap: break-word; }
-#line p.long { font-size: 17px; }
-strong { color: #fff; font-weight: 700; }
-.old { opacity: 0.5; }
-.dots { display: flex; justify-content: center; gap: 5px; margin-top: 7px; }
-.dots i { width: 26px; height: 4px; border-radius: 2px; background: #4a4a54; }
-.dots .on { background: #fff; }
-.dots .past { background: #8a8a95; }
+/* The pill: right below the menu bar; the mode, where you are, the time left as a number and a bar. */
+.zh-pill { position: absolute; top: var(--top, 26px); left: 50%; transform: translateX(-50%); width: 296px; max-width: calc(100% - 8px); height: 32px; border-radius: 16px; overflow: hidden; display: flex; align-items: center; gap: 8px; padding: 0 13px; font-size: 17px; line-height: 32px; font-weight: 600; white-space: nowrap; }
+.zh-pill.wide { width: 356px; }
+.zh-pill.only { width: auto; min-width: 116px; justify-content: center; }
+.zh-pill.plain { width: auto; min-width: 160px; justify-content: center; }
+.zh-pill .mode { flex: none; color: #bcbcc4; font-size: 15px; }
+.zh-pill .mode.ai { color: var(--ai); }
+.zh-pill .cue { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+.zh-pill.plain .cue { flex: none; }
+.zh-pill .min { flex: none; font-variant-numeric: tabular-nums; color: var(--soft); margin-left: auto; }
+.zh-pill.only .min { margin: 0; color: #fff; }
+.zh-pill .left { position: absolute; left: 0; bottom: 0; height: 2px; background: rgba(255, 255, 255, 0.62); }
+/* What the clock says turns it white for 20 seconds. */
+.zh-pill.say:not(.only) { width: auto; min-width: 296px; max-width: min(440px, calc(100% - 8px)); }
+.zh-pill.say { background: #fff; color: #111; box-shadow: 0 6px 22px rgba(0, 0, 0, 0.28); }
+.zh-pill.say .mode, .zh-pill.say .min { color: #3a3a40; }
+.zh-pill.say .left { background: #111; }
+.zh.coding .zh-pill { left: auto; right: 16px; transform: none; }
+/* Over a full-screen window on a screen with a notch: one half on each side of it. */
+.zh .zh-pill.half { width: auto; min-width: 0; max-width: none; left: auto; right: auto; transform: none; }
 
-/* The card: under the camera on a call, at the right edge over code, where lines end. */
-#card { position: absolute; padding: 13px 16px 12px; border-radius: 18px; background: rgba(14, 14, 17, 0.95); }
-#card.top { top: calc(var(--bar) + var(--under, 0px) + 6px); left: 50%; transform: translateX(-50%); width: 380px; max-width: calc(100% - 12px); }
-#card.side { top: calc(var(--bar) + 116px); right: 10px; width: 300px; max-width: calc(100% - 20px); }
-#card.wide { width: 380px; }
-/* Code is never cut off at the right: the card is as wide as its longest line. */
-#card.code { width: max-content; min-width: 300px; max-width: 520px; }
-#card h2 { margin: 0 0 8px; font-size: 13px; line-height: 1.35; font-weight: 600; color: #b0b0ba; }
-#card ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; }
-#card.top ol.two { grid-template-columns: 1fr 1fr; column-gap: 18px; }
-#card li { display: flex; gap: 9px; margin: 0 -8px; padding: 4px 8px; border-radius: 9px; color: #e4e4ea; }
-#card li > span:first-child { flex: none; width: 15px; text-align: center; color: #b0b0ba; }
-#card li.past { color: #93939e; }
-#card li.on { background: #2f3140; color: #fff; font-weight: 600; }
-#card small { margin-top: 9px; }
-#card pre { margin: 0; font: 13.5px/1.5 ui-monospace, Menlo, Consolas, monospace; white-space: pre; overflow: hidden; }
-#card u { padding: 0 5px; border-radius: 5px; background: #3a3c55; color: #c9cbff; text-decoration: none; }
-.eg, .nums { margin: 0; font-size: 17px; line-height: 1.35; color: #dedee4; overflow-wrap: anywhere; }
-.nums { margin-top: 9px; font-size: 15px; }
-.vs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.vs div { padding: 9px 10px; border-radius: 11px; background: #24242b; font-size: 13.5px; line-height: 1.4; color: #d6d6dc; }
-.vs .fits { background: #32355c; color: #eeeeff; }
-.vs b { display: block; margin-bottom: 3px; font-size: 15px; color: #fff; }
-/* Kept open (Option+Shift+G): the pointer works on it, so what can be pressed says so. */
-.pinned li[role] { cursor: pointer; }
-.pinned li[role]:hover { background: #24242b; }
+/* The line: under the camera on a call; at the right edge over code, where lines end. */
+.zh-line, .zh-card { position: absolute; top: calc(var(--top, 26px) + 40px); left: 50%; transform: translateX(-50%); width: 360px; max-width: calc(100% - 12px); border-radius: 18px; }
+.zh.coding .zh-line, .zh.coding .zh-card { left: auto; right: 16px; transform: none; top: var(--codetop, calc(var(--top, 26px) + 130px)); width: 320px; max-width: calc(100% - 32px); }
+.zh-line { padding: 12px 18px 14px; }
+.zh-line p { margin: 0; }
+.zh-line .top { font-size: 15px; line-height: 20px; font-weight: 500; color: var(--soft); margin: 0 0 3px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.zh-line .big { font-size: 26px; line-height: 31px; font-weight: 650; overflow-wrap: break-word; }
+.zh-line .big.mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-weight: 600; font-size: 16px; line-height: 24px; }
+.zh-line .rest { font-size: 17px; line-height: 23px; font-weight: 500; color: var(--soft); margin: 3px 0 0; }
+.zh-line .foot { font-size: 14px; line-height: 19px; font-weight: 500; color: #bcbcc4; margin: 6px 0 0; }
+.zh.coding .zh-line .big:not(.mono) { font-size: 20px; line-height: 26px; }
+.zh.coding .zh-line .rest { font-size: 15px; line-height: 21px; }
+.zh-line.old { background: rgba(17, 17, 19, 0.62); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1); }
+.zh-line.old .big { color: #e8e8ec; }
+.zh .ai-tag { display: inline-block; font-size: 14px; line-height: 20px; font-weight: 650; color: #17132e; background: var(--ai); border-radius: 6px; padding: 0 7px; margin: 0 0 4px; }
+.zh-field { width: 100%; margin-top: 8px; border: 0; border-radius: 9px; background: rgba(255, 255, 255, 0.14); color: #fff; font: inherit; font-size: 17px; line-height: 23px; min-height: 0; padding: 8px 10px; pointer-events: auto; user-select: text; -webkit-user-select: text; }
+.zh-field:focus-visible { outline: 2px solid #fff; outline-offset: 0; }
+.zh-field::placeholder { color: #b9b9c2; opacity: 1; }
+
+/* The card: the whole list, the one on now marked. */
+.zh-card { padding: 12px 10px; }
+.zh.coding .zh-card.mono { width: max-content; min-width: 320px; max-width: min(520px, calc(100% - 32px)); }
+.zh-card h4 { margin: 0 8px 6px; font-size: 15px; line-height: 20px; font-weight: 500; color: var(--soft); text-transform: none; letter-spacing: 0; }
+.zh-card h4.more { margin-top: 10px; }
+.zh-card .ai-tag { margin-left: 8px; }
+.zh-card ol { list-style: none; margin: 0; padding: 0; }
+.zh-card li { position: relative; display: flex; gap: 10px; padding: 4px 8px 4px 14px; border-radius: 8px; font-size: 17px; line-height: 23px; font-weight: 500; color: #ececf0; overflow-wrap: anywhere; }
+.zh-card li.seen { color: #a9a9b2; }
+.zh-card li.on { font-weight: 650; color: #fff; background: rgba(255, 255, 255, 0.1); }
+.zh-card li.on::before { content: ""; position: absolute; left: 5px; top: 7px; bottom: 7px; width: 3px; border-radius: 2px; background: #fff; }
+.zh-card li small { display: block; font-size: 15px; line-height: 20px; font-weight: 500; color: var(--soft); }
+.zh-card li .fits { margin-left: 8px; font-size: 14px; font-weight: 500; color: #b4b4bd; }
+.zh-card li.sub { padding: 2px 8px 2px 42px; font-size: 16px; line-height: 22px; font-weight: 500; color: #ececf0; }
+.zh-card li.sub b { font-weight: 700; color: #fff; }
+.zh-card li.sub.at { font-weight: 650; color: #fff; }
+.zh-card li .n { flex: none; width: 18px; text-align: center; color: #bcbcc4; }
+.zh.coding .zh-card li { font-size: 15px; line-height: 21px; }
+.zh.coding .zh-card li small { font-size: 13px; line-height: 18px; }
+.zh-card pre { margin: 0 8px; font: 14px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace; white-space: pre-wrap; }
+.zh-card u { text-decoration: none; background: rgba(197, 191, 255, 0.28); border-radius: 5px; padding: 0 9px; color: #fff; }
+.zh-card .foot { margin: 7px 8px 0; font-size: 14px; line-height: 19px; color: #bcbcc4; font-weight: 500; }

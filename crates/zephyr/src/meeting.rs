@@ -5,10 +5,11 @@
 //! The rules live here, on the server, whatever the app shows:
 //! - `assist` (the nudge → hint → answer ladder) only in practice, off by default; a meeting
 //!   switched to real loses it, and no rung is given while it is off;
-//! - `accom` (the proctor-approved accommodation aids) only in real mode, off by default; a
-//!   meeting switched to practice loses it. It never gives a hint;
+//! - `aids` (what the proctor or interviewer approved, ticked one by one) only in real mode, none
+//!   by default; a meeting switched to practice loses them. None of them gives a hint, and in a
+//!   real coding test only what is ticked goes out;
 //! - `play` and `kind` are fixed once the meeting starts, so real cannot be made practice
-//!   mid-meeting; the ladder answers only while live, and the end turns both switches off;
+//!   mid-meeting; the ladder answers only while live, and the end turns hints and aids off;
 //! - meeting text stays in the meeting tables: nothing here writes the inbox, a session, the
 //!   audit or a log line with it (a storage error is logged without it).
 //!
@@ -92,6 +93,15 @@ pub const RESUME_SECS: i64 = 30 * 60;
 /// the words a chat ends with, what to do when the mind goes blank in an interview, and for a
 /// coding test a sentence to say while writing and a check before handing in.
 pub const TAGS: &[&str] = &["they_ask", "my_q", "close", "if_blank", "say", "check"];
+/// The aids a proctor can approve for a real coding test, each on its own: where I was, break
+/// reminders, my own steps and words, the requirements, the problem a sentence at a time with its
+/// example, my checks before handing in.
+pub const CODE_AIDS: &[&str] = &["place", "breaks", "steps", "reqs", "reading", "checks"];
+/// The aids an interviewer can approve: where I was, break reminders, the question over my answer.
+pub const TALK_AIDS: &[&str] = &["place", "breaks", "question"];
+/// A story's name, and what questions it is good for.
+const NAME_MAX: usize = 60;
+const FITS_MAX: usize = 80;
 /// The stages of a coding meeting, as the desktop HUD goes through them.
 pub const STAGES: &[&str] = &["Read", "Example", "Plan", "Code", "Test"];
 /// Stage changes kept a meeting; later ones are dropped.
@@ -123,7 +133,8 @@ pub struct Meeting {
     /// When the owner pressed "call started"; the clock counts from it, else from `started`.
     pub call_at: Option<i64>,
     pub assist: bool,
-    pub accom: bool,
+    /// Of a real meeting: the aids approved (`CODE_AIDS`, `TALK_AIDS`).
+    pub aids: Vec<String>,
     pub cur: i64,
     /// A built-in problem's id, coding only.
     pub problem: Option<String>,
@@ -207,6 +218,9 @@ pub struct Card {
     pub todo: bool,
     /// One of `TAGS`, or none.
     pub tag: Option<String>,
+    /// A story's name, and the questions it is good for; "" on other cards.
+    pub name: String,
+    pub fits: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -225,6 +239,12 @@ pub struct Wrap {
     pub actions: Vec<Action>,
     pub draft: Draft,
     pub step: i64,
+    /// What the other side promised: shown before the next talk with them.
+    #[serde(default)]
+    pub theirs: String,
+    /// The owner is done with it; until then the list says what is left.
+    #[serde(default)]
+    pub done: bool,
     /// The note each summary line was made from (0: a line of the owner's own), so a mark
     /// labelled after a resume relabels its line. Not in the JSON.
     #[serde(default)]
@@ -632,6 +652,7 @@ fn note_body(m: &Meeting, n: &Note) -> String {
         .and_then(|i| usize::try_from(i).ok())
         .and_then(|i| m.cards.get(i));
     match (n.text.trim(), card) {
+        ("", Some(c)) if !c.name.is_empty() => format!("{mark} · {}", c.name),
         ("", Some(c)) => format!("{mark} · {}", c.text),
         ("", None) => mark.to_string(),
         (text, _) => text.to_string(),
@@ -729,7 +750,7 @@ pub fn prefill(m: &Meeting) -> Wrap {
         draft,
         step: 1,
         from,
-        mail: None,
+        ..Wrap::default()
     }
 }
 
@@ -803,7 +824,7 @@ fn draft(person: &str, actions: &[Action], en: bool) -> Draft {
 }
 
 /// Keeps the rules true after a change of kind or play: chat has no play and no aids, the
-/// others default to practice; real loses `assist`, practice loses `accom`; only coding has a
+/// others default to practice; real loses `assist`, practice loses the aids; only coding has a
 /// problem.
 pub fn normalize(m: &mut Meeting) {
     if m.kind == "chat" {
@@ -814,9 +835,8 @@ pub fn normalize(m: &mut Meeting) {
     if m.play.as_deref() != Some("practice") {
         m.assist = false;
     }
-    if m.play.as_deref() != Some("real") {
-        m.accom = false;
-    }
+    let known = aids_of(m);
+    m.aids.retain(|a| known.contains(&a.as_str()));
     if m.kind != "coding" && (m.problem.is_some() || !m.reqs_custom.is_empty()) {
         m.problem = None;
         m.reqs_custom.clear();
@@ -824,6 +844,15 @@ pub fn normalize(m: &mut Meeting) {
     }
     let last = (m.cards.len() as i64 - 1).max(0);
     m.cur = m.cur.clamp(0, last);
+}
+
+/// The aids that can be approved for `m`: none but in real mode.
+fn aids_of(m: &Meeting) -> &'static [&'static str] {
+    match (m.play.as_deref(), m.kind.as_str()) {
+        (Some("real"), "coding") => CODE_AIDS,
+        (Some("real"), "interview") => TALK_AIDS,
+        _ => &[],
+    }
 }
 
 impl Meeting {
@@ -845,7 +874,7 @@ impl Meeting {
             plan_at: None,
             call_at: None,
             assist: false,
-            accom: false,
+            aids: vec![],
             cur: 0,
             problem: None,
             cards: vec![],
@@ -876,23 +905,30 @@ impl Meeting {
 
     /// The `Meeting` object of the methods.
     pub fn json(&self) -> Value {
-        // Rule 5: a real coding meeting without accom is timer only, so its problem goes out
-        // without the text and the requirements.
-        // The owner's own requirement lines are hidden the same way once it has started.
-        let timer_only = self.play.as_deref() == Some("real") && !self.accom;
-        // The owner's own lines stay theirs to edit in prep; from the start they are hidden.
-        let hide_own = timer_only && self.phase != "prep";
+        // Rule 5: of a real coding meeting only what was approved goes out: with nothing ticked,
+        // the time alone. The owner's own lines stay theirs to edit in prep; from the start they
+        // are hidden the same way.
+        let real_code = self.kind == "coding" && self.play.as_deref() == Some("real");
+        let may = |aid: &str| !real_code || self.aids.iter().any(|a| a == aid);
+        let lines = may("reqs") || may("reading");
+        let hide_own = !lines && self.phase != "prep";
+        let hidden = |c: &Card| match c.tag.as_deref() {
+            Some("check") => !may("checks"),
+            _ => !may("steps"),
+        };
         let problem = match self.problem.as_deref().and_then(problem) {
             Some(p) => {
                 let w = p.words(english(&self.lang));
                 // n_reqs always goes out, so the wrap can count checks against it.
                 let mut v = json!({"id": p.id, "title": w.title, "level": w.level,
                                    "minutes": p.minutes, "n_reqs": w.reqs.len()});
-                if !timer_only {
+                if may("reading") {
                     let (given, gives) = crate::guides::guide(p.id).example;
                     v["text"] = json!(w.text);
-                    v["reqs"] = json!(w.reqs);
                     v["example"] = json!([given, gives]);
+                }
+                if lines {
+                    v["reqs"] = json!(w.reqs);
                 }
                 Some(v)
             }
@@ -913,9 +949,10 @@ impl Meeting {
             json!(self.reqs_custom)
         };
         let cards: Vec<Value> = (self.cards.iter())
+            .filter(|c| self.phase != "live" || !hidden(c))
             .map(|c| {
                 json!({"id": c.id, "text": c.text, "who": c.who, "done": c.done, "kw": c.kw,
-                       "todo": c.todo, "tag": c.tag})
+                       "todo": c.todo, "tag": c.tag, "name": c.name, "fits": c.fits})
             })
             .collect();
         let wrap = self.wrap.as_ref().map(|w| {
@@ -937,7 +974,7 @@ impl Meeting {
             "phase": self.phase, "minutes": self.minutes, "created": self.created,
             "started": self.started, "ended": self.ended, "call_at": self.call_at,
             "plan_at": self.plan_at,
-            "assist": self.assist, "accom": self.accom, "cur": self.cur, "problem": problem,
+            "assist": self.assist, "aids": self.aids, "cur": self.cur, "problem": problem,
             "cards": cards, "notes": notes, "reqs_done": self.reqs_done,
             "reqs_custom": reqs_custom, "rungs": self.rungs, "stages": stages, "wrap": wrap,
             "error": self.hinted().then_some(self.hints.error.as_ref()).flatten()
@@ -951,6 +988,13 @@ impl Meeting {
             "id": self.id, "title": self.title, "kind": self.kind, "play": self.play,
             "phase": self.phase, "person": self.person, "created": self.created,
             "started": self.started, "ended": self.ended, "plan_at": self.plan_at,
+            "minutes": self.minutes, "purpose": self.purpose, "problem": self.problem,
+            // What is left to do after it, for the list.
+            "wrap": self.wrap.as_ref().map(|w| json!({
+                "done": w.done, "written": w.step > 1, "to": !w.draft.to.trim().is_empty(),
+                "promises": w.actions.iter().filter(|a| a.on && !a.text.trim().is_empty()).count(),
+                "sent": w.mail.as_ref().is_some_and(|s| s.state == "sent"),
+            })),
         })
     }
 
@@ -1045,28 +1089,35 @@ fn save(store: &Store, mut m: Meeting) -> Result<Value, Refusal> {
 fn answer(store: &Store, m: &Meeting) -> Result<Value, Refusal> {
     let mut v = m.json();
     if m.phase != "wrap" {
-        v["promised"] = json!(last_with(store, m)?);
+        let last = last_with(store, m)?;
+        v["promised"] = json!(last.0);
+        v["owed"] = json!(last.1);
     }
     Ok(v)
 }
 
-/// What the owner still owes the person of chat `m` from the last talk with them: the actions its
-/// wrap-up kept on.
-fn last_with(store: &Store, m: &Meeting) -> Result<Vec<String>, Refusal> {
-    let name = |m: &Meeting| m.person.trim().to_lowercase();
+/// What the last talk with the person of chat `m` left open: what the owner promised (the actions
+/// its wrap-up kept on), and what they did.
+fn last_with(store: &Store, m: &Meeting) -> Result<(Vec<String>, String), Refusal> {
+    // "Dana Kim · ex-teammate": how the owner knows them is not the name.
+    let name = |m: &Meeting| {
+        let who = m.person.split(" · ").next().unwrap_or_default();
+        who.trim().to_lowercase()
+    };
     if m.kind != "chat" || name(m).is_empty() {
-        return Ok(vec![]);
+        return Ok((vec![], String::new()));
     }
     let all = store.meetings(LIST_MAX).map_err(db)?;
     let last = (all.into_iter())
         .filter(|o| o.id != m.id && o.kind == "chat" && o.phase == "wrap" && name(o) == name(m))
         .max_by_key(|o| o.ended);
-    Ok((last.and_then(|o| o.wrap).into_iter())
-        .flat_map(|w| w.actions)
+    let wrap = last.and_then(|o| o.wrap).unwrap_or_default();
+    let mine = (wrap.actions.into_iter())
         .filter(|a| a.on && !a.text.trim().is_empty())
         .map(|a| a.text)
         .take(PAST_MAX)
-        .collect())
+        .collect();
+    Ok((mine, wrap.theirs))
 }
 
 /// Answers one method. Meeting text never leaves this module but in the answer.
@@ -1182,7 +1233,7 @@ pub fn handle_at(store: &Store, method: &str, p: &Value, now: i64) -> Result<Val
             m.phase = "wrap".into();
             m.ended = Some(now);
             m.assist = false;
-            m.accom = false;
+            m.aids.clear();
             m.wrap = Some(match m.wrap.take() {
                 Some(w) => refill(&m, w),
                 None => prefill(&m),
@@ -1213,7 +1264,7 @@ pub fn handle_at(store: &Store, method: &str, p: &Value, now: i64) -> Result<Val
             m.phase = "live".into();
             m.ended = None;
             m.assist = false;
-            m.accom = false;
+            m.aids.clear();
             save(store, m)
         }
         "zephyr.meeting_wrap" => meeting_wrap(store, p),
@@ -1354,7 +1405,12 @@ fn meeting_save(store: &Store, p: &Value, now: i64) -> Result<Value, Refusal> {
     } else {
         CARDS_MAX
     };
-    if m.cards.len() > max {
+    // Stories are the cards of an interview with no tag; the questions and the rest go beside them.
+    let count = match m.kind.as_str() {
+        "interview" => (m.cards.iter().filter(|c| c.tag.is_none())).count(),
+        _ => m.cards.len(),
+    };
+    if count > max {
         return Err(bad(format!("at most {max} cards")));
     }
     normalize(&mut m);
@@ -1415,8 +1471,10 @@ fn apply_cards(m: &mut Meeting, given: &Value) -> Result<(), Refusal> {
                 )))
             }
         };
-        let (id, done, was, was_tag) = match &c["id"] {
-            Value::Null => (0, false, false, None),
+        let name = text(c, "name", NAME_MAX)?;
+        let fits = text(c, "fits", FITS_MAX)?;
+        let old = match &c["id"] {
+            Value::Null => None,
             v => {
                 let id = v
                     .as_i64()
@@ -1425,17 +1483,21 @@ fn apply_cards(m: &mut Meeting, given: &Value) -> Result<(), Refusal> {
                 if cards.iter().any(|c: &Card| c.id == id) {
                     return Err(bad("a card is listed twice"));
                 }
-                (id, old.done, old.todo, old.tag.clone())
+                Some(old.clone())
             }
         };
+        // What is left out stays as it was.
+        let was = |of: fn(Card) -> String| old.clone().map(of).unwrap_or_default();
         cards.push(Card {
-            id,
+            id: old.as_ref().map_or(0, |o| o.id),
             text: body,
             who: who.unwrap_or_else(|| "me".into()),
-            done,
+            done: old.as_ref().is_some_and(|o| o.done),
             kw,
-            todo: todo.unwrap_or(was),
-            tag: tag.unwrap_or(was_tag),
+            todo: todo.unwrap_or(old.as_ref().is_some_and(|o| o.todo)),
+            tag: tag.unwrap_or(old.as_ref().and_then(|o| o.tag.clone())),
+            name: name.unwrap_or_else(|| was(|o| o.name)),
+            fits: fits.unwrap_or_else(|| was(|o| o.fits)),
         });
     }
     if m.phase == "live" && !(m.cards.iter()).all(|o| cards.iter().any(|c| c.id == o.id)) {
@@ -1471,11 +1533,22 @@ fn meeting_set(store: &Store, p: &Value, now: i64) -> Result<Value, Refusal> {
         }
         m.assist = on;
     }
-    if let Some(on) = flag(p, "accom")? {
-        if on && m.play.as_deref() != Some("real") {
-            return Err(bad("accom is only for real mode"));
+    // Every one approved, by name: what is not in the list is off.
+    if !p["aids"].is_null() {
+        let given = p["aids"]
+            .as_array()
+            .ok_or_else(|| bad("aids must be a list"))?;
+        let known = aids_of(&m);
+        if !given.is_empty() && known.is_empty() {
+            return Err(bad("aids are only for real mode"));
         }
-        m.accom = on;
+        if (given.iter()).any(|a| !a.as_str().is_some_and(|a| known.contains(&a))) {
+            return Err(bad(format!("aids must be of {}", known.join(", "))));
+        }
+        m.aids = (known.iter())
+            .filter(|k| given.iter().any(|a| a == *k))
+            .map(|k| k.to_string())
+            .collect();
     }
     match flag(p, "call_start")? {
         None => {}
@@ -1816,6 +1889,12 @@ fn meeting_wrap(store: &Store, p: &Value) -> Result<Value, Refusal> {
             _ => return Err(bad("body must be a string")),
         }
     }
+    if let Some(theirs) = text(p, "theirs", ACTION_MAX)? {
+        wrap.theirs = theirs;
+    }
+    if let Some(done) = flag(p, "done")? {
+        wrap.done = done;
+    }
     if !p["step"].is_null() {
         wrap.step = (p["step"].as_i64().filter(|s| (1..=3).contains(s)))
             .ok_or_else(|| bad("step must be 1, 2 or 3"))?;
@@ -1850,6 +1929,8 @@ mod tests {
             kw: kw.into(),
             todo: false,
             tag: None,
+            name: String::new(),
+            fits: String::new(),
         }
     }
 
@@ -1955,14 +2036,16 @@ mod tests {
         m.play = Some("real".into());
         normalize(&mut m);
         assert!(!m.assist, "real turns assist off");
-        m.accom = true;
+        m.aids = vec!["place".into(), "reqs".into()];
+        normalize(&mut m);
+        assert_eq!(m.aids, ["place"], "an interview has no requirements");
         m.play = Some("practice".into());
         normalize(&mut m);
-        assert!(!m.accom, "practice turns accom off");
+        assert!(m.aids.is_empty(), "practice needs no approval");
         m.kind = "chat".into();
         m.assist = true;
         normalize(&mut m);
-        assert_eq!((m.play.clone(), m.assist, m.accom), (None, false, false));
+        assert_eq!((m.play.clone(), m.assist, m.aids.len()), (None, false, 0));
         m.kind = "interview".into();
         m.problem = Some("pair".into());
         m.cur = 5;
@@ -2113,7 +2196,7 @@ mod tests {
             BAD
         );
         assert_eq!(
-            refused(call(&s, "set", json!({"id": id, "accom": true}))),
+            refused(call(&s, "set", json!({"id": id, "aids": ["place"]}))),
             BAD
         );
         call(&s, "set", json!({"id": id, "assist": true})).unwrap();
@@ -2159,7 +2242,7 @@ mod tests {
         );
         // The end turns the switches off and closes the ladder and `set`.
         let m = call(&s, "end", json!({"id": id})).unwrap();
-        assert_eq!((&m["assist"], &m["accom"]), (&json!(false), &json!(false)));
+        assert_eq!((&m["assist"], &m["aids"]), (&json!(false), &json!([])));
         assert_eq!(
             refused(call(&s, "ladder", json!({"id": id, "rung": 1}))),
             BAD
@@ -2272,6 +2355,19 @@ mod tests {
             call(2000, "get", json!({"id": id}))["promised"].clone()
         };
         assert_eq!(next("Dana Kim", "chat"), json!(["Send the portfolio link"]));
+        // And what they promised, once it was written down.
+        let id = talk(1200, "Dana Kim", "Send notes");
+        call(
+            1300,
+            "wrap",
+            json!({"id": id, "theirs": "introduce me to Priya", "done": true}),
+        );
+        let p = json!({"title": "n", "kind": "chat", "person": "Dana Kim"});
+        assert_eq!(call(2000, "save", p)["owed"], "introduce me to Priya");
+        assert_eq!(
+            next("Dana Kim · ex-teammate", "chat"),
+            json!(["Send the portfolio link"])
+        );
         assert_eq!(next("Someone new", "chat"), json!([]));
         assert_eq!(next("", "chat"), json!([]));
         assert_eq!(next("Dana Kim", "interview"), json!([]));

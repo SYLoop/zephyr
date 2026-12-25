@@ -72,6 +72,12 @@ pub(crate) const FILES: &[(&str, &str, &[u8])] = &[
         "text/css; charset=utf-8",
         include_bytes!("../../assets/web/meeting.css"),
     ),
+    // The meeting helper's windows, beside app.js.
+    (
+        "/meeting.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../../assets/web/meeting.js"),
+    ),
     // The desktop HUD's own page (hud/, docs/hud.md): a view of the live meeting, drawn over it.
     (
         "/hud.html",
@@ -1099,10 +1105,13 @@ mod tests {
                 "{method} is closed to the web app"
             );
         }
-        // The desktop HUD's page speaks to the daemon with the same methods.
-        let hud = std::fs::read_to_string(dir.join("hud.js")).unwrap();
-        let called: Vec<String> = hud.split("rpc(\"").skip(1).map(name).collect();
-        assert!(called.len() >= 5, "{called:?}");
+        // The overlay and the meeting windows speak to the daemon with the same methods.
+        let mut called: Vec<String> = vec![];
+        for file in ["hud.js", "meeting.js"] {
+            let text = std::fs::read_to_string(dir.join(file)).unwrap();
+            called.extend(text.split("rpc(\"").skip(1).map(name));
+        }
+        assert!(called.len() >= 15, "{called:?}");
         for method in &called {
             assert!(
                 crate::attach::WEB_METHODS.contains(&method.as_str()),
