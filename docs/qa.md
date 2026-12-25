@@ -65,7 +65,7 @@ width and dark at a usual one, and the desktop HUD's page is gone through key by
     approved, no Hangul in an English session;
   - on the HUD's page, **each switch by itself**, of a real test and of an interview in practice and
     real: every key is pressed, and nothing of any other may show; what is told first before the yes,
-    after a yes and after a no;
+    after a yes and after a no; the coach's notes one at a time, within their limits, and off by its key;
   - the clock: `clock` events read the expected minutes, a call's line dims after 20 s and folds after two
     minutes, an interview's stays, a break reminder every 20 minutes where approved and none elsewhere or past the end;
   - the wrap-up: a chat's promises, its thank-you, and what the list says is left; a test's one line;

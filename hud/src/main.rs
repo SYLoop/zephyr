@@ -12,6 +12,8 @@
 
 mod face;
 mod key;
+// Elsewhere it is only tested: nobody listens there.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod speech;
 mod voice;
 

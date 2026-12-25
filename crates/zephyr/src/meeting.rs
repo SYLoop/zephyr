@@ -947,7 +947,7 @@ fn first_aids(kind: &str, play: Option<&str>) -> Vec<String> {
         .chain(
             COACH
                 .iter()
-                .filter(|_| kind == "interview" && play == Some("practice")),
+                .filter(|_| kind == "interview" && play != Some("real")),
         )
         .map(|a| a.to_string())
         .collect()
@@ -2333,9 +2333,11 @@ mod tests {
         normalize(&mut m);
         assert_eq!(m.play.as_deref(), Some("practice"));
         assert_eq!(
-            m.aids, TALK_FIRST,
-            "their own notes, and nothing a model makes"
+            m.aids,
+            [TALK_FIRST, COACH].concat(),
+            "their own notes and the coach"
         );
+        assert_eq!(first_aids("interview", Some("real")), TALK_FIRST);
         m.aids = vec!["order".into(), "reqs".into(), "hints".into()];
         m.told = Some("yes".into());
         normalize(&mut m);

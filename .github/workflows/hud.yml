@@ -62,19 +62,14 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: hud
-      # The speech libraries and models, each checked against its digest; kept between runs.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            hud/speech-libs
-            ~/speech
-          key: speech-${{ hashFiles('hud/macos/speech-libs.sh', 'hud/src/speech.rs') }}
+      # The speech libraries, each checked against its digest.
       - run: macos/speech-libs.sh
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
       # The real models read this Mac's own voice: that they work, how fast, and in how much memory.
       - run: |
           sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize
+          # As the app fetches them, from their makers' page, each checked against its digest.
           ZEPHYR_SPEECH=~/speech cargo test --release --locked models_come -- --ignored --nocapture
           for model in v3 v2; do
             ZEPHYR_SPEECH=~/speech ZEPHYR_MODEL=$model cargo test --release --locked the_model -- --ignored --nocapture

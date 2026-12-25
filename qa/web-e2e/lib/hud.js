@@ -542,8 +542,7 @@ async function hudPass(browser, server, out) {
     fast = true;
     try {
       await all();
-      add(await wait(40));
-      add(await wait(85)); // past the notice at five minutes
+      for (let i = 0; i < 9; i++) add(await wait(15)); // past the notice at five minutes
       await all();
     } finally {
       fast = false;

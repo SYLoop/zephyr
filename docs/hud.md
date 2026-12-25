@@ -33,6 +33,7 @@ is live, so your editor has them the rest of the time:
 | Option+Shift+/ | words to say when your mind goes blank; with **AI hints** on, they follow, one a press. In a coding test with **AI plan and hints** on: a nudge, two methods, the steps, code with blanks; held, the answer. In the list: one down |
 | Option+Shift+M | a mark. Held, on a call or in an interview: type two or three words of the question, `part 1 / part 2`; they stay over your answer. In an interview the story that fits them comes up |
 | Option+Shift+B | one back |
+| Option+Shift+C | in an interview: the coach's notes off, or on again |
 | Option+Shift+0 | asks whether it is over; the same key again ends it |
 | Option+Shift+G | keeps the list open. In an interview: folds the steps still to come, or shows them again. In a test: what is not checked off yet, one at a time (tap: yes; Option+Shift+/: not yet) |
 | Option+Shift+H | hides or shows the HUD; in an interview the time left stays. A new call always begins in sight, and while it is hidden the Zephyr window says so |
@@ -96,8 +97,8 @@ keep one on this device. What is off never shows, on any key, and the daemon doe
 
 | | Interview | Coding test |
 |---|---|---|
-| Yours to switch | **Time left**, **Notice at 5 minutes**, **Time on this answer** (each step next to its plan); **Speaking order (START)**, **Stories and keywords**, **My questions**, **Line for going blank** | |
-| Told of first | **AI picks the story**, **AI hints** | everything: **Time left**, **Break timer**, **Where I was**, **My own steps**, **Requirements list**, **Reading help**, **Last checks**, **AI plan and hints** |
+| Yours to switch | **Time left**, **Notice at 5 minutes**, **Time on this answer** (each step next to its plan); **Speaking order (START)**, **Stories and keywords**, **My questions**, **Line for going blank**; the coach: **Filler words**, **Too quiet or not heard**, **Face out of frame** | |
+| Told of first | **AI picks the story**, **AI hints**, **AI checks my answer** | everything: **Time left**, **Break timer**, **Where I was**, **My own steps**, **Requirements list**, **Reading help**, **Last checks**, **AI plan and hints** |
 
 In a real one the second group is off at the start, and one of them shows only after you say the other
 side was told and said yes. *What to say* has a sentence for it; Zephyr sends nothing. You can also ask as
@@ -132,6 +133,44 @@ keywords with commas. A step you leave empty says *not written yet* there and on
 nothing. Stories written before there were steps have their parts put where they belong, and the rest
 empty. *Bring my cards from …* starts from your last interview's.
 
+## The coach
+
+It hears only your voice, and looks only at whether your face is in the picture. On in a practice; off in a
+real call until you switch it on; never in a real coding test.
+
+**While you talk**, one or two words at the top of the band for three seconds, at most every 20 seconds:
+
+| Switch | Says | When |
+|---|---|---|
+| **Filler words** | *“um”* | you said um or uh, noticed within about two seconds |
+| **Too quiet or not heard** | *Too quiet*, *Not heard* | three seconds of speech below -44 dB; or no sound at all from the microphone for 15 seconds |
+| **Face out of frame** | *Out of frame* | no face in the picture for about six seconds |
+
+In a real call it speaks at most once an answer and three times a call. It never comes with a hint or while
+you look for a story, and Option+Shift+C turns it off. It does not say *slower* or *look up*: the studies for
+those are weak.
+
+**After it**, in the Zephyr window: three facts, one good moment and one thing to practise. Filler words in
+100 words, your longest answer, and your pace, or with **AI checks my answer** on, how many answers said how
+they ended. After five practices each is next to the middle half of your own last ten: *Better than usual*,
+*As usual* or *Below usual*; the pace is only faster or slower. There is no total, and nothing about nerves,
+feelings, accent or looks.
+
+**What is kept:** the numbers, with the meeting, and they go when it does. No sound, picture, words or
+quotes. The words are read on your Mac. Only with **AI checks my answer** on, and in a real call after their
+yes, the text of your answers goes once, after the end, to the server and on to Claude Haiku, which says how
+many had a result and what was left out most; the text is stored in neither the server's files nor its log
+(Anthropic may hold what is sent to its API for up to 30 days).
+
+**The model** that reads words on the Mac is NVIDIA's Parakeet TDT v3, run by
+[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx). It is not in the app: the setup screen offers it, 488 MB,
+once, and checks it against its digest. `"speech_model": "v2"` in `hud.json` uses the older one, which can be
+better with names. It is in memory only while a meeting needs it, about 1 GB. Without it the other two
+switches still work.
+
+Alone in a practice it needs no earphones, and turns the camera on itself. In a real call it needs earphones,
+as the other side would count as you, and looks only while the call has your camera on.
+
 ## Writing for a call and a test
 
 In a coding test the notes are your steps, in order. A pasted requirement line with an arrow (`[2, 7,
@@ -141,7 +180,7 @@ a blank mind, short answers, a sentence to say while coding and your last checks
 The HUD keeps its place in a meeting (the step, since when) on the Mac; the card on now is the
 daemon's, so the phone and the HUD follow each other within 10 seconds.
 
-Later: your own words written down, which needs a comparison on your own recordings first.
+Later: your own words ticked off as you say them, which needs a comparison on your own recordings first.
 
 ## Signing in
 
@@ -175,7 +214,7 @@ every key optional:
 ```json
 { "url": "https://zephyr.example.ts.net/", "stuck_key": "Alt+Shift+Space", "toggle_key": "Alt+Shift+KeyH",
   "help_key": "Alt+Shift+Slash", "mark_key": "Alt+Shift+KeyM", "pin_key": "Alt+Shift+KeyG",
-  "back_key": "Alt+Shift+KeyB", "end_key": "Alt+Shift+Digit0" }
+  "back_key": "Alt+Shift+KeyB", "end_key": "Alt+Shift+Digit0", "coach_key": "Alt+Shift+KeyC" }
 ```
 
 `url` must be `https://` (or `http://127.0.0.1`/`localhost` for a local test). Keys use Tauri's
@@ -195,7 +234,7 @@ open "Zephyr HUD.app"     # the tray icon has the menu
 ```
 
 The first Option+Shift+Space may ask for nothing; if a shortcut does nothing, check System Settings ›
-Privacy & Security for a prompt. To build yourself: `cd hud && npx @tauri-apps/cli@2.13.1 build
+Privacy & Security for a prompt. To build yourself: `cd hud && macos/speech-libs.sh && npx @tauri-apps/cli@2.13.1 build
 --bundles app` on a Mac with Rust 1.95. On Linux, `cargo clippy` needs WebKitGTK 4.1 headers (the
 workflow lists the packages); build in a container.
 
@@ -212,7 +251,7 @@ codesign --force --options runtime --timestamp --entitlements hud/macos/entitlem
 codesign --verify --strict --verbose=2 "Zephyr HUD.app"
 ```
 
-`entitlements.plist` lets a signed app use the microphone. Notarizing (`xcrun notarytool submit`, then
+`entitlements.plist` lets a signed app use the microphone and the camera. Notarizing (`xcrun notarytool submit`, then
 `xcrun stapler staple`) is needed only for a Mac that downloads the app from the web.
 
 ## Checks (on the Mac, by hand)
@@ -228,7 +267,7 @@ top over a full-screen window, and typing into the HUD over that window, which g
 |---|---|---|---|
 | 1 | The pill keeps out of the menu bar | Start a meeting; then make Meet full screen, and look at the notch if there is one | It is right below the menu bar and covers none of it. In full screen it goes to the very top within 3 seconds |
 | 2 | A tap and a hold type nothing | Caret in Meet's chat or an editor: tap Option+Shift+Space, then hold it for 2 seconds | The line, then the card while held; no character lands, and the caret stays |
-| 3 | The other keys fit your editor | Option+Shift+/, M, G, B and 0, and 1 to 9 with the list up, in your editor with a practice live, then with none | Live: the HUD answers. None: the editor has them back. Else set another in `hud.json` |
+| 3 | The other keys fit your editor | Option+Shift+/, M, G, B, C and 0, and 1 to 9 with the list up, in your editor with a practice live, then with none | Live: the HUD answers. None: the editor has them back. Else set another in `hud.json` |
 | 4 | Clicks go through | Click the call's buttons under the pill's row and beside a line | They work as if the HUD were not there |
 | 5 | Typing the question | In a call, hold Option+Shift+M, type a few words in English and in Korean, Enter, then type in the call's chat | The words are over your line; Meet stays in front, and the chat has the keyboard again |
 | 6 | Reading at a glance | A real call, 60 cm away | The pill and a line are read in one look, and the other side does not notice |
@@ -236,7 +275,9 @@ top over a full-screen window, and typing into the HUD over that window, which g
 | 8 | Signing in | Sign out and in again in the Zephyr window | Touch ID asks; the HUD comes back by itself within seconds |
 | 9 | The microphone | Tick it for a call with earphones; start; talk; end the call | macOS asks once. The other side hears you as before. *Mic on* is there while the orange dot is, and both go within a few seconds of the end |
 | 10 | The interview's band | A real interview on Meet, one story from end to end, in a window and full screen | The steps are read without leaving the camera for long; over a full-screen call it sits below the notch, and covers none of Meet's buttons |
-| 11 | Its permission | Install the next version | Unsigned: it may ask again. Signed: it does not |
+| 11 | The coach hears you | Ten sentences with ten ums, then speak very softly for five seconds, in a practice | *“um”* within two seconds for most; *Too quiet* once. Write down how many it missed |
+| 12 | The coach and the call | A real call with all three on, 20 minutes, screen shared once | The other side sees and hears you as before; the Mac stays cool; the camera's light goes off after the end |
+| 13 | Its permission | Install the next version | Unsigned: it may ask again. Signed: it does not |
 
 If a check fails because Tauri cannot do it, the design's fallback is a small Swift sidecar for
 that part alone (the on-hold MagicW files), not a rewrite.

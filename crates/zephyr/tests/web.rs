@@ -4583,8 +4583,12 @@ async fn the_meeting_rules_are_kept_by_the_server() {
         .await;
     assert_eq!(
         (&m["play"], &m["show"], &m["told"]),
-        (&json!("practice"), &json!(["left", "hints"]), &Value::Null),
-        "nobody is told of a practice"
+        (
+            &json!("practice"),
+            &json!(["left", "um", "loud", "face", "hints"]),
+            &Value::Null
+        ),
+        "with the coach, and nobody is told of a practice"
     );
     // Made real again, by either method, that group is off.
     let m = ws.meeting("set", json!({"id": id, "play": "real"})).await;
