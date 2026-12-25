@@ -19,6 +19,9 @@
   const LONG_STEP = 12 * 60;
   const BREAK = 20 * 60;
   const SOON = 15 * 60; // how long before a planned start the pill says so
+  const PICK = 3 * 60; // how long to choose a method
+  const ANSWER = 90; // an answer this long is long enough
+  const QUIET = 3 * 60; // after this long without a tap, the next one starts a new answer
   const POLL = 10; // seconds between reads of the meeting: another device may change it
 
   // Sentences to read out as they stand.
@@ -31,6 +34,13 @@
     Test: ["Run the sample, then ", "one edge case", "."],
   };
   const STAR = ["Situation", "Task", "Action", "Result"];
+  // Kept in sight while the code is written, where the talking stops first; the owner's own
+  // sentence instead, if they wrote one.
+  const ALOUD = "“I'm trying … because …”";
+  // Before handing in; the owner's own list instead, if they wrote one.
+  const CHECKS = ["Sample run", "Empty input", "Prints removed"];
+  // Cards that are no step, cue or story of their own: they come up at their moment.
+  const ASIDE = ["they_ask", "if_blank", "say", "check"];
 
   const $ = (id) => document.getElementById(id);
   const now = () => Date.now() / 1000;
@@ -43,7 +53,7 @@
     m: null, // the live meeting
     soon: null, // the prep whose start is near
     open: "", // "" | "line" | "card"
-    what: "", // on the line: "now" | "say" | "rung" | "start"; on the card: "now" | "rung"
+    what: "", // on the line: "now" | "say" | "start"; on the card: "now" | "rung" | "pick"
     say: null, // the sentence or rung on the line: {top, text}
     since: 0, // when the line or card was opened or pressed last
     held: null, // while the key is held: what was open before
@@ -51,6 +61,7 @@
     hidden: false,
     notice: null, // {text, until, late}
     told: {}, // clock notices given already, by name
+    before: 0, // which of the lines before the start was up last
     rungs: {}, // the ladder's answers read so far, by rung (and card)
     at: null, // this meeting's own place, kept on this Mac: see `place`
   };
@@ -136,7 +147,7 @@
   }
 
   function leave() {
-    Object.assign(ui, { m: null, soon: null, open: "", what: "", say: null, held: null, pinned: false, notice: null, told: {}, rungs: {}, at: null });
+    Object.assign(ui, { m: null, soon: null, open: "", what: "", say: null, held: null, pinned: false, notice: null, told: {}, before: 0, rungs: {}, at: null });
   }
 
   function take(m) {
@@ -154,6 +165,19 @@
       ui.at.cur = m.cur;
       go(Math.max(0, items(m).findIndex((i) => i.card === m.cur)));
     }
+    pace(m);
+  }
+
+  // Tells the daemon which stage of a coding test began, for the look back at its end.
+  function pace(m) {
+    const stage = isCode(m) && !timeOnly(m) && (here(m) || {}).stage;
+    if (!stage || ui.at.stage === stage) return;
+    const before = ui.at.stage;
+    ui.at.stage = stage;
+    keep();
+    rpc("zephyr.meeting_set", { id: m.id, stage }).catch(() => {
+      if (ui.at && ui.at.id === m.id && ui.at.stage === stage) ui.at.stage = before; // the next read tries again
+    });
   }
 
   // This meeting's place on this Mac: the item on now and since when, the highest rung opened here
@@ -182,8 +206,10 @@
       ui.at.since = now();
       ui.at.help = 0;
       delete ui.told.step;
+      delete ui.told.plan;
     }
     keep();
+    if (ui.m) pace(ui.m);
   }
 
   // ---- what the meeting is ----
@@ -228,11 +254,39 @@
     return (t.match(/[^.!?]+[.!?]*/g) || [t]).map((s) => s.trim()).filter(Boolean);
   }
 
+  const tagged = (m, name) => (m.cards || []).filter((c) => c.tag === name);
+
+  // A story's numbers, each with the words around it: "3 days to restore". Nerves lose them first.
+  function numbers(text) {
+    const near = clean(text).split(/[.;!?]\s+|,\s+|\s+(?:\/|→)\s+/).filter((s) => /\d/.test(s));
+    return near.slice(0, 3).map((s) => {
+      const t = s.trim().replace(/[.;!?]$/, "");
+      const [n] = t.match(/[$€£₩]?\d[\d.,]*(?:\s?%|[kKmMbBx]\b)?/);
+      const at = t.indexOf(n);
+      return [t.slice(0, at), n, t.slice(at + n.length)];
+    });
+  }
+
+  // The problem's example, [given, gives]: a built-in one's, or the owner's line with an arrow.
+  function example(m) {
+    const p = m.problem || {};
+    if (p.example) return p.example;
+    const own = (p.reqs || []).find((line) => /→|->/.test(line));
+    return own ? own.split(/→|->/).slice(0, 2).map((s) => s.trim()) : null;
+  }
+
+  // The problem to read aloud, a sentence at a time.
+  function sentences(m) {
+    const p = m.problem || {};
+    if (p.text) return (clean(p.text).match(/[^.!?]+[.!?]*/g) || []).map((s) => s.trim()).filter(Boolean);
+    return (p.reqs || []).filter((line) => !/→|->/.test(line));
+  }
+
   const steps = (m) => {
     const rung = ui.rungs[3];
     // The problem's own pseudocode once its rung is open, else the steps the owner wrote.
     if (rung && ladder(m) && ui.at.rung >= 3) return rung.steps.map((s) => ({ text: [s.pre, s.kw, s.post] }));
-    return (m.cards || []).map((c) => ({ text: bold(c.text, c.kw) }));
+    return (m.cards || []).filter((c) => !ASIDE.includes(c.tag)).map((c) => ({ text: bold(c.text, c.kw) }));
   };
 
   // What taps go through, in order: a chat's cards, each story's parts, or a problem's stages with
@@ -243,14 +297,20 @@
       if (timeOnly(m)) return [];
       const stage = (name) => ({ st: name, stage: name, text: STAGES[name] });
       const own = steps(m);
-      const code = own.map((s, i) => ({ st: "Code " + (i + 1) + "/" + own.length, stage: "Code", text: s.text, n: own.length, i }));
-      return [stage("Read"), stage("Example"), stage("Plan"), ...(code.length ? code : [{ st: "Code", stage: "Code", text: ["Write the ", "smallest version", " that runs."] }]), stage("Test")];
+      const said = tagged(m, "say")[0];
+      const foot = said ? clean(said.text) : ALOUD;
+      const code = own.map((s, i) => ({ st: "Code " + (i + 1) + "/" + own.length, stage: "Code", text: s.text, n: own.length, i, foot }));
+      const read = sentences(m);
+      const aloud = read.map((t, i) => ({ st: "Read " + (i + 1) + "/" + read.length, stage: "Read", top: "Read it aloud", text: [t, "", ""], n: read.length, i }));
+      return [stage("Read"), ...aloud, stage("Example"), stage("Plan"), ...(code.length ? code : [{ st: "Code", stage: "Code", text: ["Write the ", "smallest version", " that runs."], foot }]), stage("Test")];
     }
-    const mine = cards.map((c, i) => [c, i]).filter(([c]) => c.tag !== "they_ask");
+    const all = cards.map((c, i) => [c, i]).filter(([c]) => !ASIDE.includes(c.tag));
+    // The words to end with come last, wherever they were written.
+    const mine = all.filter(([c]) => c.tag !== "close").concat(all.filter(([c]) => c.tag === "close"));
     const picked = cards[m.cur];
     const asked = picked && picked.tag === "they_ask" ? [{ st: "Answer", card: m.cur, text: bold(picked.text, picked.kw), top: "They asked" }] : [];
     if (m.kind === "chat") {
-      const all = mine.map(([c, i], at) => ({ st: at + 1 + "/" + mine.length + " " + short(c), name: short(c), card: i, text: bold(c.text, c.kw), top: c.todo ? "You promised" : "Your cue card", n: mine.length, i: at }));
+      const all = mine.map(([c, i], at) => ({ st: at + 1 + "/" + mine.length + " " + short(c), name: short(c), card: i, text: bold(c.text, c.kw), top: c.tag === "close" ? "To end" : c.todo ? "You promised" : "Your cue card", n: mine.length, i: at }));
       return all.concat(asked);
     }
     return mine.flatMap(([c, i]) => {
@@ -262,6 +322,9 @@
       });
     }).concat(asked);
   }
+
+  // The first item of a stage.
+  const first = (m, stage) => Math.max(0, items(m).findIndex((i) => i.stage === stage));
 
   function here(m) {
     const all = items(m);
@@ -284,7 +347,7 @@
 
   // What is still to be brought up on a call.
   function pending(m) {
-    const rest = items(m).filter((i) => i.top !== "They asked").slice(ui.at.pos + 1);
+    const rest = items(m).filter((i) => i.top !== "They asked").slice(ui.at.pos + 1).filter((i) => m.cards[i.card].tag !== "close");
     const ask = rest.find((i) => m.cards[i.card].tag === "my_q") || rest[0];
     return ask ? ask.name : null;
   }
@@ -316,7 +379,12 @@
         return start + (ask ? " · ask: " + short(ask) : "");
       });
       const aids = isCode(m) && !timeOnly(m);
-      once("step", aids && rest > 0 && now() - ui.at.since >= LONG_STEP && !["Test"].includes((here(m) || {}).stage), () => minutes(now() - ui.at.since) + " on this step");
+      const stage = (here(m) || {}).stage;
+      const on = now() - ui.at.since;
+      once("plan", aids && rest > 0 && stage === "Plan" && on >= PICK, () => "3 min up · pick one");
+      once("step", aids && rest > 0 && on >= LONG_STEP && stage !== "Test", () => minutes(on) + " on this step" + (ladder(m) && ui.at.rung < 5 ? " · ⌥⇧/ for help" : ""));
+      const answer = m.kind === "interview" && ui.at.answer;
+      if (answer) once("answer" + answer.at, now() - answer.at >= ANSWER && now() - answer.at < 2 * ANSWER, () => "This answer: wrap up");
       const breaks = Math.floor(spent(m) / BREAK);
       if ((aids || m.accom) && rest > 0) once("break" + breaks, breaks > 0 && spent(m) % BREAK < 60, () => breaks * 20 + " min in · 1 min break?");
     }
@@ -340,37 +408,73 @@
     ui.notice = null;
   }
 
+  // Goes to item `pos`. The daemon keeps which card that is, for the phone and the ordinary window.
+  function move(m, pos) {
+    go(pos);
+    const card = items(m)[pos].card;
+    if (card !== undefined && card !== m.cur) {
+      m.cur = ui.at.cur = card;
+      keep();
+      rpc("zephyr.meeting_set", { id: m.id, cur: card }).catch(() => null);
+    }
+  }
+
+  // An answer begins with the first line of its story, or with a tap after a long quiet.
+  function answering(m) {
+    if (m.kind !== "interview") return;
+    const card = here(m).card;
+    if (m.cards[card].tag) return; // the owner's own questions are no answers
+    const old = ui.at.answer;
+    const same = old && old.card === card && now() - old.last < QUIET;
+    ui.at.answer = { card, at: same ? old.at : now(), last: now() };
+    if (!(ui.at.used || []).includes(card)) ui.at.used = (ui.at.used || []).concat(card);
+    keep();
+  }
+
   // A tap: the line for now; again while it is fresh, the next one; past the last it folds.
   async function tap() {
     if (!ui.m) return start();
     const m = ui.m;
     if (timeOnly(m)) return;
+    if (ui.open === "card" && ui.what === "pick") return pick(m, 0);
     const all = items(m);
     if (!all.length) return say("No cards · write some in Zephyr");
     const fresh = ui.open === "line" && ui.what === "now" && now() - ui.since < DIM;
     if (fresh) {
       if (ui.at.pos >= all.length - 1) return close();
-      go(ui.at.pos + 1);
-      const card = all[ui.at.pos].card;
-      if (card !== undefined && card !== m.cur) {
-        m.cur = ui.at.cur = card;
-        keep();
-        rpc("zephyr.meeting_set", { id: m.id, cur: card }).catch(() => null);
-      }
+      move(m, ui.at.pos + 1);
     }
+    answering(m);
     open("line", "now");
   }
 
-  // Before the call: the first words, then a second tap starts the clock.
+  // The lines before the start, in order: what it is for, then the first words of a chat; the
+  // stories by name and the owner's line for a blank mind in an interview; the first move of a test.
+  function lines(m) {
+    const name = clean(m.person).split(" ")[0];
+    if (m.kind === "chat") {
+      const goal = clean(m.purpose).trim();
+      return [...(goal ? [["Goal: ", goal, ""]] : []), ["“Hi" + (name ? " " + name : "") + ", ", "thanks for making time", ".”"]];
+    }
+    if (isCode(m)) return [timeOnly(m) ? ["A real test: ", "the time only", ""] : STAGES.Read];
+    const names = stories(m).slice(0, 4).map((i) => short(m.cards[i])).join(" · ");
+    const blank = tagged(m, "if_blank")[0];
+    const all = [...(names ? [["", names, ""]] : []), ...(blank ? [bold(blank.text, blank.kw)] : [])];
+    return all.length ? all : [["Take ", "one breath", " and say hello."]];
+  }
+
+  // Before the call: a tap for each of those lines, and one more to start the clock. Once it is
+  // time, the last of them comes first.
   async function start() {
     const m = ui.soon;
     if (net.out) return core({ open: "signin" });
     if (!m) return core({ open: "app" });
-    if (!(ui.open === "line" && ui.what === "start")) {
-      const first = (m.cards || []).find((c) => !c.tag);
-      const name = clean(m.person).split(" ")[0];
-      const text = m.kind !== "chat" ? (first && !isCode(m) ? bold(first.text, first.kw) : STAGES.Read) : ["“Hi" + (name ? " " + name : "") + ", ", "thanks for making time", ".”"];
-      return open("line", "start", { top: starts(m), text, foot: "Tap again when it begins" });
+    const all = lines(m);
+    const last = all.length - 1;
+    const on = ui.open === "line" && ui.what === "start";
+    if (!on || ui.before < last) {
+      ui.before = m.plan_at <= now() + 30 ? last : Math.min(last, on ? ui.before + 1 : ui.before);
+      return open("line", "start", { top: starts(m), text: all[ui.before], foot: ui.before < last ? "Tap for the next" : "Tap again when it begins" });
     }
     close();
     try {
@@ -388,12 +492,27 @@
   async function help() {
     const m = ui.m;
     if (!m || timeOnly(m)) return;
-    if (m.kind === "chat") return open("line", "say", { top: "Say this", text: AGAIN });
+    if (m.kind === "chat") {
+      // Asking again, or how to end: near the end the other way round. Each press the other one.
+      const end = tagged(m, "close")[0];
+      const said = [{ top: "Say this", text: AGAIN }, ...(end ? [{ top: "To end", text: bold(end.text, end.kw) }] : [])];
+      if (left(m) <= 5 * 60) said.reverse();
+      const at = ui.open === "line" && ui.what === "say" ? said.findIndex((one) => one.top === ui.say.top) : -1;
+      return open("line", "say", said[(at + 1) % said.length]);
+    }
     if (!isCode(m)) {
+      if (ui.open === "card" && ui.what === "pick") return pick(m, 1);
       ui.at.help = (ui.at.help || 0) + 1;
-      // Words to buy time first; the hints after them, in practice.
-      if (!ladder(m) || ui.at.help === 1) return open("line", "say", { top: "Take one breath, then say", text: THINK });
-      const got = await rung(m, Math.min(3, ui.at.help - 1));
+      // Words to buy time first, then which story; the hints after them, in practice.
+      const two = now() - (ui.at.picked || 0) < QUIET ? [] : pair(m);
+      const deeper = ui.at.help - (two.length ? 2 : 1);
+      if (ui.at.help > 1 && deeper === 0) return open("card", "pick", { two });
+      if (ui.at.help === 1 || !ladder(m)) {
+        ui.at.help = 1;
+        const own = tagged(m, "if_blank")[0];
+        return open("line", "say", { top: "Take one breath, then say", text: own ? bold(own.text, own.kw) : THINK });
+      }
+      const got = await rung(m, Math.min(3, deeper));
       if (got) open("line", "say", { top: "Practice hint " + got.rung + " of 3", text: [got.pre, got.kw, got.post] });
       return;
     }
@@ -404,12 +523,38 @@
     const got = await rung(m, Math.min(5, ui.at.rung + 1));
     if (!got) return;
     ui.at.rung = Math.max(ui.at.rung, got.rung);
-    if (got.rung === 3) go(3); // the first step of the pseudocode
-    else if (got.rung < 3 && ui.at.pos < 2) go(2);
+    if (got.rung === 3) go(first(m, "Code")); // the first step of the pseudocode
+    else if (got.rung < 3 && ui.at.pos < first(m, "Plan")) go(first(m, "Plan"));
     keep();
     if (got.rung === 1) return open("line", "say", { top: "Nudge", text: [got.pre, got.kw, got.post] });
     if (got.rung === 3) return open("line", "now");
     open("card", "rung", got);
+  }
+
+  // The owner's stories: the cards with no other part to play.
+  const stories = (m) => (m.cards || []).map((c, i) => i).filter((i) => !m.cards[i].tag && !m.cards[i].todo);
+
+  // Two stories to choose from, the likelier first: by the words of the question the owner typed,
+  // then the ones not told yet. Nothing listens, and no model ranks them.
+  function pair(m) {
+    const typed = (m.notes || []).filter((n) => n.text.trim() && now() - n.at < 5 * 60).pop();
+    const words = typed ? clean(typed.text).toLowerCase().match(/[\p{L}\d]{4,}/gu) || [] : [];
+    const score = (i) => words.filter((w) => m.cards[i].text.toLowerCase().includes(w)).length;
+    const told = (i) => ((ui.at.used || []).includes(i) ? 1 : 0);
+    const all = stories(m).sort((a, b) => score(b) - score(a) || told(a) - told(b) || a - b);
+    return all.length > 1 ? all.slice(0, 2) : [];
+  }
+
+  // The story chosen on the card: its first line comes up.
+  function pick(m, n) {
+    const card = ui.say.two[n];
+    const pos = items(m).findIndex((i) => i.card === card);
+    if (pos < 0) return close();
+    ui.at.picked = now();
+    move(m, pos);
+    ui.at.help = 0;
+    answering(m);
+    open("line", "now");
   }
 
   // One rung of the ladder. The daemon refuses it outside practice with hints on, whatever is here.
@@ -431,7 +576,9 @@
     const m = ui.m;
     if (!m || timeOnly(m)) return;
     try {
-      const { note } = await rpc("zephyr.meeting_note", { id: m.id, text: "" });
+      // On a call the mark remembers what was on: the wrap-up names it.
+      const card = isCode(m) ? undefined : (here(m) || {}).card;
+      const { note } = await rpc("zephyr.meeting_note", Object.assign({ id: m.id, text: "" }, card === undefined ? {} : { card }));
       m.notes.push(note);
       say((isCode(m) ? "Marked " : "Parked ") + hhmm(note.at));
     } catch (_) {
@@ -450,10 +597,10 @@
   let down = false;
 
   function hold() {
-    if (!ui.m || timeOnly(ui.m) || ui.pinned) return;
+    if (ui.m ? timeOnly(ui.m) || ui.pinned : !ui.soon) return;
     ui.held = { open: ui.open, what: ui.what, say: ui.say, since: ui.since };
-    const rungCard = ui.open === "card" && ui.what === "rung";
-    if (!rungCard) open("card", "now");
+    const stays = ui.open === "card" && ui.what !== "now";
+    if (!stays) open("card", "now");
     render();
   }
 
@@ -506,6 +653,8 @@
     const late = rest <= (isCode(m) && m.minutes > 20 ? 600 : 300);
     const at = here(m);
     let st = timeOnly(m) ? (rest > 0 ? minutes(rest) + " left" : "") : at ? at.st : "";
+    const choose = at && at.stage === "Plan" ? PICK - (now() - ui.at.since) : 0;
+    if (choose > 0) st = "Pick one in " + Math.ceil(choose / 60) + " min";
     if (rest <= -60) st = "+" + Math.floor(-rest / 60) + " min" + (st ? " · " + st : "");
     if (!net.ws) st = "Offline" + (st ? " · " + st : "");
     if (ui.notice) st = ui.notice.text;
@@ -519,7 +668,7 @@
     if (!at) return null;
     let top = at.top || null;
     if (m.kind === "interview") top = at.top || question(m) || "Your story";
-    return { top, text: at.text, n: at.n > 1 ? at.n : 0, i: at.i };
+    return { top, text: at.text, n: at.n > 1 ? at.n : 0, i: at.i, foot: at.foot };
   }
 
   const since = (secs) => (secs >= 60 ? minutes(secs) + " on this step" : null);
@@ -533,7 +682,11 @@
   // steps while writing.
   function cardOf() {
     const m = ui.m;
-    if (!m) return null;
+    if (!m) return ui.soon ? beforeCard(ui.soon) : null;
+    if (ui.what === "pick" && ui.say) {
+      const about = (i) => ({ name: short(m.cards[i]), cost: parts(m.cards[i].text)[0], why: "" });
+      return { at: "top", title: "Which story?", vs: ui.say.two.map(about), foot: "Tap: the first · ⌥⇧/: the second" };
+    }
     if (ui.what === "rung" && ui.say) {
       const got = ui.say;
       const foot = "Practice only · " + got.rung + " of 5";
@@ -549,16 +702,42 @@
       if (!at) return null;
       const all = items(m);
       const story = all.filter((i) => i.card === at.card);
-      return { at: "top", title: short(m.cards[at.card]), list: story.map((i) => ({ text: i.name, state: i.i === at.i ? "on" : i.i < at.i ? "past" : "" })), foot: [question(m), marked(m)].filter(Boolean).join(" · ") || "Your story card" };
+      return { at: "top", title: short(m.cards[at.card]), list: story.map((i) => ({ text: i.name, state: i.i === at.i ? "on" : i.i < at.i ? "past" : "" })), nums: numbers(m.cards[at.card].text), foot: [question(m), marked(m)].filter(Boolean).join(" · ") || "Your story card" };
+    }
+    if (at.stage === "Example" && example(m)) return { at: "side", title: "Example", eg: example(m), foot: m.problem.id ? "From the problem text" : "The line you pasted" };
+    if (at.stage === "Test") {
+      const own = tagged(m, "check").map((c) => clean(c.text));
+      const done = ui.at.checks || [];
+      const list = (own.length ? own : CHECKS).map((text, i) => ({ text, done: done.includes(i), state: done.includes(i) ? "past" : "" }));
+      const open = (m.problem && m.problem.reqs ? m.problem.reqs.length : 0) - (m.reqs_done || []).length;
+      return { at: "side", title: "Before you hand in " + list.filter((c) => c.done).length + "/" + list.length, checks: tickOff, list, foot: open > 0 ? open + (open === 1 ? " requirement" : " requirements") + " not checked" : null };
     }
     const reqs = (m.problem && m.problem.reqs) || [];
     if (reqs.length && at.stage !== "Code") {
       const done = m.reqs_done || [];
       const first = reqs.findIndex((_, i) => !done.includes(i));
-      return { at: "side", title: "Requirements " + done.length + "/" + reqs.length, checks: true, list: reqs.map((text, i) => ({ text, state: done.includes(i) ? "past" : i === first ? "on" : "", done: done.includes(i) })), foot: m.problem.id ? "Split from the problem text" : "Lines you pasted" };
+      return { at: "side", title: "Requirements " + done.length + "/" + reqs.length, checks: check, list: reqs.map((text, i) => ({ text, state: done.includes(i) ? "past" : i === first ? "on" : "", done: done.includes(i) })), foot: m.problem.id ? "Split from the problem text" : "Lines you pasted" };
     }
     const code = items(m).filter((i) => i.stage === "Code");
     return { at: "side", title: "Steps", list: code.map((i) => ({ text: i.text.join(""), state: i.i === at.i ? "on" : i.i < at.i ? "past" : "" })), foot: [since(now() - ui.at.since), marked(m)].filter(Boolean).join(" · ") || null };
+  }
+
+  // Before the start, held: who it is, what for, and what was promised last time or for today.
+  function beforeCard(m) {
+    const owed = (m.promised || []).concat((m.cards || []).filter((c) => c.todo).map((c) => c.text));
+    const list = [
+      ...(m.purpose ? ["Goal: " + m.purpose] : []),
+      ...[...new Set(owed)].slice(0, 3).map((t) => "You promised: " + t),
+      ...(m.kind === "interview" ? stories(m).map((i) => short(m.cards[i])) : []),
+    ];
+    return { at: "top", title: m.person || m.title, plain: true, list: list.map((text) => ({ text, state: "" })), foot: starts(m) };
+  }
+
+  // A check before handing in: kept on this Mac with the place.
+  function tickOff(index, on) {
+    ui.at.checks = (ui.at.checks || []).filter((i) => i !== index).concat(on ? [index] : []);
+    keep();
+    render();
   }
 
   function drawPill(p) {
@@ -617,22 +796,35 @@
       const list = el("ol", c.two ? "two" : "");
       c.list.forEach((row, i) => {
         const li = el("li", row.state);
-        const sign = c.checks ? (row.done ? "✓" : "○") : row.state === "past" ? "✓" : row.state === "on" ? "▸" : String(i + 1);
+        const sign = c.plain ? "•" : c.checks ? (row.done ? "✓" : "○") : row.state === "past" ? "✓" : row.state === "on" ? "▸" : String(i + 1);
         li.append(el("span", "", sign), el("span", "", row.text));
         if (c.checks) {
           li.setAttribute("role", "checkbox");
           li.setAttribute("aria-checked", String(!!row.done));
-          li.addEventListener("click", () => check(i, !row.done));
+          li.addEventListener("click", () => c.checks(i, !row.done));
         }
         list.append(li);
       });
       all.push(list);
     }
+    if (c.eg) {
+      const eg = el("p", "eg", c.eg[0] + " → ");
+      eg.append(el("strong", "", c.eg[1]));
+      all.push(eg);
+    }
+    if (c.nums && c.nums.length) {
+      const row = el("p", "nums");
+      c.nums.forEach((n, i) => {
+        if (i) row.append(" · ");
+        rich(row, n);
+      });
+      all.push(row);
+    }
     if (c.vs) {
       const vs = el("div", "vs");
       c.vs.forEach((w, i) => {
         const one = el("div", i === 0 ? "fits" : "");
-        one.append(el("b", "", w.name), clean(w.cost), el("br"), clean(w.why));
+        one.append(el("b", "", w.name), clean(w.cost), ...(w.why ? [el("br"), clean(w.why)] : []));
         vs.append(one);
       });
       all.push(vs);

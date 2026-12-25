@@ -23,6 +23,8 @@ pub struct Words {
 
 pub struct Guide {
     pub id: &'static str,
+    /// One example, what is given and what it gives, the same in both languages.
+    pub example: (&'static str, &'static str),
     /// What is blanked out of the answer for the skeleton: each part is in the code exactly
     /// once, and what is around it stays.
     blanks: &'static [&'static str],
@@ -37,6 +39,7 @@ const fn method(name: &'static str, cost: &'static str, why: &'static str) -> Me
 pub const GUIDES: &[Guide] = &[
     Guide {
         id: "pair",
+        example: ("[2, 7, 11], goal 9", "[0, 1]"),
         blanks: &["goal - x in", "seen[goal - x]", "seen[x]"],
         ko: Words {
             methods: [
@@ -75,6 +78,7 @@ pub const GUIDES: &[Guide] = &[
     },
     Guide {
         id: "brackets",
+        example: ("([])", "true"),
         blanks: &[
             "c in match",
             "not stack or stack.pop() != match[c]",
@@ -118,6 +122,7 @@ pub const GUIDES: &[Guide] = &[
     },
     Guide {
         id: "window",
+        example: ("abcabcbb", "3"),
         blanks: &["last.get(c, -1) >= left", "last[c] + 1", "right - left + 1"],
         ko: Words {
             methods: [
@@ -156,6 +161,7 @@ pub const GUIDES: &[Guide] = &[
     },
     Guide {
         id: "rooms",
+        example: ("[0, 30], [5, 10], [15, 20]", "2"),
         blanks: &[
             "ends and ends[0] <= start",
             "heapq.heapreplace(ends, end)",

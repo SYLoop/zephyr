@@ -59,6 +59,8 @@ strong { color: #fff; font-weight: 700; }
 #card small { margin-top: 9px; }
 #card pre { margin: 0; font: 13.5px/1.5 ui-monospace, Menlo, Consolas, monospace; white-space: pre; overflow: hidden; }
 #card u { padding: 0 5px; border-radius: 5px; background: #3a3c55; color: #c9cbff; text-decoration: none; }
+.eg, .nums { margin: 0; font-size: 17px; line-height: 1.35; color: #dedee4; overflow-wrap: anywhere; }
+.nums { margin-top: 9px; font-size: 15px; }
 .vs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .vs div { padding: 9px 10px; border-radius: 11px; background: #24242b; font-size: 13.5px; line-height: 1.4; color: #d6d6dc; }
 .vs .fits { background: #32355c; color: #eeeeff; }

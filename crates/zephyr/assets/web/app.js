@@ -1180,7 +1180,9 @@
   const SOON_SECS = 5 * 60;
   const RESUME_SECS = 30 * 60;
   const MAX_REQS = 12;
-  const CAT_ORDER = ["main", "they_ask", "my_q", "promise"];
+  const CAT_ORDER = ["main", "they_ask", "my_q", "close", "if_blank", "say", "check", "promise"];
+  // Cards that no list steps through: they come up at their own moment, in the desktop HUD.
+  const CAT_ASIDE = ["promise", "if_blank", "say", "check"];
 
   // The meeting screen's words, in the meeting's own language: "ko" is Korean, "en" and "mix"
   // English. The list of meetings and the banner, outside any one meeting, are English like the
@@ -1238,7 +1240,7 @@
       ownProblem: "실제 문제",
       ownProblemSub: "문제는 고르지 않아요 · 요구사항 줄만 붙여넣어도 돼요 (안 해도 돼요)",
       reqsField: "요구사항 줄 · 한 줄에 하나, 12줄까지",
-      reqsPh: "예: 빈 배열이면 0을 돌려준다",
+      reqsPh: "예: 빈 배열이면 0을 돌려준다\n[2, 7, 11], 목표 9 → [0, 1] (화살표가 있는 줄은 예시가 돼요)",
       qTimeCode: "시간은 얼마나 쓸까요?",
       qTime: "얼마나 할까요?",
       lengthAria: "길이",
@@ -1253,11 +1255,11 @@
       cardsSubCode: "연습이나 편의 지원 때 진행 화면에 그대로 보여요.",
       aiNote: "AI가 쓴 줄엔 [AI]가 붙어요. 지금은 모두 내가 쓴 줄이에요.",
       pasteTip: "여러 줄을 붙여넣으면 줄마다 카드가 돼요. 아래 칸은 모두 안 써도 돼요.",
-      cat: { main: "큐카드", they_ask: "상대가 물을 것", my_q: "내 질문", promise: "약속·할 일" },
+      cat: { main: "큐카드", they_ask: "상대가 물을 것", my_q: "내 질문", close: "끝맺는 말", if_blank: "머리가 하얘지면", say: "쓰면서 할 말", check: "내기 전 확인", promise: "약속·할 일" },
       catIv: { main: "내 이야기" },
       catCode: { main: "내 메모" },
-      catSub: { they_ask: "질문: 내 짧은 답, 한 줄로", my_q: "끝에 물어볼 것", promise: "진행 중 맨 위에 고정되고, 끝나면 할 일에 들어가요." },
-      cardPh: { chat: "예: 근황: 이직 후 팀 분위기", interview: "예: 상황 / 할 일 / 한 일 / 결과", coding: "예: 내 순서: 빈 사전 만들기", they_ask: "예: 왜 우리 회사?: 결제 규모가 커서", my_q: "예: 팀이 요즘 가장 고민하는 것은?", promise: "예: 이력서 보내기" },
+      catSub: { they_ask: "질문: 내 짧은 답, 한 줄로", my_q: "끝에 물어볼 것", close: "마지막에 할 말 한 줄", if_blank: "그때 할 말 한 줄. HUD에서 ⌥⇧/를 누르면 보여요.", say: "코드를 쓰는 동안 HUD에 작게 보여요.", check: "세 개면 충분해요. 비우면 기본 셋이 보여요.", promise: "진행 중 맨 위에 고정되고, 끝나면 할 일에 들어가요." },
+      cardPh: { chat: "예: 근황: 이직 후 팀 분위기", interview: "예: 상황 / 할 일 / 한 일 / 결과", coding: "예: 내 순서: 빈 사전 만들기", they_ask: "예: 왜 우리 회사?: 결제 규모가 커서", my_q: "예: 팀이 요즘 가장 고민하는 것은?", close: "예: 오늘 링크 보낼게요. 고맙습니다.", if_blank: "예: 잠시 생각해 볼게요.", say: "예: 지금은 …를 해 보고 있어요. 왜냐하면 …", check: "예: 빈 목록으로 돌려 보기", promise: "예: 이력서 보내기" },
       me: "[나]",
       cardAria: (n) => "카드 " + n,
       kwPh: "굵게 볼 말 (선택)",
@@ -1285,7 +1287,7 @@
       assistSubOn: "끄면 라벨도 사라져요",
       assistSubOff: '켜면 "답·힌트 켜짐"이 화면에 계속 보여요',
       accomSubIv: "시간, 내 메모, 어디까지 했지, 쉬는 알림. 허락받을 때 모두 말하세요. 답·힌트는 없어요.",
-      accomSubCode: "시간, 쉬는 알림, 미리 쓴 내 순서와 메모, 어디까지 했지, 읽기 도움, 요구사항 체크. 감독관에게 이 항목을 모두 허락받으세요. 답·힌트는 없어요.",
+      accomSubCode: "시간, 쉬는 알림, 미리 쓴 내 순서와 메모, 어디까지 했지, 읽기 도움, 요구사항 체크, 문제에 있는 예시, 쓰면서 할 말, 내기 전 확인 목록. 감독관에게 이 항목을 모두 허락받으세요. 답·힌트는 없어요.",
       titleField: (t) => "제목 (비우면 「" + t + "」)",
       back: "이전",
       list: "목록",
@@ -1532,6 +1534,14 @@
       realWrapSub: "실전에서는 아무것도 듣거나 적지 않았어요. 기억날 때 한 줄만 남겨 두세요.",
       oneLine: "한 줄 남기기",
       nextOne: "다음에 해 볼 것 하나",
+      promiseQ: "무엇을 약속했나요?",
+      promisePh: "예: 이력서 보내기 (없으면 비워 두세요)",
+      promiseSub: "할 일에 들어가요.",
+      againPick: "다시 연습할 이야기 하나",
+      again: (t) => "다시 연습: " + t,
+      longest: "가장 오래 머문 곳",
+      stageTook: (stage, n) => ({ Read: "읽기", Example: "예시", Plan: "방법 고르기", Code: "코드 쓰기", Test: "확인" }[stage]) + " · " + n + "분",
+      STAGE_NEXT: { Read: "한 문장씩 소리 내어 읽기", Example: "작은 예시 하나만 손으로 풀기", Plan: "3분 안에 방법 고르기", Code: "쓰기 전에 단계부터 적기", Test: "더 일찍 돌려 보기" },
       nextOnePh: "예: 내일 답 없이 다시 풀기",
       retryNoHints: "내일 답 없이 다시 풀기",
       nothingSentChat: "직접 보내기를 누르고 패스키로 확인하기 전에는 아무것도 보내지 않아요.",
@@ -1629,7 +1639,7 @@
       ownProblem: "The real problem",
       ownProblemSub: "No built-in problem · paste its requirement lines if you like (optional)",
       reqsField: "Requirement lines · one per line, up to 12",
-      reqsPh: "e.g. Return 0 for an empty array",
+      reqsPh: "e.g. Return 0 for an empty array\n[2, 7, 11], goal 9 → [0, 1]  (a line with an arrow becomes your example)",
       qTimeCode: "How long is the test?",
       qTime: "How long is the call?",
       lengthAria: "Length",
@@ -1644,11 +1654,11 @@
       cardsSubCode: "Shown on the live screen in practice or with accommodation.",
       aiNote: "Lines written by AI are marked [AI]. Right now every line is yours.",
       pasteTip: "Paste several lines and each becomes a card. Every section below is optional.",
-      cat: { main: "Cue cards", they_ask: "They may ask", my_q: "My questions", promise: "Promises" },
+      cat: { main: "Cue cards", they_ask: "They may ask", my_q: "My questions", close: "To end", if_blank: "If I go blank", say: "Say while coding", check: "Before I hand in", promise: "Promises" },
       catIv: { main: "My stories" },
       catCode: { main: "My notes" },
-      catSub: { they_ask: "Question: your short answer, in one line", my_q: "To ask near the end", promise: "Pinned at the top during the call; they become to-dos after." },
-      cardPh: { chat: "e.g. Catch-up: how's the new team", interview: "e.g. Situation / task / action / result", coding: "e.g. My step: make an empty map", they_ask: "e.g. Why us?: your payments scale", my_q: "e.g. What's the team's biggest problem now?", promise: "e.g. Send my resume" },
+      catSub: { they_ask: "Question: your short answer, in one line", my_q: "To ask near the end", close: "One line to finish with", if_blank: "One line to say then. In the HUD, Option+Shift+/ shows it.", say: "Shown small in the HUD while you write code.", check: "Three are enough. Leave empty for the usual three.", promise: "Pinned at the top during the call; they become to-dos after." },
+      cardPh: { chat: "e.g. Catch-up: how's the new team", interview: "e.g. Situation / task / action / result", coding: "e.g. My step: make an empty map", they_ask: "e.g. Why us?: your payments scale", my_q: "e.g. What's the team's biggest problem now?", close: "e.g. I'll send the link today. Thank you.", if_blank: "e.g. Let me think about that for a second.", say: "e.g. I'm trying … because …", check: "e.g. Try an empty list", promise: "e.g. Send my resume" },
       me: "[Me]",
       cardAria: (n) => "Card " + n,
       kwPh: "Word to bold (optional)",
@@ -1676,7 +1686,7 @@
       assistSubOn: "Turning it off removes the label",
       assistSubOff: 'Turn on and "hints on" stays on screen',
       accomSubIv: "Time, your notes, where-was-I, break reminders. Name them all when you ask. No hints or answers.",
-      accomSubCode: "Time, break reminders, your own steps and notes written before, where-was-I, reading aid, requirement checklist. Ask the proctor to approve every one of these. No hints or answers.",
+      accomSubCode: "Time, break reminders, your own steps and notes written before, where-was-I, reading aid, requirement checklist, the problem's own example, your sentence to say while coding, your check list before handing in. Ask the proctor to approve every one of these. No hints or answers.",
       titleField: (t) => "Title (empty = “" + t + "”)",
       back: "Back",
       list: "List",
@@ -1919,6 +1929,14 @@
       realWrapSub: "Nothing listened or wrote anything during the real session. Leave one line while you remember.",
       oneLine: "One line to remember",
       nextOne: "One thing to try next",
+      promiseQ: "What did you promise?",
+      promisePh: "e.g. Send my resume (leave empty if nothing)",
+      promiseSub: "It goes to your to-dos.",
+      againPick: "One story to practice again",
+      again: (t) => "Practice again: " + t,
+      longest: "Longest on",
+      stageTook: (stage, n) => ({ Read: "Reading", Example: "The example", Plan: "Picking a method", Code: "Writing code", Test: "Testing" }[stage]) + " · " + n + " min",
+      STAGE_NEXT: { Read: "Read it aloud, a sentence at a time", Example: "Work one small example by hand", Plan: "Pick a method within 3 minutes", Code: "Write the steps before the code", Test: "Run it earlier" },
       nextOnePh: "e.g. Solve it again tomorrow without hints",
       retryNoHints: "Solve it again tomorrow without hints",
       nothingSentChat: "Nothing is sent until you press Send and confirm it with your passkey.",
@@ -2131,7 +2149,7 @@
   const noLadder = (m) => m.kind === "coding" && !builtIn(m);
 
   // A card's section: a promise (todo), a question they may ask, my question, or the main list.
-  const catOf = (c) => (c.todo ? "promise" : c.tag === "they_ask" || c.tag === "my_q" ? c.tag : "main");
+  const catOf = (c) => (c.todo ? "promise" : c.tag || "main");
 
   function catTitle(kind, cat) {
     if (cat === "main" && kind === "interview") return tx("catIv").main;
@@ -2745,12 +2763,12 @@
 
   // The sections a kind's prep offers: the main list, then the quick optional ones.
   function catsFor(kind) {
-    if (kind === "chat") return ["main", "they_ask", "my_q", "promise"];
-    if (kind === "interview") return ["main", "they_ask", "my_q"];
-    return ["main"];
+    if (kind === "chat") return ["main", "they_ask", "my_q", "close", "promise"];
+    if (kind === "interview") return ["main", "they_ask", "my_q", "if_blank"];
+    return ["main", "say", "check"];
   }
 
-  const blankCard = (cat) => ({ text: "", who: "me", kw: "", todo: cat === "promise", tag: cat === "they_ask" || cat === "my_q" ? cat : null });
+  const blankCard = (cat) => ({ text: "", who: "me", kw: "", todo: cat === "promise", tag: cat === "main" || cat === "promise" ? null : cat });
 
   function drawCardsStep(sheet, q, d) {
     const max = d.kind === "interview" ? 8 : 20;
@@ -2906,7 +2924,7 @@
       lang: d.lang, minutes: d.minutes, plan_at: d.planAt || 0,
       cards: said.map((c) => {
         const card = { text: c.text.trim(), who: c.who || "me", todo: !!c.todo };
-        if (c.tag === "they_ask" || c.tag === "my_q") card.tag = c.tag;
+        if (c.tag) card.tag = c.tag;
         if (c.kw && c.kw.trim() && c.text.includes(c.kw.trim())) card.kw = c.kw.trim();
         if (c.id) card.id = c.id;
         return card;
@@ -3106,7 +3124,7 @@
   }
 
   // The cards the list goes through: all but the promises, which stay pinned above it.
-  const navIndex = (m) => (m.cards || []).map((c, i) => (catOf(c) === "promise" ? -1 : i)).filter((i) => i >= 0);
+  const navIndex = (m) => (m.cards || []).map((c, i) => (CAT_ASIDE.includes(catOf(c)) ? -1 : i)).filter((i) => i >= 0);
 
   function cardHint(m, i) {
     const cards = m.cards || [];
@@ -3750,7 +3768,7 @@
     const cards = m.cards || [];
     const at = curOf(m);
     const out = [];
-    const cats = ["main", "they_ask", "my_q"].filter((cat) => cards.some((c) => catOf(c) === cat));
+    const cats = CAT_ORDER.filter((cat) => cat !== "promise").filter((cat) => cards.some((c) => catOf(c) === cat));
     for (const cat of cats) {
       if (cats.length > 1) out.push(el("h3", "mz-navhead", catTitle(m.kind, cat)));
       const list = el("ol", "mz-navlist");
@@ -4330,7 +4348,10 @@
         steps.append(li);
       });
       sheet.append(steps);
-      if (w.step === 1) wrapSummary(sheet, w, tx("sumQ"));
+      if (w.step === 1) {
+        wrapPromise(sheet, w);
+        wrapSummary(sheet, w, tx("sumQ"));
+      }
       else if (w.step === 2) wrapActions(sheet, w);
       else wrapDraft(sheet, m, w);
     } else {
@@ -4345,6 +4366,53 @@
   // A summary line the daemon made from a mark with no words and no card.
   function bareMark(line) {
     return /^\d+ min · ★ mark$|^\d+분 · ★ 표시$/.test(String(line || "").trim());
+  }
+
+  // Asked first, right after the call: the one thing gone by tomorrow. It is a to-do like the rest.
+  function wrapPromise(sheet, w) {
+    if (!w.actions.includes(meet.promise)) meet.promise = null;
+    sheet.append(field(tx("promiseQ"), input("text", meet.promise ? meet.promise.text : "", tx("promisePh"), (v) => {
+      if (!meet.promise && v.trim()) w.actions.push((meet.promise = { text: "", due: "", on: true }));
+      if (!meet.promise) return;
+      meet.promise.text = v;
+      if (!v.trim()) {
+        w.actions.splice(w.actions.indexOf(meet.promise), 1);
+        meet.promise = null;
+      }
+      saveWrapSoon();
+    }, { max: 500, k: "promise" })), el("p", "mz-sub", tx("promiseSub")));
+  }
+
+  // The stage of a coding practice that took the longest, from the HUD's notes of each change:
+  // `{stage, min}`, or null when it was used without the HUD or none took 3 minutes.
+  function longestStage(m) {
+    const took = {};
+    (m.stages || []).forEach((s, i) => {
+      const end = m.stages[i + 1] ? m.stages[i + 1].at : m.ended || now();
+      took[s.stage] = (took[s.stage] || 0) + Math.max(0, end - s.at);
+    });
+    const [stage, secs] = Object.entries(took).sort((a, b) => b[1] - a[1])[0] || [];
+    return secs >= 180 ? { stage, min: Math.floor(secs / 60) } : null;
+  }
+
+  // An interview practice: the stories marked while they were told, else all, to pick the one to
+  // go over again.
+  function againPick(m, next) {
+    const story = (i) => m.cards && m.cards[i] && catOf(m.cards[i]) === "main";
+    const marked = [...new Set((m.notes || []).filter((n) => !(n.text || "").trim() && story(n.card)).map((n) => n.card))];
+    const from = (marked.length ? marked : (m.cards || []).map((c, i) => i).filter(story)).slice(0, 3);
+    if (!from.length) return null;
+    const row = el("div", "mz-row");
+    row.setAttribute("role", "group");
+    row.setAttribute("aria-label", tx("againPick"));
+    row.append(el("span", "mz-sub", tx("againPick")));
+    for (const i of from) {
+      const c = m.cards[i];
+      const name = (c.kw || c.text.split(/[/:.,;?!]/)[0]).trim().slice(0, 40);
+      const text = tx("again", name);
+      row.append(mbtn(name, "mz-cap", () => { next.text = text; saveWrapSoon(); mrender(); }, { pressed: next.text === text, k: "again-" + i }));
+    }
+    return row;
   }
 
   function wrapSummary(sheet, w, heading) {
@@ -4528,6 +4596,8 @@
     if (f.practice) rows.push([tx("hintsOpened"), tx("rungsN", m.rungs || 0, rungMax(m))]);
     else rows.push([tx("hints"), tx("wasOff")]);
     if (f.code && f.practice && builtIn(m)) rows.push([tx("answerCode"), tx((m.rungs || 0) >= rungMax(m) ? "seen" : "notSeen")]);
+    const slow = f.code && f.practice ? longestStage(m) : null;
+    if (slow) rows.push([tx("longest"), tx("stageTook", slow.stage, slow.min)]);
     const n = reqCount(m);
     if (f.code && n > 0) rows.push([tx("reqsChecked"), (m.reqs_done || []).length + "/" + n]);
     const marks = (m.notes || []).filter((x) => !(x.text || "").trim()).length;
@@ -4541,10 +4611,13 @@
     if (f.real) sheet.append(el("p", "mz-sub", tx(f.iv ? "realWrapSubIv" : "realWrapSubCode")));
     wrapSummary(sheet, w, tx(f.real ? "oneLine" : "myNotes"));
     if (!w.actions.length) {
-      w.actions.push({ text: f.code && f.practice && (m.rungs || 0) >= rungMax(m) ? tx("retryNoHints") : "", due: "", on: true });
+      const saw = f.code && f.practice && (m.rungs || 0) >= rungMax(m);
+      w.actions.push({ text: slow ? tx("STAGE_NEXT")[slow.stage] : saw ? tx("retryNoHints") : "", due: "", on: true });
     }
     const next = w.actions[0];
     const ph = f.iv ? (f.real ? "nextOnePhIvReal" : "nextOnePhIv") : f.real ? "nextOnePhCodeReal" : "nextOnePh";
+    const pick = f.iv && f.practice ? againPick(m, next) : null;
+    if (pick) sheet.append(pick);
     sheet.append(field(tx("nextOne"), input("text", next.text, tx(ph), (v) => { next.text = v; saveWrapSoon(); }, { max: 500, k: "next-one" })));
     const foot = el("div", "mz-foot");
     foot.append(el("span", "mz-grow"), mbtn(tx("saveToList"), "mz-primary", later, { k: "save-review" }));

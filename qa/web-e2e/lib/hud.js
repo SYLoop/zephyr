@@ -32,23 +32,39 @@ async function pageSpeaks() {
 async function hudPass(browser, server, out) {
   const failures = await pageSpeaks();
   const app = await newPage(browser, server);
-  // The other device: makes the meetings and reads them back.
-  await app.evaluate(async () => {
-    const ws = new WebSocket("wss://" + location.host + "/api/ws");
-    await new Promise((ok) => (ws.onopen = ok));
+  // The other device: makes the meetings and reads them back. The server closes a socket that asks
+  // more than 60 times a minute, so this one is a new one every 50.
+  await app.evaluate(() => {
+    let ws = null;
+    let asked = 0;
     let next = 5000;
-    window.rpc = (method, params) => new Promise((ok, no) => {
-      const id = next++;
-      const on = (frame) => {
-        const got = JSON.parse(frame.data);
-        if (got.id !== id) return;
-        ws.removeEventListener("message", on);
-        if (got.error) no(new Error(got.error.message));
-        else ok(got.result);
-      };
-      ws.addEventListener("message", on);
-      ws.send(JSON.stringify({ jsonrpc: "2.0", id, method: "zephyr.meeting_" + method, params }));
-    });
+    const open = async () => {
+      if (ws) ws.close();
+      ws = new WebSocket("wss://" + location.host + "/api/ws");
+      asked = 0;
+      await new Promise((ok, no) => {
+        ws.onopen = ok;
+        ws.onerror = () => no(new Error("the test's socket did not open"));
+      });
+    };
+    window.rpc = async (method, params) => {
+      if (!ws || ws.readyState !== WebSocket.OPEN || asked >= 50) await open();
+      asked++;
+      return new Promise((ok, no) => {
+        const id = next++;
+        const on = (frame) => {
+          const got = JSON.parse(frame.data);
+          if (got.id !== id) return;
+          ws.removeEventListener("message", on);
+          clearTimeout(late);
+          if (got.error) no(new Error(got.error.message));
+          else ok(got.result);
+        };
+        const late = setTimeout(() => no(new Error("no answer to meeting_" + method)), 10000);
+        ws.addEventListener("message", on);
+        ws.send(JSON.stringify({ jsonrpc: "2.0", id, method: "zephyr.meeting_" + method, params }));
+      });
+    };
   });
   const rpc = (method, params) => app.evaluate(([m, p]) => window.rpc(m, p), [method, params]);
 
@@ -127,15 +143,23 @@ async function hudPass(browser, server, out) {
     });
     await page.goto(server.origin + "/hud.html");
     await page.locator("#pill").waitFor({ state: "visible", timeout: 10000 }).catch(() => failures.push(label + ": no pill"));
+    // A page that never answers fails here, by name, not the whole job by its time limit.
+    let bell;
+    const late = new Promise((_, no) => { bell = setTimeout(() => no(new Error("it took over 90 s")), 90000); });
     try {
-      await check(m);
+      const run = check(m);
+      run.catch(() => null);
+      await Promise.race([run, late]);
       const all = await look();
       for (const part of [all.pill, all.line, all.card]) if (part && HANGUL.test(part.text)) eq("no Korean", part.text, "English");
     } catch (e) {
       failures.push(`${label}: ${e.message.split("\n")[0]}`);
+    } finally {
+      clearTimeout(bell);
     }
     for (const e of errors) failures.push(`${label}: page error: ${e}`);
-    await page.close();
+    // A page stuck in a loop does not close either: it goes with the browser.
+    await Promise.race([page.close(), new Promise((ok) => setTimeout(ok, 5000))]);
     await rpc("delete", { id: m.id });
   }
 
@@ -252,7 +276,7 @@ async function hudPass(browser, server, out) {
     await step.waitFor();
     eq("the window before a hint", (await step.innerText()).match(/\d\/5/)[0], "0/5");
     const want = [["line", /^Nudge Work out a four-number example by hand first$/], ["card", /^Which method\? Hash map One pass, O\(n\) .*Two pointers/],
-      ["line", /^Make an empty map called seen$/], ["card", /^Skeleton · fill the blanks .*if \? in seen/], ["card", /^Answer .*if goal - x in seen/]];
+      ["line", /^Make an empty map called seen “I'm trying … because …”$/], ["card", /^Skeleton · fill the blanks .*if \? in seen/], ["card", /^Answer .*if goal - x in seen/]];
     for (const [i, [shape, text]] of want.entries()) {
       v = await press("help");
       eq("rung " + (i + 1), v[shape] && v[shape].text, text);
@@ -265,10 +289,10 @@ async function hudPass(browser, server, out) {
     await beside.getByText(/step 5\/5/).first().waitFor({ timeout: 3000 }).catch(() => failures.push(name + ": the window did not follow the HUD's hints"));
     await beside.context().close();
     v = await tap();
-    eq("the step is where it was", [v.line.text, v.pill.text], ["Make an empty map called seen", "Practice · hints on Code 1/5"]);
+    eq("the step is where it was", [v.line.text, v.pill.text], ["Make an empty map called seen “I'm trying … because …”", "Practice · hints on Code 1/5"]);
     await tap();
     v = await tap();
-    eq("step by step", v.line.text, "If goal − x is in seen, return both places");
+    eq("step by step", v.line.text, "If goal − x is in seen, return both places “I'm trying … because …”");
     await wait(6 * 60);
     v = await hold();
     eq("all the steps", v.card.text, /^Steps ✓ Make an empty map called seen ✓ .* ▸ If goal − x .* 6 min on this step$/);
@@ -284,7 +308,7 @@ async function hudPass(browser, server, out) {
     await page.evaluate(() => { sessionStorage.clear(); window.late(); });
     await settle();
     v = await tap();
-    eq("a restart keeps the place", v.line.text, "If goal − x is in seen, return both places");
+    eq("a restart keeps the place", v.line.text, "If goal − x is in seen, return both places “I'm trying … because …”");
   });
 
   for (const problem_id of ["brackets", "window", "rooms"]) {
@@ -313,8 +337,8 @@ async function hudPass(browser, server, out) {
     v = await press("pin");
     eq("closed", v.card, null);
     eq("clicks go through again", v.told[v.told.length - 1].clicks, null);
-    for (let i = 0; i < 5; i++) v = await tap();
-    eq("my own steps", [v.pill.text, v.line.text], ["Real · aids approved Code 2/2", "Write the loop first"]);
+    for (let i = 0; i < 7; i++) v = await tap();
+    eq("my own steps", [v.pill.text, v.line.text], ["Real · aids approved Code 2/2", "Write the loop first “I'm trying … because …”"]);
     for (let i = 0; i < 3; i++) v = await press("help");
     eq("help is only where I was", v.card.text, /^Steps ✓ Say the plan out loud ▸ Write the loop first/);
     v = await wait(20 * 60);
@@ -344,6 +368,180 @@ async function hudPass(browser, server, out) {
     const now = await rpc("get", { id: m.id });
     eq("a second tap starts it", [now.phase, !!now.call_at, v.pill.text], ["live", true, "○ Notes only 1/1 Say hello"]);
   }, false);
+
+  // ---- the rest of the design: what comes up at its own moment ----
+
+  const later = Math.floor(Date.now() / 1000) + 600;
+  // An earlier talk with the same person left a promise.
+  const old = await rpc("save", { title: "Earlier", kind: "chat", person: "Dana Kim · ex-teammate", cards: [{ text: "Send the portfolio link", todo: true }] });
+  await rpc("start", { id: old.id });
+  await rpc("end", { id: old.id });
+  await on("before-chat", { kind: "chat", person: "Dana Kim · ex-teammate", purpose: "ask for a referral", plan_at: later, cards: [{ text: "Say hello" }, { text: "I'll send the link today. Thank you.", kw: "today", tag: "close" }, { text: "Ask about the team", kw: "team" }] }, null, async (m) => {
+    let v = await hold();
+    eq("who and what was promised", v.card.text, "Dana Kim · ex-teammate • Goal: ask for a referral • You promised: Send the portfolio link Starts in 10 min");
+    await shot("card");
+    await release();
+    v = await tap();
+    eq("the goal first", v.line.text, "Starts in 10 min Goal: ask for a referral Tap for the next");
+    await shot("goal");
+    v = await tap();
+    eq("then the first words", v.line.text, "Starts in 10 min “Hi Dana, thanks for making time.” Tap again when it begins");
+    eq("nothing started yet", (await rpc("get", { id: m.id })).phase, "prep");
+    v = await tap();
+    eq("then the clock", [(await rpc("get", { id: m.id })).phase, v.pill.text], ["live", "○ Notes only 1/3 Say hello"]);
+    v = await press("help");
+    eq("ask again", v.line.text, /that last part/);
+    v = await press("help");
+    eq("and how to end", v.line.text, "To end I'll send the link today. Thank you.");
+    for (let i = 0; i < 3; i++) v = await tap();
+    eq("the ending is the last card", [v.pill.text, v.line.text], ["○ Notes only 3/3 today", "To end I'll send the link today. Thank you."]);
+    await press("mark");
+    eq("a mark keeps its card", (await rpc("get", { id: m.id })).notes.map((n) => n.card), [1]);
+    await wait(25 * 60 + 30);
+    v = await press("help");
+    eq("near the end, the ending first", v.line.text, /^To end/);
+  }, false);
+  await on("before-late", { kind: "chat", person: "Lee", purpose: "catch up", plan_at: Math.floor(Date.now() / 1000) + 5, cards: [{ text: "Say hello" }] }, null, async () => {
+    const v = await tap();
+    eq("when it is time, the words to say come first", v.line.text, "Starts now “Hi Lee, thanks for making time.” Tap again when it begins");
+  }, false);
+  await rpc("delete", { id: old.id });
+
+  const stories = [
+    { text: "The payment outage: restored in 3 days, 0 repeats since", kw: "payment outage" },
+    { text: "The release split / Two teams, one day / I split it / Both shipped", kw: "release split" },
+    { text: "Onboarding: cut from 10 days to 4", kw: "Onboarding" },
+    { text: "What are the first 90 days like?", kw: "first 90 days", tag: "my_q" },
+    { text: "Give me a moment to pick a good example.", kw: "a moment", tag: "if_blank" }];
+  await on("before-interview", { kind: "interview", play: "real", plan_at: later, cards: stories }, null, async () => {
+    let v = await tap();
+    eq("the stories by name", v.line.text, "Starts in 10 min payment outage · release split · Onboarding Tap for the next");
+    v = await tap();
+    eq("and the plan for a blank mind", v.line.text, "Starts in 10 min Give me a moment to pick a good example. Tap again when it begins");
+    await shot("line");
+  }, false);
+  await on("interview-pick", { kind: "interview", play: "real", cards: stories }, null, async (m) => {
+    let v = await tap();
+    v = await hold();
+    eq("the story's numbers", v.card.text, /restored in 3 days · 0 repeats since/);
+    eq("the numbers stand out", await page.locator("#card .nums strong").allInnerTexts(), ["3", "0"]);
+    await shot("numbers");
+    await release();
+    await wait(80);
+    v = await wait(15);
+    eq("90 seconds into an answer", v.pill.text, "Real · my notes This answer: wrap up");
+    await shot("90s");
+    v = await wait(25);
+    eq("said once", v.pill.text, /outage/);
+    v = await press("help");
+    eq("my own line for a blank mind", v.line.text, "Take one breath, then say Give me a moment to pick a good example.");
+    await rpc("note", { id: m.id, text: "about onboarding" });
+    await wait(11);
+    v = await press("help");
+    eq("two to choose from, the one asked about first", v.card.text, /^Which story\? Onboarding .* release split .*Tap: the first · ⌥⇧\/: the second$/);
+    await shot("pick");
+    v = await press("help");
+    eq("the second one", v.pill.text, /1\/4/);
+    eq("its first line", v.line.text, /The release split$/);
+    eq("the phone follows", (await rpc("get", { id: m.id })).cur, 1);
+    for (let i = 0; i < 4; i++) v = await press("help");
+    eq("no hint in a real one", v.line.text, /^Take one breath/);
+    v = await wait(19 * 60);
+    v = await wait(7 * 60);
+    eq("what to ask near the end", v.pill.text, /ask: first 90 days|This answer|Real/);
+  });
+  await on("interview-pick-first", { kind: "interview", play: "practice", cards: stories }, { assist: true }, async (m) => {
+    await press("help");
+    await press("help");
+    let v = await tap();
+    eq("a tap takes the first", [v.card, (await rpc("get", { id: m.id })).cur], [null, 0]);
+    await press("help");
+    v = await press("help");
+    eq("picked already, so the hints follow", v.line.text, /^Practice hint 1 of 3/);
+  });
+
+  await on("code-read", { kind: "coding", play: "practice", problem_id: "pair", cards: [{ text: "First I check the types, because …", tag: "say" }, { text: "Two equal numbers", tag: "check" }, { text: "Prints gone", tag: "check" }] }, { assist: true }, async (m) => {
+    await tap();
+    let v = await tap();
+    eq("a sentence at a time", [v.pill.text, v.line.text], ["Practice · hints on Read 1/3", "Read it aloud You get a list of integers nums and a target goal."]);
+    eq("in a glance", v.line.h <= 130, true);
+    await shot("sentence");
+    for (let i = 0; i < 3; i++) v = await tap();
+    eq("then the example", v.pill.text, "Practice · hints on Example");
+    v = await hold();
+    eq("held in sight", v.card.text, "Example [2, 7, 11], goal 9 → [0, 1] From the problem text");
+    await shot("example");
+    await release();
+    v = await tap();
+    eq("three minutes to choose", v.pill.text, "Practice · hints on Pick one in 3 min");
+    v = await wait(2 * 60 + 10);
+    eq("the time left for it", v.pill.text, "Practice · hints on Pick one in 1 min");
+    v = await wait(55);
+    eq("and up", v.pill.text, "Practice · hints on 3 min up · pick one");
+    await tap();
+    v = await tap();
+    eq("my own sentence under the code", v.line.text, "Write the smallest version that runs. First I check the types, because …");
+    eq("no step of mine is a check", v.pill.text, "Practice · hints on Code");
+    v = await wait(12 * 60 + 5);
+    eq("what to try when stuck", v.pill.text, /12 min on this step · ⌥⇧\/ for help/);
+    await tap();
+    v = await tap();
+    eq("testing", v.pill.text, /Test/);
+    v = await press("pin");
+    eq("my checks before handing in", v.card.text, "Before you hand in 0/2 ○ Two equal numbers ○ Prints gone 5 requirements not checked");
+    await page.locator("#card li").first().click();
+    v = await look();
+    eq("ticked", v.card.text, /^Before you hand in 1\/2 ✓ Two equal numbers/);
+    await shot("checks");
+    await settle();
+    // Told again by the next read, if the socket was away just then.
+    for (let i = 0; i < 3; i++) await wait(11);
+    const got = await rpc("get", { id: m.id });
+    eq("the stages gone through", got.stages.map((s) => s.stage), ["Read", "Example", "Plan", "Code", "Test"]);
+  });
+  await on("code-own-example", { kind: "coding", play: "real", reqs_custom: ["Return a count", "[1, 1, 2], 1 -> 2"] }, { accom: true }, async () => {
+    for (let i = 0; i < 3; i++) await tap();
+    let v = await hold();
+    eq("my pasted example", v.card.text, "Example [1, 1, 2], 1 → 2 The line you pasted");
+    await release();
+    for (let i = 0; i < 3; i++) v = await tap();
+    v = await hold();
+    eq("the usual three", v.card.text, /^Before you hand in 0\/3 ○ Sample run ○ Empty input ○ Prints removed/);
+  });
+
+  // ---- after: the ordinary window ----
+
+  name = "after";
+  const past = await newPage(browser, server);
+  const openPast = async (id) => {
+    await past.goto(server.origin + "/#meeting/" + id);
+    await past.reload();
+    await past.locator(".mz-sheet").waitFor();
+  };
+  const chat = await rpc("save", { title: "After", kind: "chat", person: "Dana" });
+  await rpc("start", { id: chat.id });
+  await rpc("end", { id: chat.id });
+  await openPast(chat.id);
+  await past.getByLabel("What did you promise?").fill("Send my resume");
+  await past.waitForTimeout(1200);
+  eq("the promise is a to-do", (await rpc("get", { id: chat.id })).wrap.actions.map((a) => a.text), ["Send my resume"]);
+  if (out) await past.screenshot({ path: path.join(out, "hud-after-chat.png") });
+  await past.getByLabel("What did you promise?").fill("");
+  await past.waitForTimeout(1200);
+  eq("none is none", (await rpc("get", { id: chat.id })).wrap.actions, []);
+  const talk = await rpc("save", { title: "After", kind: "interview", play: "practice", cards: stories });
+  await rpc("start", { id: talk.id });
+  await rpc("note", { id: talk.id, text: "", card: 1 });
+  await rpc("end", { id: talk.id });
+  await openPast(talk.id);
+  eq("the story marked, and no other", await past.locator('[data-k^="again-"]').allInnerTexts(), ["release split"]);
+  await past.locator('[data-k="again-1"]').click();
+  await past.waitForTimeout(1200);
+  eq("one to practice again", (await rpc("get", { id: talk.id })).wrap.actions.map((a) => a.text), ["Practice again: release split"]);
+  if (out) await past.screenshot({ path: path.join(out, "hud-after-interview.png") });
+  eq("no page error", past.errors, []);
+  await past.context().close();
+  for (const m of [chat, talk]) await rpc("delete", { id: m.id });
 
   await ctx.close();
   await app.context().close();

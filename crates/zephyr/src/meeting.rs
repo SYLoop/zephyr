@@ -81,8 +81,16 @@ pub const REQS_MAX: usize = 12;
 pub const REQ_MAX: usize = 200;
 /// `meeting_resume` takes a meeting back to live this long after its end.
 pub const RESUME_SECS: i64 = 30 * 60;
-/// A card's tags: a question they may ask (with the owner's short answer), or the owner's own.
-pub const TAGS: &[&str] = &["they_ask", "my_q"];
+/// A card's tags: a question they may ask (with the owner's short answer), one of the owner's own,
+/// the words a chat ends with, what to do when the mind goes blank in an interview, and for a
+/// coding test a sentence to say while writing and a check before handing in.
+pub const TAGS: &[&str] = &["they_ask", "my_q", "close", "if_blank", "say", "check"];
+/// The stages of a coding meeting, as the desktop HUD goes through them.
+pub const STAGES: &[&str] = &["Read", "Example", "Plan", "Code", "Test"];
+/// Stage changes kept a meeting; later ones are dropped.
+const STAGES_MAX: usize = 200;
+/// How many open promises of the last talk with someone go out with the next (`last_with`).
+const PAST_MAX: usize = 3;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Meeting {
@@ -119,6 +127,9 @@ pub struct Meeting {
     /// Coding: the owner's own requirement lines, used when there is no built-in problem.
     pub reqs_custom: Vec<String>,
     pub rungs: i64,
+    /// Coding: the stages gone through and when each began, oldest first (`STAGES`), so the look
+    /// back can say where the time went.
+    pub stages: Vec<(String, i64)>,
     pub wrap: Option<Wrap>,
     /// The highest note id the wrap-up was filled from, so an end after `meeting_resume` adds
     /// only the notes taken since. Not in the JSON.
@@ -137,7 +148,7 @@ pub struct Card {
     pub kw: String,
     /// A promise (약속): the wrap-up lists it as an action.
     pub todo: bool,
-    /// `they_ask` | `my_q` (`TAGS`), or none.
+    /// One of `TAGS`, or none.
     pub tag: Option<String>,
 }
 
@@ -785,6 +796,7 @@ impl Meeting {
             reqs_done: vec![],
             reqs_custom: vec![],
             rungs: 0,
+            stages: vec![],
             wrap: None,
             wrap_note: 0,
         }
@@ -819,8 +831,10 @@ impl Meeting {
                 let mut v = json!({"id": p.id, "title": w.title, "level": w.level,
                                    "minutes": p.minutes, "n_reqs": w.reqs.len()});
                 if !timer_only {
+                    let (given, gives) = crate::guides::guide(p.id).example;
                     v["text"] = json!(w.text);
                     v["reqs"] = json!(w.reqs);
+                    v["example"] = json!([given, gives]);
                 }
                 Some(v)
             }
@@ -856,6 +870,9 @@ impl Meeting {
         let notes: Vec<Value> = (self.notes.iter())
             .map(|n| json!({"id": n.id, "at": n.at, "text": n.text, "card": n.card}))
             .collect();
+        let stages: Vec<Value> = (self.stages.iter())
+            .map(|(stage, at)| json!({"stage": stage, "at": at}))
+            .collect();
         json!({
             "id": self.id, "title": self.title, "kind": self.kind, "play": self.play,
             "person": self.person, "lang": self.lang, "purpose": self.purpose,
@@ -864,7 +881,7 @@ impl Meeting {
             "plan_at": self.plan_at,
             "assist": self.assist, "accom": self.accom, "cur": self.cur, "problem": problem,
             "cards": cards, "notes": notes, "reqs_done": self.reqs_done,
-            "reqs_custom": reqs_custom, "rungs": self.rungs, "wrap": wrap,
+            "reqs_custom": reqs_custom, "rungs": self.rungs, "stages": stages, "wrap": wrap,
         })
     }
 
@@ -955,7 +972,36 @@ fn load(store: &Store, id: i64) -> Result<Meeting, Refusal> {
 
 fn save(store: &Store, mut m: Meeting) -> Result<Value, Refusal> {
     store.save_meeting(&mut m).map_err(db)?;
-    Ok(m.json())
+    answer(store, &m)
+}
+
+/// The meeting as every method gives it: its own object, and until it is over what the last talk
+/// left open.
+fn answer(store: &Store, m: &Meeting) -> Result<Value, Refusal> {
+    let mut v = m.json();
+    if m.phase != "wrap" {
+        v["promised"] = json!(last_with(store, m)?);
+    }
+    Ok(v)
+}
+
+/// What the owner still owes the person of chat `m` from the last talk with them: the actions its
+/// wrap-up kept on.
+fn last_with(store: &Store, m: &Meeting) -> Result<Vec<String>, Refusal> {
+    let name = |m: &Meeting| m.person.trim().to_lowercase();
+    if m.kind != "chat" || name(m).is_empty() {
+        return Ok(vec![]);
+    }
+    let all = store.meetings(LIST_MAX).map_err(db)?;
+    let last = (all.into_iter())
+        .filter(|o| o.id != m.id && o.kind == "chat" && o.phase == "wrap" && name(o) == name(m))
+        .max_by_key(|o| o.ended);
+    Ok((last.and_then(|o| o.wrap).into_iter())
+        .flat_map(|w| w.actions)
+        .filter(|a| a.on && !a.text.trim().is_empty())
+        .map(|a| a.text)
+        .take(PAST_MAX)
+        .collect())
 }
 
 /// Answers one method. Meeting text never leaves this module but in the answer.
@@ -990,12 +1036,12 @@ pub fn handle_at(store: &Store, method: &str, p: &Value, now: i64) -> Result<Val
                 .collect();
             Ok(json!({"problems": list}))
         }
-        "zephyr.meeting_get" => Ok(load(store, id_of(p, "id")?)?.json()),
+        "zephyr.meeting_get" => answer(store, &load(store, id_of(p, "id")?)?),
         "zephyr.meeting_save" => meeting_save(store, p, now),
         "zephyr.meeting_start" => {
             let mut m = load(store, id_of(p, "id")?)?;
             match m.phase.as_str() {
-                "live" => return Ok(m.json()),
+                "live" => return answer(store, &m),
                 "wrap" => return Err(bad("the meeting has ended")),
                 _ => {}
             }
@@ -1092,6 +1138,9 @@ pub fn handle_at(store: &Store, method: &str, p: &Value, now: i64) -> Result<Val
             if let Some(at) = m.call_at.as_mut() {
                 *at += gap;
             } else if let Some(at) = m.started.as_mut() {
+                *at += gap;
+            }
+            for (_, at) in &mut m.stages {
                 *at += gap;
             }
             m.phase = "live".into();
@@ -1375,6 +1424,15 @@ fn meeting_set(store: &Store, p: &Value, now: i64) -> Result<Value, Refusal> {
             return Err(bad("cur is past the cards"));
         }
         m.cur = cur;
+    }
+    if let Some(stage) = one_of(text(p, "stage", 20)?, "stage", STAGES)? {
+        if m.kind != "coding" || m.phase != "live" {
+            return Err(bad("only a live coding meeting has stages"));
+        }
+        let same = m.stages.last().is_some_and(|(last, _)| *last == stage);
+        if !same && m.stages.len() < STAGES_MAX {
+            m.stages.push((stage, now));
+        }
     }
     if !p["done"].is_null() {
         let card = id_of(&p["done"], "card_id")?;
@@ -1882,6 +1940,23 @@ mod tests {
             assert_eq!(refused(call(&s, method, p)), BAD, "{method}");
         }
         call(&s, "set", json!({"id": id, "play": "practice"})).unwrap();
+        // The stages, each change once; no other word, and none outside a live coding test.
+        for stage in ["Read", "Read", "Plan", "Read"] {
+            call(&s, "set", json!({"id": id, "stage": stage})).unwrap();
+        }
+        let m = call(&s, "get", json!({"id": id})).unwrap();
+        let went: Vec<&str> = (m["stages"].as_array().unwrap().iter())
+            .map(|s| s["stage"].as_str().unwrap())
+            .collect();
+        assert_eq!(went, ["Read", "Plan", "Read"]);
+        assert_eq!(
+            m["problem"]["example"],
+            json!(["[2, 7, 11], goal 9", "[0, 1]"])
+        );
+        assert_eq!(
+            refused(call(&s, "set", json!({"id": id, "stage": "Nap"}))),
+            BAD
+        );
         // A failed call changes nothing.
         let m = call(&s, "get", json!({"id": id})).unwrap();
         assert_eq!(
@@ -1977,5 +2052,34 @@ mod tests {
     fn one_line_drops_control_characters() {
         assert_eq!(one_line(" a\r\nb \t c\u{7}d "), "a b c d");
         assert_eq!(one_line("\n\n"), "");
+    }
+
+    /// What was promised last time comes back with the next talk with the same person.
+    #[test]
+    fn the_last_talks_promises_go_out_with_the_next() {
+        let s = Store::open(&crate::test_dir("meeting-promised").join("state.db")).unwrap();
+        let call = |at: i64, method: &str, p: Value| {
+            handle_at(&s, &format!("zephyr.meeting_{method}"), &p, at).unwrap()
+        };
+        let talk = |at: i64, person: &str, promise: &str| {
+            let cards = json!([{"text": promise, "todo": true}]);
+            let p = json!({"title": "t", "kind": "chat", "person": person, "cards": cards});
+            let id = call(at, "save", p)["id"].clone();
+            call(at, "start", json!({"id": id}));
+            call(at + 60, "end", json!({"id": id}));
+            id
+        };
+        talk(100, "Dana Kim", "Send the old link");
+        talk(500, "dana kim ", "Send the portfolio link");
+        talk(900, "Lee", "Call Lee");
+        let next = |person: &str, kind: &str| {
+            let p = json!({"title": "n", "kind": kind, "person": person});
+            let id = call(2000, "save", p)["id"].clone();
+            call(2000, "get", json!({"id": id}))["promised"].clone()
+        };
+        assert_eq!(next("Dana Kim", "chat"), json!(["Send the portfolio link"]));
+        assert_eq!(next("Someone new", "chat"), json!([]));
+        assert_eq!(next("", "chat"), json!([]));
+        assert_eq!(next("Dana Kim", "interview"), json!([]));
     }
 }

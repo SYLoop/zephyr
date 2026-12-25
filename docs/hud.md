@@ -32,27 +32,42 @@ your editor has them the rest of the time:
 | Option+Shift+H | hides or shows the HUD |
 
 **What it says unasked** is only what the clock knows, in the pill, for 20 seconds: the last 5 minutes
-(10 in a coding test) with what is still open, 12 minutes on one step, a break every 20 minutes, and
-a planned start 15 minutes before (set **Starts at** in the prep; the first words are a tap away, and
-a second tap starts the meeting).
+(10 in a coding test) with what is still open, 90 seconds into an answer, 3 minutes on picking a
+method, 12 minutes on one step, a break every 20 minutes, and a planned start 15 minutes before (set
+**Starts at** in the prep).
+
+**What comes up when:**
+
+| | Before (tap; hold for the card) | During | Stuck | After, in the Zephyr window |
+|---|---|---|---|---|
+| **Call** | the goal, then the first words. Card: who it is, the goal, what you promised, last time's open to-dos with the same name included | your cue cards; **To end** comes last | Option+Shift+/: a sentence to ask again, then your ending (the ending first in the last 5 minutes) | *What did you promise?* goes to the to-dos |
+| **Interview** | your stories by name, then your **If I go blank** line | the story part by part. Card: its parts and its numbers | Option+Shift+/: your line for a blank mind, then two stories to choose from (tap: the first, Option+Shift+/: the second), then in practice the hints | practice: one story to go over again, from the ones you marked |
+| **Coding** | the first move | the problem a sentence at a time, the example, 3 minutes to pick a method, the steps with a sentence to say aloud, 3 checks before handing in (tick them with Option+Shift+G and a click) | Option+Shift+/ | practice: the stage that took longest |
+
+One more tap after the last line before the start begins the meeting; once it is time, the first tap
+goes straight to the words to say. The two stories are picked by the words you typed about the
+question, else the ones you have not told yet: nothing listens, and no model ranks them.
 
 **The rules are the web app's** (DESIGN §4.27), and the daemon keeps them whatever the HUD asks: hints
 and answers only in practice with hints on, and the pill says so all the while. A real interview shows
 your own notes. A real test with the proctor's approval shows your own steps (the notes you wrote
-before), the stages, the requirements and the clock; ask for every one of these by name. A real test
+before), the stages, the requirements, the problem's own example and text, your sentence to say aloud, your
+checks and the clock; ask for every one of these by name. A real test
 without it shows the time left, and no key does anything. Screen sharing shows the HUD as it is.
 
 **Writing for it.** A story card with ` / ` between its parts is shown part by part; four parts are
 named Situation, Task, Action, Result. In a coding test the notes are your steps, in order. Two or
 three words typed as a note while a question is asked (in the Zephyr window or on the phone) stay
-over your answer.
+over your answer. A pasted requirement line with an arrow (`[2, 7, 11], goal 9 → [0, 1]`) becomes the
+example. The prep has a section each for **To end** (calls), **If I go blank** (interviews), **Say while
+coding** and **Before I hand in** (coding); left empty, the HUD has words of its own for all but the ending.
 
 The HUD keeps its place in a meeting (the step, since when) on the Mac; the card on now is the
 daemon's, so the phone and the HUD follow each other within 10 seconds.
 
 Later: a signed and notarized build (now unsigned), and the rest of the design's 42 items: what needs a
-model (syntax, an error explained) or the microphone, numbers of a story, picking a story, a check
-before handing in.
+model (hints made for an interview or for a problem that is not built in, a line of syntax, an error
+explained) or the microphone (how long you have talked).
 
 ## Signing in
 
