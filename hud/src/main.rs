@@ -11,6 +11,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod key;
+mod voice;
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -96,6 +97,8 @@ struct Say {
     /// Whether it is typed into: the question, in two or three words.
     #[serde(rename = "type")]
     typing: Option<bool>,
+    /// Whether the live meeting's microphone switch is on (`voice.rs`).
+    mic: Option<bool>,
 }
 
 #[derive(Default)]
@@ -104,6 +107,7 @@ struct State {
     live: Mutex<bool>,
     numbers: Mutex<bool>,
     typing: Mutex<bool>,
+    mic: Mutex<bool>,
     /// The menu's items that need a live meeting.
     menu: Mutex<Vec<MenuItem<tauri::Wry>>>,
     /// The screen as the HUD's page was last told.
@@ -130,12 +134,55 @@ fn load_place(app: &AppHandle) -> Place {
         (p.w >= 400.0 && p.h >= 400.0).then_some(p)
     };
     // First start: beside the call, not under it.
-    read().unwrap_or(Place {
+    let p = read().unwrap_or(Place {
         x: 60.0,
         y: 80.0,
         w: 560.0,
         h: 820.0,
-    })
+    });
+    match area(app, p) {
+        Some(area) => fit(p, area),
+        None => p,
+    }
+}
+
+/// The part of a screen a window may use, without the menu bar and the Dock: of the screen `p`
+/// begins on, else of the main one.
+fn area(app: &AppHandle, p: Place) -> Option<Place> {
+    let of = |m: &tauri::Monitor| {
+        let (scale, r) = (m.scale_factor(), m.work_area());
+        let (at, size) = (
+            r.position.to_logical::<f64>(scale),
+            r.size.to_logical::<f64>(scale),
+        );
+        Place {
+            x: at.x,
+            y: at.y,
+            w: size.width,
+            h: size.height,
+        }
+    };
+    let all: Vec<Place> = app.available_monitors().ok()?.iter().map(of).collect();
+    let on = |a: &Place| {
+        (a.x..a.x + a.w).contains(&(p.x + 20.0)) && (a.y - 60.0..a.y + a.h).contains(&p.y)
+    };
+    let main = || app.primary_monitor().ok().flatten().as_ref().map(of);
+    all.iter().copied().find(on).or_else(main)
+}
+
+/// Room for the title bar, which a window's own size leaves out.
+const TITLE: f64 = 40.0;
+
+/// `p` moved and, only if it must be, made smaller, so all of it is inside `area`.
+fn fit(p: Place, area: Place) -> Place {
+    let w = p.w.min(area.w);
+    let h = p.h.min(area.h - TITLE);
+    Place {
+        x: p.x.min(area.x + area.w - w).max(area.x),
+        y: p.y.min(area.y + area.h - TITLE - h).max(area.y),
+        w,
+        h,
+    }
 }
 
 fn save_place(app: &AppHandle) {
@@ -343,6 +390,7 @@ fn heard(app: &AppHandle, server: &Url, say: Say) {
     turn(say.live, &state.live, meeting_keys);
     turn(say.numbers, &state.numbers, number_keys);
     turn(say.typing, &state.typing, type_into);
+    turn(say.mic, &state.mic, voice::listen);
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -837,6 +885,24 @@ mod tests {
     }
 
     #[test]
+    fn the_whole_window_is_on_the_screen() {
+        let place = |x, y, w, h| Place { x, y, w, h };
+        // The owner's Mac: 1440 x 900 with a menu bar of 25 and no Dock on show.
+        let mac = place(0.0, 25.0, 1440.0, 875.0);
+        let new = fit(place(60.0, 132.0, 560.0, 820.0), mac);
+        assert_eq!(new, place(60.0, 40.0, 560.0, 820.0));
+        assert!(new.y + new.h + TITLE <= 900.0);
+        // Too tall for the screen: as tall as it goes. Past the right end, or another screen gone.
+        let small = place(0.0, 31.0, 1024.0, 737.0);
+        assert_eq!(fit(place(60.0, 80.0, 560.0, 820.0), small).h, 697.0);
+        assert_eq!(fit(place(2000.0, -500.0, 560.0, 500.0), mac).x, 880.0);
+        // One that fits stays where it is, on a screen to the left too.
+        let left = place(-1920.0, 0.0, 1920.0, 1080.0);
+        let kept = place(-1000.0, 90.0, 600.0, 700.0);
+        assert_eq!(fit(kept, left), kept);
+    }
+
+    #[test]
     fn the_menu_bar_is_known_among_the_windows() {
         assert!(is_menu_bar((24, 0.0, 0.0)));
         // An icon on macOS 26, a second screen's bar, one slid out of sight, a window.
@@ -860,8 +926,8 @@ mod tests {
         assert!(say(r#"{"ready": true}"#).is_some_and(|s| s.ready && s.live.is_none()));
         let s = say(r#"{"live": true, "numbers": true, "type": false}"#).unwrap();
         assert_eq!(
-            (s.live, s.numbers, s.typing),
-            (Some(true), Some(true), Some(false))
+            (s.live, s.numbers, s.typing, s.mic),
+            (Some(true), Some(true), Some(false), None)
         );
         let s = say(r#"{"open": "wrap", "id": 7}"#).unwrap();
         assert_eq!((s.open.as_deref(), s.id), (Some("wrap"), Some(7)));

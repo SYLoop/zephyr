@@ -109,6 +109,7 @@
       must: false, // the next tap opens the one thing not asked yet
       field: false, // the question is being typed
       skipped: [], // requirements said "not yet" to in this go
+      mic: false, // the app listens how long the owner talks
       noai: false, // the daemon has no model for hints: what needs one is skipped
       rungs: {}, // the ladder's answers read so far, by rung (and card)
       at: null, // this meeting's own place: see `place`
@@ -434,11 +435,17 @@
       keep();
     }
 
+    // The question typed is done with.
+    function answered(m) {
+      ui.at.answered = Math.max(0, ...(m.notes || []).map((n) => n.id));
+      keep();
+    }
+
     // After an answer the next story not told yet waits, then the first question to ask them.
     function next(m) {
       const at = ui.at;
       at.answer = 0;
-      at.answered = Math.max(0, ...(m.notes || []).map((n) => n.id));
+      answered(m);
       const all = list(m);
       let i = all.findIndex((x, k) => x.story && !at.used.includes(k));
       if (i < 0) i = all.findIndex((x, k) => x.mine && !at.seen.includes(k));
@@ -456,7 +463,7 @@
       at.help = 0;
       if (ui.what === "req") return yes(m);
       const all = list(m);
-      if (!all.length) return isCode(m) ? instead(m) : say("No lines · write some in Zephyr");
+      if (!all.length) return isCode(m) ? instead(m) : bare(m);
       const talk = !isCode(m);
       if (ui.kept && talk) {
         if (ui.open !== "card" || ui.what !== "now") return show("card", "now");
@@ -511,6 +518,14 @@
         keep();
       } else if (at.b === 0 && !at.check) begin(m);
       show("line", "now");
+    }
+
+    // A call with nothing written: the question typed is all there is to show, until the next tap.
+    function bare(m) {
+      if (!question(m)) return say("No lines · write some in Zephyr");
+      if (!(ui.open === "line" && ui.what === "now")) return show("line", "now");
+      answered(m);
+      close();
     }
 
     // A test with no step to show: the list to check off, or a word on why nothing comes.
@@ -618,7 +633,8 @@
     async function words(m) {
       const at = ui.at;
       const item = here(m);
-      const then = item ? "Then: " + item.beats[Math.min(at.b, item.beats.length - 1)].cue : "";
+      const asked = item ? null : question(m);
+      const then = item ? "Then: " + item.beats[Math.min(at.b, item.beats.length - 1)].cue : asked ? "They asked: " + asked.join(" + ") : "";
       const own = tagged(m, "if_blank")[0];
       const think = own ? split(own.text, own.kw).cue : THINK;
       const said = [{ top: "Say this", cue: think, rest: then }, { top: "Say this", cue: AGAIN, rest: then }];
@@ -804,13 +820,24 @@
       begin(m);
     }
 
+    // What the desktop app hears, without a sound or a word: whether it listens, why not, and that
+    // the owner has talked for two minutes without a break.
+    const WHY = { speakers: "Mic off · it needs earphones", denied: "Mic off · allow it in System Settings", none: "Mic off · no microphone" };
+    function voice({ on, why, long }) {
+      const m = ui.m;
+      if (on !== undefined) ui.mic = !!on; // as the app says, so the label is on for as long as it listens
+      if (m && m.mic && why && WHY[why]) say(WHY[why]);
+      if (m && ui.mic && long) say("You've talked 2 min" + (isCode(m) ? "" : " · ask one back"));
+      render();
+    }
+
     let timer = null;
     let down = false;
 
     function hold() {
       if (ui.held) return;
       if (ui.m ? timeOnly(ui.m) || (ui.kept && !isCode(ui.m)) : !ui.soon) return;
-      if (ui.m && !list(ui.m).length && !unchecked(ui.m).all.length) return;
+      if (ui.m && !list(ui.m).length && !unchecked(ui.m).all.length && !question(ui.m)) return;
       ui.held = { open: ui.open, what: ui.what, say: ui.say, since: ui.since, kept: ui.kept };
       ui.kept = false;
       show("card", "now");
@@ -897,9 +924,8 @@
     };
 
     function mode(m) {
-      if (ui.offline) return "Offline";
-      if (practice(m)) return m.assist ? "Practice · AI on" : "Practice";
-      return (m.aids || []).length ? "Approved aids" : "Notes";
+      const name = ui.offline ? "Offline" : practice(m) ? (m.assist ? "Practice · AI on" : "Practice") : (m.aids || []).length ? "Approved aids" : "Notes";
+      return name + (ui.mic ? " · Mic on" : "");
     }
 
     function pillOf() {
@@ -915,8 +941,8 @@
       const only = timeOnly(m);
       if (only) return { only, min, bar, say: r <= lateAt(m), mode: ui.offline ? "Offline" : "" };
       const item = here(m);
-      const cue = ui.notice ? ui.notice.text : item ? cut(item.name, 17) : "";
-      return { mode: mode(m), ai: practice(m), wide: m.play !== null && m.play !== undefined && mode(m) !== "Notes", cue, say: !!ui.notice, min: ui.notice && /min left/.test(cue) ? "" : min, bar };
+      const cue = ui.notice ? ui.notice.text : item ? cut(item.name, 17) : question(m) ? cut(upper(question(m)[0]), 17) : "";
+      return { mode: mode(m), ai: practice(m), wide: practice(m) || (m.aids || []).length > 0, mic: ui.mic, cue, say: !!ui.notice, min: ui.notice && /min left|talked/.test(cue) ? "" : min, bar };
     }
     const startsIn = (m) => (m.plan_at > now() + 30 ? "Starts in " + minutes(m.plan_at - now()) : "Starts now");
 
@@ -929,9 +955,10 @@
       }
       if (ui.what !== "now") return ui.say;
       const item = m && here(m);
-      if (!item) return null;
       const at = ui.at;
-      const asked = question(m);
+      const asked = m && question(m);
+      if (!item && asked) return { top: "They asked", cue: upper(asked[0]), rest: asked.slice(1).join(" + ") };
+      if (!item) return m && ui.field ? { top: "They ask", cue: "Type two or three words", rest: "" } : null;
       if (at.check) {
         if (asked && asked[1]) return { top: "They also asked", cue: upper(asked[1]), rest: "Say this part, then stop" };
         return { top: item.name, cue: "Did that cover it?", rest: "Ask, then stop" };
@@ -965,7 +992,7 @@
       const all = list(m);
       const item = here(m);
       if (!isCode(m)) {
-        if (!item) return null;
+        if (!item) return question(m) && { title: "They asked", rows: question(m).map((text) => ({ text: upper(text), state: "on" })) };
         const marks = (m.notes || []).filter((n) => !n.text.trim()).length;
         const told = (i) => may(m, "place") && (m.kind === "chat" ? at.seen : at.used).includes(i);
         const state = (i) => (i === at.s ? "on" : told(i) ? "seen" : "");
@@ -1029,7 +1056,7 @@
 
     function drawPill(p, split) {
       if (!p) return [];
-      const make = () => el("div", "zh-pill" + (p.wide ? " wide" : "") + (p.only ? " only" : "") + (p.say ? " say" : "") + (p.min === undefined ? " plain" : ""));
+      const make = () => el("div", "zh-pill" + (p.wide ? " wide" : "") + (p.mic ? " mic" : "") + (p.only ? " only" : "") + (p.say ? " say" : "") + (p.min === undefined ? " plain" : ""));
       const one = make();
       const two = split ? make() : one;
       if (split) {
@@ -1149,7 +1176,7 @@
       put("line", [line, old, ui.field], () => drawLine(line, old, ui.field));
       put("card", [card, ui.kept], () => drawCard(card));
       const live = !!m && !timeOnly(m);
-      const told = { live, numbers: live && !!card && ui.what === "now", type: ui.field && !!line };
+      const told = { mic: live && !!m.mic, live, numbers: live && !!card && ui.what === "now", type: ui.field && !!line };
       if (drawn.told !== JSON.stringify(told)) {
         drawn.told = JSON.stringify(told);
         o.core(told);
@@ -1163,7 +1190,7 @@
       render();
     }
     return {
-      ui, key, tick, take, leave, render, say, rung,
+      ui, key, tick, take, leave, render, say, rung, voice,
       tap: async () => { await tap(); render(); },
       hold,
       release: () => { if (ui.held) release(); render(); },
@@ -1267,6 +1294,7 @@
   }
 
   window.addEventListener("zephyr:key", (event) => hud.key(event.detail.key, event.detail.down));
+  window.addEventListener("zephyr:voice", (event) => hud.voice(event.detail));
   hud.screen(window.zephyrScreen); // the app's, before the first pill is drawn
   window.addEventListener("zephyr:screen", (event) => hud.screen(event.detail));
   setInterval(hud.tick, 1000);

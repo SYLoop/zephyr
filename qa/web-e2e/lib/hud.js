@@ -256,6 +256,34 @@ async function hudPass(browser, server, out) {
     eq("the wrap-up opens in the ordinary window", v.told.some((t) => t.open === "wrap" && t.id === m.id), true);
   });
 
+  // How long the owner has talked: the app listens, the page only says so.
+  const voice = (detail) => page.evaluate((d) => window.dispatchEvent(new CustomEvent("zephyr:voice", { detail: d })), detail);
+  await on("mic", { kind: "interview", play: "practice", minutes: 45, cards: [{ text: "Two teams / I split it", name: "Disagreement with" }] }, { mic: true, assist: true }, async (m) => {
+    let v = await look();
+    eq("the app is asked to listen", v.told[v.told.length - 1].mic, true);
+    eq("no label before it does", /Mic/.test(v.pill.text), false);
+    await voice({ on: false, why: "speakers" });
+    eq("why not", (await look()).pill.text, /^Practice · AI on Mic off · it needs earphones/);
+    await voice({ on: true });
+    await wait(21);
+    eq("the label while it listens", (await look()).pill.text, "Practice · AI on · Mic on Disagreement with 45 min");
+    await shot("on");
+    await voice({ long: true });
+    v = await look();
+    eq("two minutes", v.pill.text, "Practice · AI on · Mic on You've talked 2 min · ask one back");
+    await shot("long");
+    v = await wait(21);
+    eq("for 20 seconds", /talked/.test(v.pill.text), false);
+    await rpc("set", { id: m.id, mic: false });
+    v = await wait(11);
+    eq("switched off elsewhere", v.told[v.told.length - 1].mic, false);
+    await voice({ on: false });
+    eq("and the label goes", /Mic/.test((await look()).pill.text), false);
+  });
+  await on("mic-off", { kind: "chat", cards: DANA }, null, async () => {
+    eq("off unless it is turned on", (await look()).told.some((t) => t.mic), false);
+  });
+
   // Opened while the call already runs, with no place of its own yet: at the line on now.
   const late = await rpc("save", { title: "late", kind: "chat", person: "Lee", minutes: 30, cards: DANA });
   await rpc("start", { id: late.id });
@@ -351,6 +379,41 @@ async function hudPass(browser, server, out) {
     eq("words, and no hint while they are off", v.line.text, /^Say this/);
     for (let i = 0; i < 3; i++) v = await press("help");
     eq("still none", v.line.text, /^Say this/);
+  });
+
+  // Started with no story written: the question still shows, from the window and from the HUD.
+  await on("interview-bare", { kind: "interview", play: "practice", minutes: 45 }, null, async (m) => {
+    let v = await tap();
+    eq("nothing yet", v.pill.text, "Practice No lines · write some in Zephyr 45 min");
+    const beside = await newPage(browser, server);
+    await beside.goto(server.origin + "/#meeting/" + m.id);
+    await beside.reload();
+    await beside.locator('#meeting [data-k="asked"]').fill("a hard bug / how you found it");
+    await beside.locator('#meeting [data-k="asked-go"]').click();
+    await beside.locator("#zw-toast span").waitFor();
+    await beside.context().close();
+    await wait(11);
+    v = await wait(11);
+    eq("in the pill", v.pill.text, /^Practice A hard bug 4\d min$/);
+    v = await tap();
+    eq("on the line", v.line && v.line.text, "They asked A hard bug how you found it");
+    await shot("line");
+    v = await press("help");
+    eq("under the words to say", v.line.text, "Say this “Let me think for a second.” They asked: a hard bug + how you found it");
+    v = await hold();
+    eq("held", v.card.text, "They asked A hard bug How you found it");
+    await release();
+    await tap();
+    v = await tap();
+    eq("done with it", [v.line, /hard bug/.test(v.pill.text)], [null, false]);
+    await send("mark", true);
+    await page.clock.runFor(400);
+    await page.locator(".zh-field").fill("teamwork");
+    await page.locator(".zh-field").press("Enter");
+    await send("mark", false);
+    await settle();
+    v = await look();
+    eq("typed over the HUD", v.line && v.line.text, "They asked Teamwork");
   });
 
   // A real one: what nobody approved never shows, on any key.

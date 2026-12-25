@@ -135,6 +135,9 @@ pub struct Meeting {
     pub assist: bool,
     /// Of a real meeting: the aids approved (`CODE_AIDS`, `TALK_AIDS`).
     pub aids: Vec<String>,
+    /// Whether the desktop app may listen how long the owner talks (its level alone; nothing is
+    /// kept). Never in a real coding test.
+    pub mic: bool,
     pub cur: i64,
     /// A built-in problem's id, coding only.
     pub problem: Option<String>,
@@ -837,6 +840,9 @@ pub fn normalize(m: &mut Meeting) {
     if m.play.as_deref() != Some("practice") {
         m.assist = false;
     }
+    if !mic_allowed(m) {
+        m.mic = false;
+    }
     let known = aids_of(m);
     m.aids.retain(|a| known.contains(&a.as_str()));
     if m.kind != "coding" && (m.problem.is_some() || !m.reqs_custom.is_empty()) {
@@ -846,6 +852,10 @@ pub fn normalize(m: &mut Meeting) {
     }
     let last = (m.cards.len() as i64 - 1).max(0);
     m.cur = m.cur.clamp(0, last);
+}
+
+fn mic_allowed(m: &Meeting) -> bool {
+    m.kind != "coding" || m.play.as_deref() != Some("real")
 }
 
 /// The aids that can be approved for `m`: none but in real mode.
@@ -877,6 +887,7 @@ impl Meeting {
             call_at: None,
             assist: false,
             aids: vec![],
+            mic: false,
             cur: 0,
             problem: None,
             cards: vec![],
@@ -995,7 +1006,7 @@ impl Meeting {
             "phase": self.phase, "minutes": self.minutes, "created": self.created,
             "started": self.started, "ended": self.ended, "call_at": self.call_at,
             "plan_at": self.plan_at,
-            "assist": self.assist, "aids": self.aids, "cur": self.cur, "problem": problem,
+            "assist": self.assist, "aids": self.aids, "mic": self.mic, "cur": self.cur, "problem": problem,
             "cards": cards, "notes": notes,
             "reqs_done": if running && !may("reqs") { &[][..] } else { &self.reqs_done[..] },
             "reqs_custom": reqs_custom, "rungs": self.rungs, "stages": stages, "wrap": wrap,
@@ -1267,6 +1278,7 @@ pub fn handle_at(store: &Store, method: &str, p: &Value, now: i64) -> Result<Val
             m.ended = Some(now);
             m.assist = false;
             m.aids.clear();
+            m.mic = false;
             m.wrap = Some(match m.wrap.take() {
                 Some(w) => refill(&m, w),
                 None => prefill(&m),
@@ -1298,6 +1310,7 @@ pub fn handle_at(store: &Store, method: &str, p: &Value, now: i64) -> Result<Val
             m.ended = None;
             m.assist = false;
             m.aids.clear();
+            m.mic = false;
             save(store, m)
         }
         "zephyr.meeting_wrap" => meeting_wrap(store, p),
@@ -1565,6 +1578,12 @@ fn meeting_set(store: &Store, p: &Value, now: i64) -> Result<Value, Refusal> {
             return Err(bad("assist is only for practice"));
         }
         m.assist = on;
+    }
+    if let Some(on) = flag(p, "mic")? {
+        if on && !mic_allowed(&m) {
+            return Err(bad("the microphone is never on in a real coding test"));
+        }
+        m.mic = on;
     }
     // Every one approved, by name: what is not in the list is off.
     if !p["aids"].is_null() {

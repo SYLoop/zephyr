@@ -15,6 +15,9 @@ html:has(body.over), body.over { margin: 0; height: 100%; background: transparen
    read at 60 cm (ISO 9241). */
 .zh-pill { position: absolute; top: var(--top, 26px); left: 50%; transform: translateX(-50%); width: 360px; max-width: calc(100% - 8px); height: 32px; border-radius: 16px; overflow: hidden; display: flex; align-items: center; gap: 8px; padding: 0 13px; font-size: 20px; line-height: 32px; font-weight: 600; white-space: nowrap; }
 .zh-pill.wide { width: 440px; }
+/* With "Mic on" in the label. */
+.zh-pill.mic { width: 440px; }
+.zh-pill.wide.mic { width: 540px; }
 .zh-pill.only { width: auto; min-width: 116px; justify-content: center; }
 .zh-pill.plain { width: auto; min-width: 160px; justify-content: center; }
 .zh-pill .mode { flex: none; color: #bcbcc4; font-size: 17px; }
@@ -25,7 +28,7 @@ html:has(body.over), body.over { margin: 0; height: 100%; background: transparen
 .zh-pill.only .min { margin: 0; color: #fff; }
 .zh-pill .left { position: absolute; left: 0; bottom: 0; height: 2px; background: rgba(255, 255, 255, 0.62); }
 /* What the clock says turns it white for 20 seconds. */
-.zh-pill.say:not(.only) { width: auto; min-width: 360px; max-width: min(560px, calc(100% - 8px)); }
+.zh-pill.say:not(.only) { width: auto; min-width: 360px; max-width: min(600px, calc(100% - 8px)); }
 .zh-pill.say { background: #fff; color: #111; box-shadow: 0 6px 22px rgba(0, 0, 0, 0.28); }
 .zh-pill.say .mode, .zh-pill.say .min { color: #3a3a40; }
 .zh-pill.say .left { background: #111; }

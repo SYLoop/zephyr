@@ -10,7 +10,7 @@ use crate::meeting::{Card as MeetingCard, Meeting, Note as MeetingNote};
 /// The columns `meeting_row` reads, in its order.
 const MEETING_COLS: &str = "id, title, kind, play, person, lang, purpose, phase, minutes, \
     created, started, ended, assist, accom, cur, problem, reqs_done, rungs, wrap, call_at, \
-    reqs_custom, wrap_note, plan_at, stages, hints, aids";
+    reqs_custom, wrap_note, plan_at, stages, hints, aids, mic";
 
 /// A `meetings` row read with `MEETING_COLS`, its cards and notes not yet.
 fn meeting_row(r: &rusqlite::Row) -> rusqlite::Result<Meeting> {
@@ -35,6 +35,7 @@ fn meeting_row(r: &rusqlite::Row) -> rusqlite::Result<Meeting> {
         ended: r.get(11)?,
         assist: r.get(12)?,
         aids: serde_json::from_str(&aids).unwrap_or_default(),
+        mic: r.get(26)?,
         cur: r.get(14)?,
         problem: r.get(15)?,
         cards: vec![],
@@ -51,7 +52,7 @@ fn meeting_row(r: &rusqlite::Row) -> rusqlite::Result<Meeting> {
     })
 }
 
-const SCHEMA_VERSION: i64 = 28;
+const SCHEMA_VERSION: i64 = 29;
 
 /// Queued and running tasks allowed at once (DESIGN §4.12); a start past this is refused.
 pub const MAX_OPEN_TASKS: i64 = 64;
@@ -1407,6 +1408,13 @@ impl Store {
                  ALTER TABLE meeting_cards ADD COLUMN name TEXT NOT NULL DEFAULT '';
                  ALTER TABLE meeting_cards ADD COLUMN fits TEXT NOT NULL DEFAULT '';
                  PRAGMA user_version = 28;",
+            )?;
+        }
+        if version < 29 {
+            // Whether the desktop app may listen how long the owner talks in this meeting.
+            db.execute_batch(
+                "ALTER TABLE meetings ADD COLUMN mic INTEGER NOT NULL DEFAULT 0;
+                 PRAGMA user_version = 29;",
             )?;
         }
         // The messages, posts and payments a run let go, by digest alone, so a second one the
@@ -3389,16 +3397,17 @@ impl Store {
             stages,
             hints,
             aids,
+            m.mic,
             m.id
         ];
         if m.id == 0 {
             tx.execute(
                 "INSERT INTO meetings(title, kind, play, person, lang, purpose, phase, minutes,
                     created, started, ended, assist, accom, cur, problem, reqs_done, rungs, wrap,
-                    call_at, reqs_custom, wrap_note, plan_at, stages, hints, aids)
+                    call_at, reqs_custom, wrap_note, plan_at, stages, hints, aids, mic)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-                    ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)",
-                &values[..25],
+                    ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26)",
+                &values[..26],
             )?;
             m.id = tx.last_insert_rowid();
         } else {
@@ -3408,8 +3417,8 @@ impl Store {
                     ended = ?11, assist = ?12, accom = ?13, cur = ?14, problem = ?15,
                     reqs_done = ?16, rungs = ?17, wrap = ?18, call_at = ?19, reqs_custom = ?20,
                     wrap_note = ?21, plan_at = ?22, stages = ?23, hints = ?24,
-                    aids = ?25
-                 WHERE id = ?26",
+                    aids = ?25, mic = ?26
+                 WHERE id = ?27",
                 values,
             )?;
         }
@@ -5811,6 +5820,7 @@ mod tests {
         const V27: &str =
             "ALTER TABLE meetings DROP COLUMN stages; ALTER TABLE meetings DROP COLUMN hints;";
         const V28: &str = "ALTER TABLE meetings DROP COLUMN aids; ALTER TABLE meeting_cards DROP COLUMN name; ALTER TABLE meeting_cards DROP COLUMN fits;";
+        const V29: &str = "ALTER TABLE meetings DROP COLUMN mic;";
         const V24: &str =
             "DROP TABLE meetings; DROP TABLE meeting_cards; DROP TABLE meeting_notes;";
         const V23: &str =
@@ -5855,6 +5865,7 @@ mod tests {
             (25, ""),
             (26, ""),
             (27, ""),
+            (28, ""),
         ] {
             let dir = crate::test_dir(&format!("store-v{version}"));
             let path = dir.join("state.db");
@@ -5871,7 +5882,8 @@ mod tests {
             let v22 = if version < 22 { V22 } else { "" };
             let v23 = if version < 23 { V23 } else { "" };
             // Before v24 the meeting tables are not there at all, so v25's columns go with them.
-            let v28 = if version < 24 { "" } else { V28 };
+            let v29 = if version < 24 { "" } else { V29 };
+            let v28 = if (24..28).contains(&version) { V28 } else { "" };
             let (v27, v26, v25, v24) = match version {
                 ..24 => ("", "", "", V24),
                 24 => (V27, V26, V25, ""),
@@ -5880,7 +5892,7 @@ mod tests {
                 _ => ("", "", "", ""),
             };
             db.execute_batch(&format!(
-                "{LET_THROUGH} {v28} {v27} {v26} {v25} {v24} {v23} {v22} {v21} {v20} {v19} {v18} {v17} {v16} {v15} {v14} {undo} PRAGMA user_version = {version};"
+                "{LET_THROUGH} {v29} {v28} {v27} {v26} {v25} {v24} {v23} {v22} {v21} {v20} {v19} {v18} {v17} {v16} {v15} {v14} {undo} PRAGMA user_version = {version};"
             ))
             .unwrap();
             drop(db);

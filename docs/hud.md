@@ -50,6 +50,15 @@ last 5 minutes (10 in a coding test) with what you have not asked yet, 90 second
 | **Interview** | your stories by name, then your line for a blank mind | the story part by part, *Did that cover it?*, and the next story waits. **If they ask** and your own questions follow | your line for a blank mind, then in practice the three hints | one line to try next time; in practice the stories you marked |
 | **Coding** | the first move | the problem a sentence at a time, the example, 3 minutes to pick a method, the steps with a sentence to say aloud, the checks before handing in | the hints; with approved aids, where you were | one line; the step that took longest |
 
+**How long you have talked.** With **Tell me when I talk for 2 minutes** ticked for a meeting (off by
+default, never in a real coding test), the app listens to how loud your microphone is while that meeting
+is live, and the pill says *You've talked 2 min · ask one back* once you have gone on for two minutes; a
+pause of 4 seconds starts over. It works only with earphones (Bluetooth, USB or the jack), since over
+speakers the other side would count as you. The pill says *Mic on* for as long as it listens, and why when
+it cannot. Each tenth of a second becomes one number and is dropped: no sound, no words and no times are
+kept or sent (`hud/macos/mic.swift`, `hud/src/voice.rs`). Steady noise is taken for the room; loud
+typing for two minutes without a pause could be taken for you.
+
 One more tap after the last line before the start begins the meeting; once it is time, the first tap
 goes straight to the words to say. A question typed before an answer puts the story whose words and
 *good for* fit it on: nothing listens, and no model ranks them.
@@ -103,8 +112,7 @@ short answers, a sentence to say while coding and your last checks.
 The HUD keeps its place in a meeting (the step, since when) on the Mac; the card on now is the
 daemon's, so the phone and the HUD follow each other within 10 seconds.
 
-Later: a signed and notarized build (now unsigned), and the rest of the design's 42 items: how long you
-have talked, which needs the microphone.
+Later: your own words written down, which needs a comparison on your own recordings first.
 
 ## Signing in
 
@@ -161,6 +169,22 @@ Privacy & Security for a prompt. To build yourself: `cd hud && npx @tauri-apps/c
 --bundles app` on a Mac with Rust 1.95. On Linux, `cargo clippy` needs WebKitGTK 4.1 headers (the
 workflow lists the packages); build in a container.
 
+## Signing (not done yet)
+
+macOS ties the microphone's permission to the app's signature. The build is unsigned, so a new version
+is a new app to it and asks again. Signed with the owner's **Developer ID Application** certificate it should
+keep the permission. The certificate stays on the owner's Mac: none of this runs in CI.
+
+```sh
+security find-identity -v -p codesigning     # is there a "Developer ID Application: ..." already?
+codesign --force --options runtime --timestamp --entitlements hud/macos/entitlements.plist \
+  --sign "Developer ID Application: NAME (TEAM)" "Zephyr HUD.app"
+codesign --verify --strict --verbose=2 "Zephyr HUD.app"
+```
+
+`entitlements.plist` lets a signed app use the microphone. Notarizing (`xcrun notarytool submit`, then
+`xcrun stapler staple`) is needed only for a Mac that downloads the app from the web.
+
 ## Checks (on the Mac, by hand)
 
 Each needs the owner's Mac and eyes. The first HUD window passed focus, hiding, full screen
@@ -180,6 +204,8 @@ top over a full-screen window, and typing into the HUD over that window, which g
 | 6 | Reading at a glance | A real call, 60 cm away | The pill and a line are read in one look, and the other side does not notice |
 | 7 | Screen share | Share the screen in Meet | Write down what the others see. Nothing hides the HUD |
 | 8 | Signing in | Sign out and in again in the Zephyr window | Touch ID asks; the HUD comes back by itself within seconds |
+| 9 | The microphone | Tick it for a call with earphones; start; talk; end the call | macOS asks once. The other side hears you as before. *Mic on* is there while the orange dot is, and both go within a few seconds of the end |
+| 10 | Its permission | Install the next version | Unsigned: it may ask again. Signed: it does not |
 
 If a check fails because Tauri cannot do it, the design's fallback is a small Swift sidecar for
 that part alone (the on-hold MagicW files), not a rewrite.
