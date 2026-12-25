@@ -216,7 +216,7 @@ pub struct Service {
 }
 
 /// The services a vault may hold, one of each.
-pub const SERVICES: [&str; 4] = ["cards", "calls", "fcm", "apns"];
+pub const SERVICES: [&str; 5] = ["cards", "calls", "fcm", "apns", "hints"];
 
 impl std::fmt::Debug for Service {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -256,6 +256,7 @@ impl Service {
             "calls" => "telnyx",
             "fcm" => "google",
             "apns" => "apple",
+            "hints" => "anthropic",
             _ => return Err(format!("a service is named {}", SERVICES.join(" or "))),
         };
         if self.provider != provider {
@@ -267,6 +268,14 @@ impl Service {
                 false => {
                     Err("service cards: --from and --public-key are the calls service's".into())
                 }
+            };
+        }
+        if name == "hints" {
+            let alone =
+                self.account.is_empty() && self.from.is_empty() && self.public_key.is_empty();
+            return match alone && self.key.len() >= 20 {
+                true => Ok(()),
+                false => Err("service hints: only an Anthropic API key".into()),
             };
         }
         if name == "apns" {

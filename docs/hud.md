@@ -48,6 +48,23 @@ One more tap after the last line before the start begins the meeting; once it is
 goes straight to the words to say. The two stories are picked by the words you typed about the
 question, else the ones you have not told yet: nothing listens, and no model ranks them.
 
+**Hints from a model** (Claude Haiku), in a practice with hints on and nowhere else. The pill keeps
+saying *hints on*, and each one is marked **AI**:
+
+- an interview's nudge, hint and example answer, from the story card you are on;
+- all five steps for a coding problem of your own, made from the requirement lines you pasted;
+- with a step of the code on the line, Option+Shift+/ first shows how that step is written in Python,
+  once a step; the next press goes deeper;
+- an error pasted in the Zephyr window in plain words, there and on the HUD.
+
+They need a key, kept in the server's vault as its own service, which the agent never sees:
+`zephyr vault add service hints --provider anthropic` asks for it. Nothing is sent until you press for a
+hint, and then only what it is made from: that card, those lines, that step or that error. One line
+takes about a second, a problem of your own about three, once. Without the key, or when no usable answer
+comes in time, an interview gets the hints it always had, and the rest is not offered. A model can be
+wrong, and can add to a story: an answer with a number that is not on your card, or mostly words that
+are not, is thrown away, but read an example answer once before you make it yours.
+
 **The rules are the web app's** (DESIGN §4.27), and the daemon keeps them whatever the HUD asks: hints
 and answers only in practice with hints on, and the pill says so all the while. A real interview shows
 your own notes. A real test with the proctor's approval shows your own steps (the notes you wrote
@@ -65,9 +82,8 @@ coding** and **Before I hand in** (coding); left empty, the HUD has words of its
 The HUD keeps its place in a meeting (the step, since when) on the Mac; the card on now is the
 daemon's, so the phone and the HUD follow each other within 10 seconds.
 
-Later: a signed and notarized build (now unsigned), and the rest of the design's 42 items: what needs a
-model (hints made for an interview or for a problem that is not built in, a line of syntax, an error
-explained) or the microphone (how long you have talked).
+Later: a signed and notarized build (now unsigned), and the rest of the design's 42 items: how long you
+have talked, which needs the microphone.
 
 ## Signing in
 

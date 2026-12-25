@@ -1285,7 +1285,7 @@
       realSubIv: "미리 쓴 메모만 보여요. AI와 듣기는 꺼져요",
       realSubCode: "힌트가 꺼지고 남은 시간이 보여요",
       assistSubOn: "끄면 라벨도 사라져요",
-      assistSubOff: '켜면 "답·힌트 켜짐"이 화면에 계속 보여요',
+      assistSubOff: '켜면 "답·힌트 켜짐"이 화면에 계속 보여요. 힌트를 누르면 그때 쓰는 내 카드, 요구사항, 에러가 AI(Claude)로 가요.',
       accomSubIv: "시간, 내 메모, 어디까지 했지, 쉬는 알림. 허락받을 때 모두 말하세요. 답·힌트는 없어요.",
       accomSubCode: "시간, 쉬는 알림, 미리 쓴 내 순서와 메모, 어디까지 했지, 읽기 도움, 요구사항 체크, 문제에 있는 예시, 쓰면서 할 말, 내기 전 확인 목록. 감독관에게 이 항목을 모두 허락받으세요. 답·힌트는 없어요.",
       titleField: (t) => "제목 (비우면 「" + t + "」)",
@@ -1369,6 +1369,11 @@
       offKw: "답·힌트가 꺼져 있어요",
       ladderLabel: (n, of, name) => "연습 " + n + "/" + of + " · " + name,
       ladderBasisCode: "연습 문제 전용 · 실전에서는 켤 수 없어요",
+      ladderBasisAi: "AI(Claude)가 만듦 · 틀릴 수 있어요 · 실전에서는 켤 수 없어요",
+      noModel: "이 서버에는 AI 힌트가 연결되어 있지 않아요",
+      errorField: "에러 붙여넣기",
+      errorPh: "예: IndexError: list index out of range",
+      errorAsk: "쉬운 말로 보기",
       ladderBasisIv: "내 이야기 카드로 만듦 · 실전에서는 켤 수 없어요",
       writeStoryFirst: "이야기 카드를 먼저 써 주세요",
       hintFail: "힌트를 못 불러왔어요",
@@ -1576,7 +1581,7 @@
       pickThey: "상대가 물은 것 · 골라요",
       pickMyQ: "내 질문 · 골라요",
       pickBasis: "고른 카드가 지금 차례가 돼요",
-      noProblemHints: "답·힌트는 연습 문제를 고르면 쓸 수 있어요",
+      noProblemHints: "답·힌트는 연습 문제를 고르거나 요구사항 줄을 붙여넣으면 쓸 수 있어요",
       realWrapSubIv: "실전 면접에서는 내 메모만 보였고, 아무것도 듣지 않았어요. 기억날 때 한 줄만 남겨 두세요.",
       realWrapSubCode: "실전 테스트에서는 힌트가 꺼져 있었고, 아무것도 듣지 않았어요. 기억날 때 한 줄만 남겨 두세요.",
       nextOnePhIv: "예: 이야기마다 결과부터 말하기",
@@ -1684,7 +1689,7 @@
       realSubIv: "Only your own notes show. AI and listening are off",
       realSubCode: "Hints off; the time left shows",
       assistSubOn: "Turning it off removes the label",
-      assistSubOff: 'Turn on and "hints on" stays on screen',
+      assistSubOff: 'Turn on and "hints on" stays on screen. When you press for a hint, the card, the requirement lines or the error it is made from goes to an AI (Claude).',
       accomSubIv: "Time, your notes, where-was-I, break reminders. Name them all when you ask. No hints or answers.",
       accomSubCode: "Time, break reminders, your own steps and notes written before, where-was-I, reading aid, requirement checklist, the problem's own example, your sentence to say while coding, your check list before handing in. Ask the proctor to approve every one of these. No hints or answers.",
       titleField: (t) => "Title (empty = “" + t + "”)",
@@ -1766,6 +1771,11 @@
       offKw: "Hints are off",
       ladderLabel: (n, of, name) => "Practice " + n + "/" + of + " · " + name,
       ladderBasisCode: "Practice problems only · can't be turned on in real",
+      ladderBasisAi: "Made by AI (Claude) · it can be wrong · can't be turned on in real",
+      noModel: "This server has no AI hints set up",
+      errorField: "Paste an error",
+      errorPh: "e.g. IndexError: list index out of range",
+      errorAsk: "Say it in plain words",
       ladderBasisIv: "Made from your story card · can't be turned on in real",
       writeStoryFirst: "Write a story card first",
       hintFail: "Couldn't load the hint",
@@ -1968,7 +1978,7 @@
       pickThey: "They asked · pick one",
       pickMyQ: "My questions · pick one",
       pickBasis: "The one you pick becomes the current card",
-      noProblemHints: "Pick a practice problem to use hints",
+      noProblemHints: "Pick a practice problem, or paste your own problem's lines, to use hints",
       realWrapSubIv: "A real interview: only your own notes were on screen, and nothing listened. Leave one line while you remember.",
       realWrapSubCode: "A real test: hints were off, and nothing listened. Leave one line while you remember.",
       nextOnePhIv: "e.g. Start each story with the result",
@@ -2145,8 +2155,9 @@
 
   // A built-in practice problem; without one the daemon's `problem` is {id: null, n_reqs, reqs}.
   const builtIn = (m) => !!(m.problem && m.problem.id);
-  // Coding with no built-in problem has no ladder: the daemon refuses it, and no switch is offered.
-  const noLadder = (m) => m.kind === "coding" && !builtIn(m);
+  // Coding with neither a built-in problem nor the lines of one's own has no ladder: there is
+  // nothing to make a hint from, and no switch is offered.
+  const noLadder = (m) => m.kind === "coding" && !builtIn(m) && !(m.reqs_custom || []).length;
 
   // A card's section: a promise (todo), a question they may ask, my question, or the main list.
   const catOf = (c) => (c.todo ? "promise" : c.tag || "main");
@@ -2493,6 +2504,7 @@
     meet.saved = "";
     meet.readAid = false;
     meet.reqsText = null;
+    meet.errorText = "";
     meet.rung = m.kind === "coding" ? m.rungs || 0 : 0;
     meet.rungCard = m.kind === "coding" ? -1 : curOf(m);
     meet.confirmReset = false;
@@ -3091,7 +3103,7 @@
     if (f.iv && f.real) return f.accom ? [["own", tx("chipThisNote")], ...jumps, ["recall", tx("chipRecall")]]
       : [["own", tx("chipThisNote")], ...jumps, ["nextnote", tx("chipNextNote")]];
     if (f.code && f.real) return f.accom ? [["recall", tx("chipRecall")], ["rest", tx("chipRest")]] : [];
-    if (f.code && !builtIn(m)) return [["recall", tx("chipRecall")]];
+    if (f.code && noLadder(m)) return [["recall", tx("chipRecall")]];
     if (f.ladder) return [["next", tx(meet.rung === rungMax(m) - 1 ? "chipNextAnswer" : "chipNextHint")], ...jumps, ["recall", tx("chipRecall")]];
     if (f.code) return [["enable", tx("chipEnable")], ["recall", tx("chipRecall")]];
     return [["next", tx("chipStory")], ...jumps, ["recall", tx("chipRecall")]];
@@ -3249,7 +3261,7 @@
       if (cur.kind !== "coding") meet.rungCard = params.q;
       cur.rungs = Math.max(cur.rungs || 0, meet.rung);
       // Rule 4: the answer rung opens like the others, with no second question.
-      const basis = tx(cur.kind === "coding" ? "ladderBasisCode" : "ladderBasisIv");
+      const basis = tx(got.ai ? "ladderBasisAi" : cur.kind === "coding" ? "ladderBasisCode" : "ladderBasisIv");
       const name = rungNames(cur)[meet.rung - 1];
       const h = hint("ladder", tx("ladderLabel", meet.rung, rungMax(cur), name),
         { pre: got.pre || "", kw: got.kw || "", post: got.post || "" }, basis, got.code || "");
@@ -3268,6 +3280,7 @@
     const why = (error && error.message) || "";
     if (why === "assist is off" && m.play === "real") return tx("noAssistInReal");
     if (why === "no story card there") return tx("writeStoryFirst");
+    if (/not set up/.test(why)) return tx("noModel");
     return tx("hintFail");
   }
 
@@ -3641,6 +3654,8 @@
     if (nav) box.append(nav);
     if (f.code && f.accom) box.append(readAidSwitch());
 
+    if (f.code && f.ladder) box.append(errorRow(m));
+
     // Pinned panels stay when the widgets are closed (while open, they are in the overlay).
     if (!meet.overlay) for (const [k] of widgetItems(m)) if (meet.pinned[k]) box.append(panel(m, k, true));
 
@@ -3655,6 +3670,23 @@
     if (!f.timerOnly) box.append(el("p", "mz-sub", tx("keysLine")));
     const reset = resetRow(m);
     if (reset) box.append(reset);
+  }
+
+  // Coding practice with hints on: an error pasted here is put in plain words, on this screen and on
+  // the desktop HUD.
+  function errorRow(m) {
+    const row = el("div", "mz-panel");
+    const body = el("div", "mz-body");
+    const area = input("textarea", meet.errorText || "", tx("errorPh"), (v) => { meet.errorText = v; }, { rows: 2, max: 4000, k: "error-text" });
+    body.append(field(tx("errorField"), area), mbtn(tx("errorAsk"), "", askError, { disabled: !!meet.asking, k: "error-ask" }));
+    if (m.error) {
+      const said = el("p", "mz-text");
+      said.setAttribute("role", "status");
+      said.append(m.error.pre, el("strong", "", m.error.kw), m.error.post, " ", el("span", "mz-who ai", "[AI]"));
+      body.append(said);
+    }
+    row.append(body);
+    return row;
   }
 
   // The phone: the line for now at the top; 막혔어, ★ and the hint it opens in a dock pinned to
@@ -4000,7 +4032,7 @@
       const area = input("textarea", meet.reqsText, tx("reqsPh"), (v) => { meet.reqsText = v; }, { rows: 4, max: MAX_REQS * 202, k: "reqs-live" });
       body.append(field(tx("reqsPaste"), area), mbtn(tx("save"), "", saveReqs, { k: "reqs-save" }));
     }
-    if (f.practice && p) {
+    if (f.practice && !noLadder(m)) {
       body.append(el("h3", "", tx("hintSteps")));
       const list = el("ol", "mz-list");
       rungNames(m).forEach((name, i) => {
@@ -4022,6 +4054,24 @@
       body.append(el("p", "mz-sub", tx("oneStep")));
     } else if (f.real) {
       body.append(el("p", "mz-sub", tx("realCodeSub")));
+    }
+  }
+
+  async function askError() {
+    const m = meet.m;
+    const text = (meet.errorText || "").trim();
+    if (!text || meet.asking) return;
+    meet.asking = true;
+    mrender();
+    try {
+      await rpc("zephyr.meeting_ask", { id: m.id, want: "error", text });
+      const got = await rpc("zephyr.meeting_get", { id: m.id });
+      if (meet.m && meet.m.id === m.id) meet.m = got;
+    } catch (error) {
+      failed(error, /not set up/.test((error && error.message) || "") ? tx("noModel") : tx("hintFail"));
+    } finally {
+      meet.asking = false;
+      mrender();
     }
   }
 

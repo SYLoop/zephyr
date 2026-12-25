@@ -509,6 +509,52 @@ async function hudPass(browser, server, out) {
     eq("the usual three", v.card.text, /^Before you hand in 0\/3 ○ Sample run ○ Empty input ○ Prints removed/);
   });
 
+  // ---- hints from a model: a stand-in answers (crates/zephyr/tests/web.rs, model_says) ----
+
+  fs.writeFileSync(path.join(server.dir, "want-hints"), "");
+  for (let i = 0; i < 100 && !fs.existsSync(path.join(server.dir, "hints")); i++) await new Promise((ok) => setTimeout(ok, 100));
+  await on("ai-interview", { kind: "interview", play: "practice", cards: [{ text: "Two teams wanted one day / I split the release in two", kw: "one day" }] }, { assist: true }, async () => {
+    await press("help");
+    const v = await press("help");
+    eq("from the card, and it says who made it", v.line.text, "Practice hint 1 of 3 · AI Two teams → split the release");
+    eq("the label stays", v.pill.text, /^Practice · hints on/);
+    await shot("hint");
+  });
+  await on("ai-code", { kind: "coding", play: "practice", reqs_custom: ["Count the ones"] }, { assist: true }, async (m) => {
+    let v = await press("help");
+    eq("a nudge for my own problem", v.line.text, "Nudge · AI Count a short list by hand");
+    v = await press("help");
+    eq("two methods", v.card.text, /^Which method\? One pass O\(n\) Fits: any order Sort first .* 2 of 5 · AI$/);
+    v = await press("help");
+    eq("its steps", [v.pill.text, v.line.text], ["Practice · hints on Code 1/2", "Start a count at 0 “I'm trying … because …”"]);
+    v = await press("help");
+    eq("how the step is written, before anything deeper", v.line.text, "Syntax · AI for i, x in enumerate(nums):");
+    await shot("syntax");
+    v = await tap();
+    eq("back to the step", v.line.text, /^Start a count at 0/);
+    v = await press("help");
+    eq("then the skeleton", v.card.text, /^Skeleton · fill the blanks .*n \+= \? .* 4 of 5 · AI$/);
+    await shot("skeleton");
+    // An error pasted in the Zephyr window comes up here.
+    const beside = await newPage(browser, server);
+    await beside.goto(server.origin + "/#meeting/" + m.id);
+    await beside.reload();
+    await beside.getByLabel("Paste an error").first().fill("IndexError: list index out of range");
+    await beside.getByRole("button", { name: "Say it in plain words" }).first().click();
+    await beside.getByText("the loop goes one too far").first().waitFor({ timeout: 5000 }).catch(() => failures.push(name + ": the window did not show the error's words"));
+    eq("no page error beside", beside.errors, []);
+    if (out) await beside.screenshot({ path: path.join(out, "hud-ai-code-window.png") });
+    await beside.context().close();
+    v = await wait(11);
+    eq("the error in plain words", v.line && v.line.text, "Your error · AI IndexError: the loop goes one too far");
+    await shot("error");
+  });
+  await on("ai-never-real", { kind: "interview", play: "real", cards: [{ text: "Two teams / I split the release" }] }, null, async () => {
+    let v = null;
+    for (let i = 0; i < 4; i++) v = await press("help");
+    eq("words to buy time and no more", v.line.text, /^Take one breath/);
+  });
+
   // ---- after: the ordinary window ----
 
   name = "after";

@@ -81,6 +81,7 @@ pub const WEB_METHODS: &[&str] = &[
     "zephyr.meeting_note",
     "zephyr.meeting_note_rm",
     "zephyr.meeting_ladder",
+    "zephyr.meeting_ask",
     "zephyr.meeting_end",
     "zephyr.meeting_wrap",
     "zephyr.meeting_delete",
@@ -263,6 +264,7 @@ where
         late: mpsc::channel(4),
         // shortcut: counted per socket, so a session's four sockets could ask for 40 a minute.
         signatures: crate::web::Window::new(10, std::time::Duration::from_secs(60)),
+        hints: crate::web::Window::new(20, std::time::Duration::from_secs(60)),
     };
     conn.run(stream).await;
 }
@@ -362,6 +364,8 @@ struct Conn {
     late: (mpsc::Sender<Reply>, mpsc::Receiver<Reply>),
     /// `zephyr.web_challenge` calls this minute: at most 10.
     signatures: crate::web::Window,
+    /// Hints asked of a model over this connection in a minute.
+    hints: crate::web::Window,
 }
 
 const OTHER_REQUEST: &str = "that signature is for another request";
@@ -650,6 +654,9 @@ impl Conn {
                     (Ok(()), Ok(Err(why))) => (vec![error(id, -32000, &why)], false),
                     _ => (vec![error(id, -32000, "gateway is shutting down")], true),
                 }
+            }
+            "zephyr.meeting_ladder" | "zephyr.meeting_ask" => {
+                self.meeting_hint(id, method, params).await
             }
             m if crate::meeting::METHODS.contains(&m) => {
                 let (tx, rx) = oneshot::channel();
@@ -1021,6 +1028,55 @@ impl Conn {
             "userVerification": "required",
             "allowCredentials": [{"type": "public-key", "id": b64(&own.cred_id)}]}});
         (vec![ok(id, result)], false)
+    }
+
+    /// A hint of a practice session (DESIGN §4.27): the router says whether it may be given and
+    /// what is known without a model; the model is asked here, off the router's loop, and its
+    /// answer goes through the rules once more. Without a key, or when none comes in time, what
+    /// is known without one is the hint.
+    async fn meeting_hint(&mut self, id: &Value, method: &str, params: &Value) -> Reply {
+        let router = self.router.clone();
+        let ask = |step: &str, params: Value| {
+            let (tx, rx) = oneshot::channel();
+            let req = AttachRequest::Meeting {
+                method: step.into(),
+                params,
+                reply: tx,
+            };
+            let router = &router;
+            async move {
+                let down = || (-32000, "gateway is shutting down".to_string());
+                router.send(req).await.map_err(|_| down())?;
+                rx.await.map_err(|_| down())?
+            }
+        };
+        let refuse = |(code, why): (i64, String)| (vec![error(id, code, &why)], false);
+        let begin = json!({"method": method, "params": params});
+        let begun = match ask(crate::meeting::HINT_BEGIN, begin).await {
+            Ok(v) => v,
+            Err(why) => return refuse(why),
+        };
+        let Ok(wanted) = serde_json::from_value::<crate::hints::Ask>(begun["ask"].clone()) else {
+            return (vec![ok(id, begun["now"].clone())], false);
+        };
+        let cfg = self.cfgs.borrow().clone();
+        let said = match self.hints.hit(std::time::Instant::now()) {
+            true => crate::hints::answer(&cfg, &wanted).await,
+            false => Err("too many hints just now; press again in a moment"),
+        };
+        let done = match said {
+            Ok(said) => {
+                let end = json!({"id": params["id"], "rung": params["rung"], "ask": begun["ask"],
+                                 "now": begun["now"], "said": said});
+                ask(crate::meeting::HINT_END, end).await
+            }
+            Err(_) if begun["now"].is_object() => Ok(begun["now"].clone()),
+            Err(why) => Err((-32000, why.into())),
+        };
+        match done {
+            Ok(v) => (vec![ok(id, v)], false),
+            Err(why) => refuse(why),
+        }
     }
 
     /// `zephyr.meeting_send {id, challengeId, assertion}` (DESIGN §4.27), the web app's alone: sends

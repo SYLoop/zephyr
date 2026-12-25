@@ -3667,6 +3667,7 @@ impl FcmStub {
                                         200,
                                         r#"{"access_token":"tok-1","expires_in":3599}"#.into(),
                                     ),
+                                    "/v1/messages" => (200, model_says(&body)),
                                     _ => said.lock().unwrap().clone(),
                                 };
                                 let _ = tx.send((path, head.headers, body));
@@ -3699,6 +3700,199 @@ impl FcmStub {
             .expect("a request in time")
             .unwrap()
     }
+}
+
+/// What the stub's `/v1/messages` answers, as Anthropic would: by what is asked, from the words
+/// in the request. A card with `MADE UP` gets a story of the model's own, one with `REFUSED` no
+/// answer.
+fn model_says(body: &[u8]) -> String {
+    let body: Value = serde_json::from_slice(body).unwrap();
+    let asked = body["messages"][0]["content"].as_str().unwrap();
+    let line = |line: &str, bold: &str| json!({"line": line, "bold": bold});
+    let said = if asked.contains("<requirements>") {
+        json!({"nudge": "Count a short list by hand",
+            "methods": [{"name": "One pass", "cost": "O(n)", "why": "Fits: any order"},
+                        {"name": "Sort first", "cost": "O(n log n)", "why": "Catch: slower"}],
+            "steps": [line("Start a count at 0", "count"), line("Add 1 for each one", "each one")],
+            "code": "def ones(a):\n    n = 0\n    for x in a:\n        n += x == 1\n    return n",
+            "skeleton": "def ones(a):\n    n = 0\n    for x in a:\n        n += ____\n    return n"})
+    } else if asked.contains("<error>") {
+        line("IndexError: the loop goes one too far", "one too far")
+    } else if asked.contains("MADE UP") {
+        line(
+            "Cause found → monitoring added → nobody complained",
+            "monitoring",
+        )
+    } else if asked.contains("<card>") {
+        line("Two teams → split the release", "split the release")
+    } else {
+        line("for i, x in enumerate(nums):", "enumerate")
+    };
+    let stop = if asked.contains("REFUSED") {
+        "refusal"
+    } else {
+        "end_turn"
+    };
+    json!({"type": "message", "stop_reason": stop,
+        "content": [{"type": "text", "text": said.to_string()}]})
+    .to_string()
+}
+
+/// The vault with a `hints` service.
+const HINTS_VAULT: &str =
+    "[[service]]\nname = \"hints\"\nprovider = \"anthropic\"\nkey = \"test-key-of-no-account\"\n";
+
+/// Hints from a model only in a live practice with hints on; without one, or with one that tells
+/// a story of its own, the built-in hint; and the owner's own problem has all five rungs.
+#[tokio::test(flavor = "multi_thread")]
+async fn practice_hints_come_from_the_model_and_only_in_practice() {
+    let stub = FcmStub::start().await;
+    let origin = stub.origin.clone();
+    let home = new_home("hints");
+    let gw = start_in(&home, free_port(), "", move |cfg| cfg.hints_api = origin);
+    gw.up().await;
+    let mut ws = gw.ws(&gw.cookie("phone")).await;
+    let live = |kind: &str, play: &str, rest: Value| {
+        let mut p = json!({"title": "t", "kind": kind, "play": play});
+        for (k, v) in rest.as_object().unwrap() {
+            p[k] = v.clone();
+        }
+        p
+    };
+    let cards = json!({"cards": [
+        {"text": "Two teams wanted one day / I split the release in two", "kw": "split the release"},
+        {"text": "MADE UP Two teams / I split it", "kw": "split it"},
+        {"text": "REFUSED Two teams / I split it", "kw": "split it"}]});
+    let m = ws
+        .meeting("save", live("interview", "practice", cards.clone()))
+        .await;
+    let id = m["id"].clone();
+    ws.meeting("set", json!({"id": id, "assist": true})).await;
+    ws.meeting("start", json!({"id": id})).await;
+    // No key yet: the built-in hint, and nothing was asked.
+    let plain = ws
+        .meeting("ladder", json!({"id": id, "rung": 2, "q": 0}))
+        .await;
+    assert_eq!(
+        (&plain["kw"], &plain["ai"]),
+        (&json!("split the release"), &Value::Null)
+    );
+    std::fs::write(home.join("vault.toml"), HINTS_VAULT).unwrap();
+    let got = ws
+        .meeting("ladder", json!({"id": id, "rung": 2, "q": 0}))
+        .await;
+    assert_eq!(
+        (
+            &got["pre"],
+            &got["kw"],
+            &got["ai"],
+            &got["rung"],
+            &got["label"]
+        ),
+        (
+            &json!("Two teams → "),
+            &json!("split the release"),
+            &json!(true),
+            &json!(2),
+            &json!("Hint")
+        )
+    );
+    let (path, headers, body) = stub.next().await;
+    assert_eq!(path, "/v1/messages");
+    assert_eq!(headers["x-api-key"], "test-key-of-no-account");
+    let body: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(body["model"], "claude-haiku-5-5");
+    for q in [1, 2] {
+        let got = ws
+            .meeting("ladder", json!({"id": id, "rung": 2, "q": q}))
+            .await;
+        assert_eq!(
+            (&got["kw"], &got["ai"]),
+            (&json!("split it"), &Value::Null),
+            "{q}"
+        );
+        stub.next().await;
+    }
+
+    // The owner's own problem, asked for once.
+    let own = json!({"reqs_custom": ["Count the ones"]});
+    let m = ws
+        .meeting("save", live("coding", "practice", own.clone()))
+        .await;
+    let id = m["id"].clone();
+    ws.meeting("start", json!({"id": id})).await;
+    assert_eq!(
+        ws.meeting_err("ladder", json!({"id": id, "rung": 1})).await,
+        -32602,
+        "hints off"
+    );
+    let ask = json!({"id": id, "want": "error", "text": "IndexError: list index out of range"});
+    assert_eq!(
+        ws.meeting_err("ask", ask.clone()).await,
+        -32602,
+        "hints off"
+    );
+    ws.meeting("set", json!({"id": id, "assist": true})).await;
+    let rungs = [
+        ("post", json!("Count a short list by hand")),
+        (
+            "methods",
+            json!([{"name": "One pass", "cost": "O(n)", "why": "Fits: any order"},
+                           {"name": "Sort first", "cost": "O(n log n)", "why": "Catch: slower"}]),
+        ),
+        (
+            "steps",
+            json!([{"pre": "Start a ", "kw": "count", "post": " at 0"},
+                         {"pre": "Add 1 for ", "kw": "each one", "post": ""}]),
+        ),
+        (
+            "code",
+            json!("def ones(a):\n    n = 0\n    for x in a:\n        n += ____\n    return n"),
+        ),
+        (
+            "code",
+            json!("def ones(a):\n    n = 0\n    for x in a:\n        n += x == 1\n    return n"),
+        ),
+    ];
+    for (n, (key, want)) in rungs.iter().enumerate() {
+        let got = ws.meeting("ladder", json!({"id": id, "rung": n + 1})).await;
+        assert_eq!(
+            (&got[key], &got["ai"]),
+            (want, &json!(true)),
+            "rung {}",
+            n + 1
+        );
+    }
+    stub.next().await;
+    let got = ws.meeting("ask", ask.clone()).await;
+    assert_eq!(got["kw"], "one too far");
+    let m = ws.meeting("get", json!({"id": id})).await;
+    assert_eq!(
+        (&m["rungs"], &m["error"]["kw"]),
+        (&json!(5), &json!("one too far"))
+    );
+    stub.next().await;
+    let step = json!({"id": id, "want": "syntax", "text": "Walk the list once"});
+    assert_eq!(ws.meeting("ask", step).await["kw"], "enumerate");
+    stub.next().await;
+    ws.meeting("end", json!({"id": id})).await;
+    assert_eq!(ws.meeting_err("ask", ask).await, -32602, "over");
+
+    // Never in a real one, with aids or not, and nothing is asked.
+    for (kind, rest) in [("interview", cards), ("coding", own)] {
+        let m = ws.meeting("save", live(kind, "real", rest)).await;
+        let id = m["id"].clone();
+        ws.meeting("set", json!({"id": id, "accom": true})).await;
+        ws.meeting("start", json!({"id": id})).await;
+        let ladder = json!({"id": id, "rung": 1, "q": 0});
+        assert_eq!(ws.meeting_err("ladder", ladder).await, -32602);
+        let ask = json!({"id": id, "want": "error", "text": "KeyError: 7"});
+        assert_eq!(ws.meeting_err("ask", ask).await, -32602);
+    }
+    let mut got = stub.got.lock().await;
+    assert!(got.try_recv().is_err(), "a refused hint asks nobody");
+    drop(got);
+    gw.shutdown().await;
 }
 
 /// A gateway whose vault holds an `fcm` service (test key) and whose Google is `stub`.
@@ -5476,8 +5670,11 @@ async fn serve_for_e2e() {
     };
     // `ZEPHYR_E2E_MAIL` names a stand-in for himalaya, for a test that sends a follow-up.
     let mailer = std::env::var_os("ZEPHYR_E2E_MAIL").map(PathBuf::from);
-    let gw = start_in(&new_home("e2e"), free_port(), MAIL_FROM, |c| {
+    let model = FcmStub::start().await;
+    let (home, hints) = (new_home("e2e"), model.origin.clone());
+    let gw = start_in(&home, free_port(), MAIL_FROM, |c| {
         c.mail_program = mailer.unwrap_or("/nonexistent/himalaya".into());
+        c.hints_api = hints;
     });
     gw.up().await;
     let cookie = gw.enrol("e2e", &Authenticator::new("e2e-cred")).await;
@@ -5494,6 +5691,11 @@ async fn serve_for_e2e() {
         if std::fs::remove_file(dir.join("want-code")).is_ok() {
             let code = gw.enrol_code("hud").await;
             std::fs::write(dir.join("code"), code).unwrap();
+        }
+        // And one that wants hints from a model, the key for the stub in its vault.
+        if std::fs::remove_file(dir.join("want-hints")).is_ok() {
+            std::fs::write(home.join("vault.toml"), HINTS_VAULT).unwrap();
+            std::fs::write(dir.join("hints"), "").unwrap();
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
     }

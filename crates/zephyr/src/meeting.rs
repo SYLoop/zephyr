@@ -29,6 +29,7 @@ pub const METHODS: &[&str] = &[
     "zephyr.meeting_note",
     "zephyr.meeting_note_rm",
     "zephyr.meeting_ladder",
+    "zephyr.meeting_ask",
     "zephyr.meeting_end",
     "zephyr.meeting_wrap",
     "zephyr.meeting_delete",
@@ -39,6 +40,12 @@ pub const METHODS: &[&str] = &[
 /// `METHODS`: no client can ask for them.
 pub const MAIL_BEGIN: &str = "mail_begin";
 pub const MAIL_END: &str = "mail_end";
+/// The same around a hint from a model (`attach::meeting_hint`): whether it may be given and what
+/// it is made from, then its answer.
+pub const HINT_BEGIN: &str = "hint_begin";
+pub const HINT_END: &str = "hint_end";
+/// A pasted error, and the step a line of syntax is for.
+pub const ERROR_MAX: usize = 4000;
 /// A send still marked `sending` after this long was cut off (the daemon stopped): its outcome is
 /// unknown.
 const MAIL_STALE: i64 = 120;
@@ -130,10 +137,60 @@ pub struct Meeting {
     /// Coding: the stages gone through and when each began, oldest first (`STAGES`), so the look
     /// back can say where the time went.
     pub stages: Vec<(String, i64)>,
+    /// Coding practice: what a model said of the owner's own problem and their last error.
+    pub hints: Hints,
     pub wrap: Option<Wrap>,
     /// The highest note id the wrap-up was filled from, so an end after `meeting_resume` adds
     /// only the notes taken since. Not in the JSON.
     pub wrap_note: i64,
+}
+
+/// A line with one bold part, as the screens draw it.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct Bold {
+    pub pre: String,
+    pub kw: String,
+    pub post: String,
+}
+
+impl Bold {
+    /// `line` with `kw` bold; nothing bold when it is not in it.
+    pub fn around(line: &str, kw: &str) -> Self {
+        let (pre, kw, post) = around(line, kw);
+        Self { pre, kw, post }
+    }
+
+    pub fn text(&self) -> String {
+        [self.pre.as_str(), &self.kw, &self.post].concat()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct OwnMethod {
+    pub name: String,
+    pub cost: String,
+    pub why: String,
+}
+
+/// The five rungs for a coding problem of the owner's own, made at once from its requirement
+/// lines `from` and kept, so each is the same however often it is opened.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct Own {
+    pub from: Vec<String>,
+    pub nudge: Bold,
+    pub methods: Vec<OwnMethod>,
+    pub steps: Vec<Bold>,
+    pub code: String,
+    pub skeleton: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct Hints {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own: Option<Own>,
+    /// When the last pasted error was explained, and the line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<(i64, Bold)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -797,6 +854,7 @@ impl Meeting {
             reqs_custom: vec![],
             rungs: 0,
             stages: vec![],
+            hints: Hints::default(),
             wrap: None,
             wrap_note: 0,
         }
@@ -882,6 +940,8 @@ impl Meeting {
             "assist": self.assist, "accom": self.accom, "cur": self.cur, "problem": problem,
             "cards": cards, "notes": notes, "reqs_done": self.reqs_done,
             "reqs_custom": reqs_custom, "rungs": self.rungs, "stages": stages, "wrap": wrap,
+            "error": self.hinted().then_some(self.hints.error.as_ref()).flatten()
+                .map(|(at, l)| json!({"at": at, "pre": l.pre, "kw": l.kw, "post": l.post})),
         })
     }
 
@@ -892,6 +952,11 @@ impl Meeting {
             "phase": self.phase, "person": self.person, "created": self.created,
             "started": self.started, "ended": self.ended, "plan_at": self.plan_at,
         })
+    }
+
+    /// Whether a hint may be given now: in practice, with hints on, while it runs.
+    fn hinted(&self) -> bool {
+        self.phase == "live" && self.assist && self.practice()
     }
 
     fn practice(&self) -> bool {
@@ -1107,6 +1172,8 @@ pub fn handle_at(store: &Store, method: &str, p: &Value, now: i64) -> Result<Val
             }
         }
         "zephyr.meeting_ladder" => meeting_ladder(store, p),
+        HINT_BEGIN => hint_begin(store, p),
+        HINT_END => hint_end(store, p, now),
         "zephyr.meeting_end" => {
             let mut m = load(store, id_of(p, "id")?)?;
             if m.phase == "wrap" {
@@ -1453,6 +1520,133 @@ fn meeting_set(store: &Store, p: &Value, now: i64) -> Result<Value, Refusal> {
         }
     }
     save(store, m)
+}
+
+/// The first half of a hint: `{now, ask}`. `now` is what is given without a model, if anything;
+/// `ask` is what to ask one, if it has more to say (`hints::Ask`). The rules are the ladder's.
+fn hint_begin(store: &Store, p: &Value) -> Result<Value, Refusal> {
+    use crate::hints::Ask;
+    let q = &p["params"];
+    let m = load(store, id_of(q, "id")?)?;
+    let en = english(&m.lang);
+    if p["method"] == "zephyr.meeting_ladder" {
+        // The owner's own problem has no rungs but a model's.
+        if m.kind == "coding" && m.problem.is_none() && !m.reqs_custom.is_empty() {
+            allowed(&m)?;
+            let n = rung_of(q, CODE_RUNGS)?;
+            if (m.hints.own.as_ref()).is_some_and(|o| o.from == m.reqs_custom) {
+                return Ok(json!({"now": own_rung(store, m, n)?, "ask": null}));
+            }
+            let lines = m.reqs_custom;
+            return Ok(json!({"now": null, "ask": Ask::Ladder { lines, en }}));
+        }
+        let now = meeting_ladder(store, q)?;
+        let ask = (m.kind == "interview").then(|| {
+            let at = q["q"].as_i64().unwrap_or(m.cur);
+            let card = usize::try_from(at).ok().and_then(|i| m.cards.get(i));
+            card.map(|c| Ask::Story {
+                rung: now["rung"].as_i64().unwrap_or(1),
+                card: c.text.clone(),
+                en,
+            })
+        });
+        return Ok(json!({"now": now, "ask": ask.flatten()}));
+    }
+    allowed(&m)?;
+    if m.kind != "coding" {
+        return Err(bad("only a coding practice is asked about"));
+    }
+    let want = one_of(text(q, "want", 20)?, "want", &["syntax", "error"])?;
+    let said = |max| {
+        let said = multiline(q, "text", max)?.unwrap_or_default();
+        match said.is_empty() {
+            true => Err(bad("text is required")),
+            false => Ok(said),
+        }
+    };
+    let ask = match want.as_deref() {
+        Some("syntax") => Ask::Syntax {
+            step: one_line(&said(CARD_MAX)?),
+        },
+        Some(_) => Ask::Error {
+            text: said(ERROR_MAX)?,
+            en,
+        },
+        None => return Err(bad("want is required")),
+    };
+    Ok(json!({"now": null, "ask": ask}))
+}
+
+/// The second half: `{id, ask, now, rung, said}`, the model's checked answer. The rules are read
+/// again, as the meeting may have ended while it was asked.
+fn hint_end(store: &Store, p: &Value, now: i64) -> Result<Value, Refusal> {
+    let mut m = load(store, id_of(p, "id")?)?;
+    allowed(&m)?;
+    let odd = |_| bad("the hint could not be read");
+    match p["ask"]["want"].as_str() {
+        Some("ladder") => {
+            m.hints.own = Some(serde_json::from_value(p["said"].clone()).map_err(odd)?);
+            own_rung(store, m, rung_of(p, CODE_RUNGS)?)
+        }
+        want => {
+            let line: Bold = serde_json::from_value(p["said"].clone()).map_err(odd)?;
+            let mut v = match p["now"].is_object() {
+                true => p["now"].clone(),
+                false => json!({}),
+            };
+            (v["pre"], v["kw"], v["post"]) = (json!(line.pre), json!(line.kw), json!(line.post));
+            v["ai"] = json!(true);
+            if want == Some("error") {
+                m.hints.error = Some((now, line));
+                store.save_meeting(&mut m).map_err(db)?;
+            }
+            Ok(v)
+        }
+    }
+}
+
+/// Rule 1: hints only in a live practice with hints on.
+fn allowed(m: &Meeting) -> Result<(), Refusal> {
+    if m.phase != "live" {
+        return Err(bad("the ladder is only open while live"));
+    }
+    match m.hinted() {
+        true => Ok(()),
+        false => Err(bad("assist is off")),
+    }
+}
+
+fn rung_of(p: &Value, last: i64) -> Result<i64, Refusal> {
+    match id_of(p, "rung")? {
+        n if (1..=last).contains(&n) => Ok(n),
+        _ => Err(bad(format!("rung must be 1 to {last}"))),
+    }
+}
+
+/// Rung `n` of what was made for the owner's own problem, in the shape of a built-in one's.
+fn own_rung(store: &Store, mut m: Meeting, n: i64) -> Result<Value, Refusal> {
+    let en = english(&m.lang);
+    let own = (m.hints.own.as_ref()).ok_or_else(|| bad("no problem chosen"))?;
+    let plain = |s: &str| Bold::around(s, "");
+    let line = match n {
+        1 => own.nudge.clone(),
+        2 => plain(own.methods.first().map_or("", |m| m.name.as_str())),
+        3 => own.steps.first().cloned().unwrap_or_default(),
+        4 if en => Bold::around("Fill the blanks", "blanks"),
+        4 => Bold::around("빈칸만 채우기", "빈칸"),
+        _ => plain(if en { "Answer code" } else { "답 코드" }),
+    };
+    let labels = if en { CODE_LABELS_EN } else { CODE_LABELS };
+    let v = json!({
+        "rung": n, "label": labels[(n - 1) as usize], "ai": true,
+        "pre": line.pre, "kw": line.kw, "post": line.post,
+        "code": match n { 4 => own.skeleton.as_str(), 5 => own.code.as_str(), _ => "" },
+        "methods": if n == 2 { json!(own.methods) } else { json!([]) },
+        "steps": if n == 3 { json!(own.steps) } else { json!([]) },
+    });
+    m.rungs = m.rungs.max(n);
+    store.save_meeting(&mut m).map_err(db)?;
+    Ok(v)
 }
 
 fn meeting_ladder(store: &Store, p: &Value) -> Result<Value, Refusal> {

@@ -10,7 +10,7 @@ use crate::meeting::{Card as MeetingCard, Meeting, Note as MeetingNote};
 /// The columns `meeting_row` reads, in its order.
 const MEETING_COLS: &str = "id, title, kind, play, person, lang, purpose, phase, minutes, \
     created, started, ended, assist, accom, cur, problem, reqs_done, rungs, wrap, call_at, \
-    reqs_custom, wrap_note, plan_at, stages";
+    reqs_custom, wrap_note, plan_at, stages, hints";
 
 /// A `meetings` row read with `MEETING_COLS`, its cards and notes not yet.
 fn meeting_row(r: &rusqlite::Row) -> rusqlite::Result<Meeting> {
@@ -18,6 +18,7 @@ fn meeting_row(r: &rusqlite::Row) -> rusqlite::Result<Meeting> {
     let wrap: Option<String> = r.get(18)?;
     let reqs_custom: String = r.get(20)?;
     let stages: String = r.get(23)?;
+    let hints: Option<String> = r.get(24)?;
     Ok(Meeting {
         id: r.get(0)?,
         title: r.get(1)?,
@@ -45,6 +46,7 @@ fn meeting_row(r: &rusqlite::Row) -> rusqlite::Result<Meeting> {
         wrap_note: r.get(21)?,
         plan_at: r.get(22)?,
         stages: serde_json::from_str(&stages).unwrap_or_default(),
+        hints: (hints.and_then(|h| serde_json::from_str(&h).ok())).unwrap_or_default(),
     })
 }
 
@@ -1387,9 +1389,11 @@ impl Store {
             )?;
         }
         if version < 27 {
-            // The stages a coding meeting went through, for its look back: [[stage, when], ...].
+            // The stages a coding meeting went through, for its look back: [[stage, when], ...],
+            // and what a model said for its practice.
             db.execute_batch(
                 "ALTER TABLE meetings ADD COLUMN stages TEXT NOT NULL DEFAULT '[]';
+                 ALTER TABLE meetings ADD COLUMN hints TEXT;
                  PRAGMA user_version = 27;",
             )?;
         }
@@ -3341,6 +3345,9 @@ impl Store {
         let wrap = m.wrap.as_ref().and_then(|w| serde_json::to_string(w).ok());
         let custom = serde_json::to_string(&m.reqs_custom).unwrap_or_else(|_| "[]".into());
         let stages = serde_json::to_string(&m.stages).unwrap_or_else(|_| "[]".into());
+        let hints = (m.hints != crate::meeting::Hints::default())
+            .then(|| serde_json::to_string(&m.hints).ok())
+            .flatten();
         let values = params![
             m.title,
             m.kind,
@@ -3365,16 +3372,17 @@ impl Store {
             m.wrap_note,
             m.plan_at,
             stages,
+            hints,
             m.id
         ];
         if m.id == 0 {
             tx.execute(
                 "INSERT INTO meetings(title, kind, play, person, lang, purpose, phase, minutes,
                     created, started, ended, assist, accom, cur, problem, reqs_done, rungs, wrap,
-                    call_at, reqs_custom, wrap_note, plan_at, stages)
+                    call_at, reqs_custom, wrap_note, plan_at, stages, hints)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-                    ?17, ?18, ?19, ?20, ?21, ?22, ?23)",
-                &values[..23],
+                    ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)",
+                &values[..24],
             )?;
             m.id = tx.last_insert_rowid();
         } else {
@@ -3383,8 +3391,8 @@ impl Store {
                     purpose = ?6, phase = ?7, minutes = ?8, created = ?9, started = ?10,
                     ended = ?11, assist = ?12, accom = ?13, cur = ?14, problem = ?15,
                     reqs_done = ?16, rungs = ?17, wrap = ?18, call_at = ?19, reqs_custom = ?20,
-                    wrap_note = ?21, plan_at = ?22, stages = ?23
-                 WHERE id = ?24",
+                    wrap_note = ?21, plan_at = ?22, stages = ?23, hints = ?24
+                 WHERE id = ?25",
                 values,
             )?;
         }
@@ -5776,7 +5784,8 @@ mod tests {
         const LET_THROUGH: &str = "DROP TABLE let_through;";
         const V25: &str = "ALTER TABLE meetings DROP COLUMN call_at; ALTER TABLE meetings DROP COLUMN reqs_custom; ALTER TABLE meetings DROP COLUMN wrap_note; ALTER TABLE meeting_cards DROP COLUMN tag;";
         const V26: &str = "ALTER TABLE meetings DROP COLUMN plan_at;";
-        const V27: &str = "ALTER TABLE meetings DROP COLUMN stages;";
+        const V27: &str =
+            "ALTER TABLE meetings DROP COLUMN stages; ALTER TABLE meetings DROP COLUMN hints;";
         const V24: &str =
             "DROP TABLE meetings; DROP TABLE meeting_cards; DROP TABLE meeting_notes;";
         const V23: &str =

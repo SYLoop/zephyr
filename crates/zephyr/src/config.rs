@@ -215,6 +215,10 @@ pub struct Config {
     pub apns_api: String,
     #[serde(skip, default = "apns_sandbox_api")]
     pub apns_sandbox_api: String,
+    /// Anthropic's API, for the meeting helper's practice hints (DESIGN §4.27). Not configurable;
+    /// tests point it at a stub.
+    #[serde(skip, default = "hints_api")]
+    pub hints_api: String,
     /// The signal-cli the daemon runs as root, by full path. Not configurable; tests set a fake.
     #[serde(skip, default = "signal_cli")]
     pub signal_cli: PathBuf,
@@ -278,6 +282,10 @@ fn fcm_api() -> String {
 
 fn fcm_oauth() -> String {
     "https://oauth2.googleapis.com/token".into()
+}
+
+fn hints_api() -> String {
+    crate::hints::API.into()
 }
 
 fn apns_api() -> String {
@@ -811,6 +819,7 @@ impl Config {
         self.telegram_api = running.telegram_api.clone();
         self.fcm_api = running.fcm_api.clone();
         self.fcm_oauth = running.fcm_oauth.clone();
+        self.hints_api = running.hints_api.clone();
         self.apns_api = running.apns_api.clone();
         self.apns_sandbox_api = running.apns_sandbox_api.clone();
         self.signal_cli = running.signal_cli.clone();

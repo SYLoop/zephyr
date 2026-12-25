@@ -62,6 +62,7 @@
     notice: null, // {text, until, late}
     told: {}, // clock notices given already, by name
     before: 0, // which of the lines before the start was up last
+    noai: false, // the daemon has no model for hints: what needs one is skipped
     rungs: {}, // the ladder's answers read so far, by rung (and card)
     at: null, // this meeting's own place, kept on this Mac: see `place`
   };
@@ -160,6 +161,12 @@
       ui.at = stored(m);
     }
     ui.m = m;
+    // An error pasted in the Zephyr window: what it means comes up here once.
+    if (m.error && m.error.at !== ui.at.error) {
+      ui.at.error = m.error.at;
+      keep();
+      open("line", "say", { top: "Your error · AI", text: [m.error.pre, m.error.kw, m.error.post] });
+    }
     // The card another device moved to is the one on now here too.
     if (m.kind !== "coding" && ui.at.cur !== m.cur) {
       ui.at.cur = m.cur;
@@ -218,7 +225,7 @@
   const practice = (m) => m.play === "practice";
   // A real test without the proctor's approval: the time, and no key does anything.
   const timeOnly = (m) => isCode(m) && !practice(m) && !m.accom;
-  const ladder = (m) => practice(m) && m.assist && (!isCode(m) || !!(m.problem && m.problem.id));
+  const ladder = (m) => practice(m) && m.assist && (!isCode(m) || !!(m.problem && (m.problem.id || (m.problem.reqs || []).length)));
   const tone = (m) => (m.kind === "chat" ? "notes" : practice(m) ? "prac" : m.accom ? "aid" : "real");
 
   function tag(m) {
@@ -258,7 +265,7 @@
 
   // A story's numbers, each with the words around it: "3 days to restore". Nerves lose them first.
   function numbers(text) {
-    const near = clean(text).split(/[.;!?]\s+|,\s+|\s+(?:\/|→)\s+/).filter((s) => /\d/.test(s));
+    const near = clean(text).split(/[.;:!?]\s+|,\s+|\s+(?:\/|→)\s+/).filter((s) => /\d/.test(s));
     return near.slice(0, 3).map((s) => {
       const t = s.trim().replace(/[.;!?]$/, "");
       const [n] = t.match(/[$€£₩]?\d[\d.,]*(?:\s?%|[kKmMbBx]\b)?/);
@@ -513,20 +520,21 @@
         return open("line", "say", { top: "Take one breath, then say", text: own ? bold(own.text, own.kw) : THINK });
       }
       const got = await rung(m, Math.min(3, deeper));
-      if (got) open("line", "say", { top: "Practice hint " + got.rung + " of 3", text: [got.pre, got.kw, got.post] });
+      if (got) open("line", "say", { top: "Practice hint " + got.rung + " of 3" + ai(got), text: [got.pre, got.kw, got.post] });
       return;
     }
     if (!ladder(m)) {
       if (practice(m)) return say(m.problem && m.problem.id ? "Hints are off · turn them on in Zephyr" : "No hints for your own problem");
       return open("card", "now"); // approved aids: where you were, never a hint
     }
+    if (await syntax(m)) return;
     const got = await rung(m, Math.min(5, ui.at.rung + 1));
     if (!got) return;
     ui.at.rung = Math.max(ui.at.rung, got.rung);
     if (got.rung === 3) go(first(m, "Code")); // the first step of the pseudocode
     else if (got.rung < 3 && ui.at.pos < first(m, "Plan")) go(first(m, "Plan"));
     keep();
-    if (got.rung === 1) return open("line", "say", { top: "Nudge", text: [got.pre, got.kw, got.post] });
+    if (got.rung === 1) return open("line", "say", { top: "Nudge" + ai(got), text: [got.pre, got.kw, got.post] });
     if (got.rung === 3) return open("line", "now");
     open("card", "rung", got);
   }
@@ -557,16 +565,47 @@
     open("line", "now");
   }
 
+  const ai = (got) => (got.ai ? " · AI" : "");
+
+  // With a step of the code on the line, the first press is how that step is written, one line of
+  // Python; only the next one goes deeper. Each step once.
+  async function syntax(m) {
+    const at = here(m);
+    if (ui.noai || !at || at.stage !== "Code" || !(ui.open === "line" && ui.what === "now") || (ui.at.syntax || []).includes(ui.at.pos)) return false;
+    ui.at.syntax = (ui.at.syntax || []).concat(ui.at.pos);
+    keep();
+    wait();
+    try {
+      const got = await rpc("zephyr.meeting_ask", { id: m.id, want: "syntax", text: at.text.join("") });
+      if (ui.m !== m && (!ui.m || ui.m.id !== m.id)) return true;
+      open("line", "say", { top: "Syntax · AI", text: [got.pre, got.kw, got.post] });
+      return true;
+    } catch (error) {
+      ui.notice = null;
+      if (/not set up/.test(error.message)) ui.noai = true;
+      return false;
+    }
+  }
+
+  // A model takes a second or more: the pill says it was heard.
+  function wait() {
+    say("One moment…");
+    render();
+  }
+
   // One rung of the ladder. The daemon refuses it outside practice with hints on, whatever is here.
   async function rung(m, n) {
     const key = isCode(m) ? n : m.cur + ":" + n;
     if (ui.rungs[key]) return ui.rungs[key];
+    if (!ui.noai && !(isCode(m) && m.problem.id)) wait();
     try {
       const got = await rpc("zephyr.meeting_ladder", isCode(m) ? { id: m.id, rung: n } : { id: m.id, rung: n, q: m.cur });
       if (!ui.m || ui.m.id !== m.id) return null;
+      ui.notice = null;
       return (ui.rungs[key] = got);
-    } catch (_) {
-      say("Not connected · try again");
+    } catch (error) {
+      if (/not set up/.test(error.message)) say("No hints for your own problem");
+      else say(error.message === "offline" ? "Not connected · try again" : "No hint came · press again");
       return null;
     }
   }
@@ -689,7 +728,7 @@
     }
     if (ui.what === "rung" && ui.say) {
       const got = ui.say;
-      const foot = "Practice only · " + got.rung + " of 5";
+      const foot = "Practice only · " + got.rung + " of 5" + ai(got);
       if (got.rung === 2) return { at: "side wide", title: "Which method?", vs: got.methods, foot };
       return { at: "side code", title: got.rung === 5 ? "Answer" : "Skeleton · fill the blanks", code: got.code, foot };
     }
@@ -702,7 +741,10 @@
       if (!at) return null;
       const all = items(m);
       const story = all.filter((i) => i.card === at.card);
-      return { at: "top", title: short(m.cards[at.card]), list: story.map((i) => ({ text: i.name, state: i.i === at.i ? "on" : i.i < at.i ? "past" : "" })), nums: numbers(m.cards[at.card].text), foot: [question(m), marked(m)].filter(Boolean).join(" · ") || "Your story card" };
+      const nums = numbers(m.cards[at.card].text);
+      // A story of one sentence is on the line already: its numbers alone.
+      const list = story.length > 1 || !nums.length ? story.map((i) => ({ text: i.name, state: i.i === at.i ? "on" : i.i < at.i ? "past" : "" })) : null;
+      return { at: "top", title: short(m.cards[at.card]), list, nums, foot: [question(m), marked(m)].filter(Boolean).join(" · ") || "Your story card" };
     }
     if (at.stage === "Example" && example(m)) return { at: "side", title: "Example", eg: example(m), foot: m.problem.id ? "From the problem text" : "The line you pasted" };
     if (at.stage === "Test") {
