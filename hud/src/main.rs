@@ -11,6 +11,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod key;
+#[allow(dead_code)]
+mod speech;
 mod voice;
 
 use serde::{Deserialize, Serialize};

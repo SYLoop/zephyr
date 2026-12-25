@@ -47,7 +47,7 @@ jobs:
   macos:
     # The newest macOS GitHub has (27), as the app's users run: its menu bar is not that of 15.
     runs-on: xcode-27
-    timeout-minutes: 45
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: hud
@@ -62,8 +62,22 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: hud
+      # The speech libraries and models, each checked against its digest; kept between runs.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            hud/speech-libs
+            ~/speech
+          key: speech-${{ hashFiles('hud/macos/speech-libs.sh', 'hud/macos/speech-models.sh') }}
+      - run: macos/speech-libs.sh && macos/speech-models.sh ~/speech
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
+      # The real models read this Mac's own voice: that they work, how fast, and in how much memory.
+      - run: |
+          sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize
+          for model in v3 v2; do
+            ZEPHYR_SPEECH=~/speech ZEPHYR_MODEL=$model cargo test --release --locked the_model -- --ignored --nocapture
+          done
       # The CLI only bundles; its version is the tauri crate's.
       - run: npx -y @tauri-apps/cli@2.13.1 build --ci --target universal-apple-darwin --bundles app -- --locked
       # The app on this Mac's screen: the pill is there and the rest shows through.

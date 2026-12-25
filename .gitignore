@@ -7,3 +7,6 @@ target/
 .env.*
 !.env.example
 secrets.env
+
+# what hud/macos/speech-libs.sh leaves
+hud/speech-libs/
