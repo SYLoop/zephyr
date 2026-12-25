@@ -115,8 +115,8 @@
 .zw .su aside p { color: #dbe4ea; }
 .zw .su aside .state { font-size: 17px; font-weight: 550; }
 .zw .su aside .state b { font-weight: 650; color: #ffd772; }
-.zw .su aside .hole { color: #ffd772; }
-.zw .su aside .hole button { color: #fff; }
+.zw .su aside :is(.hole, .out) { color: #ffd772; }
+.zw .su aside :is(.hole, .out) button { color: #fff; }
 .zw .su aside .ok { color: #a9f0c4; font-weight: 650; }
 .zw .su aside > button:not(.lnk), .zw .su .bt button:not(.lnk) { min-height: 46px; border-radius: 12px; background: none; box-shadow: inset 0 0 0 1px rgba(185, 226, 245, 0.5); }
 .zw .su aside > button.pri { background: #ffcb52; color: #141a20; box-shadow: none; }

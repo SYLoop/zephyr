@@ -378,6 +378,17 @@ async function windowPass(newPage, out) {
       await click(page, "ask");
       await click(page, "told-no");
       await expect("a no turns them off", await state(), FIRST);
+      // More cards than the HUD has keys for: which are left out is said here, by name.
+      await expect("all of them fit", await page.locator(".su .out").count(), 0);
+      await click(page, "back");
+      await fill("x-my_q", ["One?", "Two?", "Three?", "Four?", "Five?", "Six?", "Seven?", "Eight?"].join("\n"));
+      await click(page, "setup");
+      await expect("one does not", (await page.locator(".su .out").innerText()).trim(), "The HUD’s list has room for 9 cards, your questions first. Not in it: “Release split”. Typing what they asked still finds a story. Change them");
+      await shot("too-many");
+      await click(page, "fewer");
+      await fill("x-my_q", "");
+      await click(page, "setup");
+      await expect("they fit again", await page.locator(".su .out").count(), 0);
       await click(page, "sw-hints");
       await click(page, "use");
       await click(page, "told-yes");

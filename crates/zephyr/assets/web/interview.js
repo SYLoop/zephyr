@@ -21,7 +21,7 @@ window.ZephyrInterview = (host) => {
 
   // ---- what there is to pick from: the stories, the short answers, the questions to ask ----
 
-  function items(m) {
+  function all(m) {
     // The daemon sends no card whose switch is off; a preview has them all.
     const by = (want) => (m.cards || []).filter((c) => !c.todo && want(c.tag || null) && on(m, c.tag === "my_q" ? "qs" : "cards"));
     const at = (c) => (c.i === undefined ? m.cards.indexOf(c) : c.i);
@@ -33,10 +33,18 @@ window.ZephyrInterview = (host) => {
       return { i: at(c), name: q || c.name || cut(clean(c.text), 40), fits: "short", names: SHORT.slice(0, said.length), steps: said.map((l) => ({ lines: [l], keys: c.kw && l.includes(c.kw) ? c.kw : "" })), text: c.text };
     };
     const mine = (c) => ({ i: at(c), mine: true, name: clean(c.text), fits: "ask them", names: [], steps: [], text: c.text });
-    return [...by((t) => !t).map(story), ...by((t) => t === "they_ask").map(short), ...by((t) => t === "my_q").map(mine)].slice(0, ROWS);
+    return [...by((t) => !t).map(story), ...by((t) => t === "they_ask").map(short), ...by((t) => t === "my_q").map(mine)];
   }
+  // The list has a key for nine. The questions to ask keep their places, as nobody asks for them; a
+  // story past the ninth place is still found by what was asked, and the setup names it (`left`).
+  function items(m) {
+    const every = all(m);
+    const mine = every.filter((x) => x.mine).slice(0, ROWS);
+    return [...every.filter((x) => !x.mine).slice(0, ROWS - mine.length), ...mine];
+  }
+  const leftOut = (m) => { const shown = new Set(items(m).map((x) => x.i)); return all(m).filter((x) => !shown.has(x.i)).map((x) => x.name); };
   const PLAIN = { i: null, name: "", names: F.START, plan: F.PLAN, steps: [] }; // the order alone, with no story
-  const here = (m) => (ui.at.card === null ? null : items(m).find((x) => x.i === ui.at.card) || null);
+  const here = (m) => (ui.at.card === null ? null : all(m).find((x) => x.i === ui.at.card) || null);
   const item = (m) => here(m) || PLAIN;
 
   // The place in this interview, kept on this device by hud.js.
@@ -99,8 +107,8 @@ window.ZephyrInterview = (host) => {
   }
 
   const next = (m) => {
-    const all = items(m);
-    return all.find((x) => !x.mine && !ui.at.used.includes(x.i)) || all.find((x) => x.mine && !ui.at.asked.includes(x.i)) || all[0];
+    const rows = items(m);
+    return rows.find((x) => !x.mine && !ui.at.used.includes(x.i)) || rows.find((x) => x.mine && !ui.at.asked.includes(x.i)) || rows[0];
   };
 
   function tap(m) {
@@ -176,16 +184,28 @@ window.ZephyrInterview = (host) => {
 
   // ---- what they asked: typed by the owner, never heard ----
 
-  // The stories whose words are in what was typed, best first; one not told yet before one told.
+  // Words of the asking itself, and those every story has: they say nothing of which one is meant.
+  const ASKING = new Set("about after again also been before could describe does doing done during each ever every example from give have here into just know last like made make many more most much once only other over said some such talk tell than that their them then there they thing things this through time times under very want well were what when where which while will with would your you've".split(" "));
+  const COMMON = new Set("answer best better company customer different experience first good handle handled help helped important interview issue lead learn learned manager need part people person problem problems project projects result role situation story system task team teams user users using week work worked working year years".split(" "));
+  const wordsOf = (text) => clean(text).toLowerCase().match(/[\p{L}\d]+/gu) || [];
+  const same = (v, w) => v === w || (w.length > 4 && v.length > 4 && v.slice(0, 5) === w.slice(0, 5) && Math.abs(v.length - w.length) < 4);
+
+  // The stories that fit what was typed, best first; one not told yet before one told. A word of the
+  // name or of what the owner said it is good for is enough. One in the story itself is a sign only
+  // when it is no common word and no other story has it, or together with another: a wrong story is
+  // worse than none.
   function match(m, text) {
-    const asked = clean(text).toLowerCase().match(/[\p{L}\d]{2,}/gu) || [];
-    const words = asked.filter((w) => w.length > 3 || /^(ai|ml|ci|qa|sre|aws|sql)$/.test(w) || /\d/.test(w));
+    const typed = [...new Set(wordsOf(text))].filter((w) => (w.length > 3 && !ASKING.has(w)) || /^(ai|ml|ci|qa|sre|aws|sql)$/.test(w) || /\d/.test(w));
     const used = (x) => ui.at.used.includes(x.i);
-    const score = (x) => {
-      const of = [x.name, x.fits, x.text, ...x.steps.flatMap((s) => [...s.lines, s.keys])].join(" ").toLowerCase().match(/[\p{L}\d]+/gu) || [];
-      return words.filter((w) => of.some((v) => v === w || (w.length > 3 && v.startsWith(w.slice(0, 5))))).length;
-    };
-    return items(m).filter((x) => !x.mine).map((x) => [x, score(x)]).filter(([, s]) => s > 0)
+    const every = all(m).filter((x) => !x.mine).map((x) => ({ x, named: wordsOf(x.name + " " + (x.story ? x.fits : "")), told: wordsOf([x.text, ...x.steps.flatMap((s) => [...s.lines, s.keys])].join(" ")) }));
+    const has = (list, w) => list.some((v) => same(v, w));
+    const phrase = " " + wordsOf(text).join(" ") + " "; // "why now" has no long word, and says it all
+    const score = ({ named, told }) => (phrase.trim().includes(" ") && (" " + named.join(" ") + " ").includes(phrase) ? 3 : 0) + typed.reduce((sum, w) => {
+      if (has(named, w)) return sum + 3;
+      if (COMMON.has(w) || !has(told, w)) return sum;
+      return sum + (every.filter((o) => has(o.told, w)).length === 1 && w.length > 4 ? 2 : 1);
+    }, 0);
+    return every.map((o) => [o.x, score(o)]).filter(([, s]) => s > 1)
       .sort((a, b) => b[1] - a[1] || used(a[0]) - used(b[0]) || a[0].i - b[0].i).slice(0, 3).map(([x]) => x);
   }
 
@@ -200,8 +220,8 @@ window.ZephyrInterview = (host) => {
       host.render();
       try {
         const got = await rpc("zephyr.meeting_ask", { id: m.id, want: "pick", text });
-        const all = items(ui.m || m);
-        const picked = (got.picks || []).map((i) => all.find((x) => x.i === i)).filter(Boolean);
+        const every = all(ui.m || m);
+        const picked = (got.picks || []).map((i) => every.find((x) => x.i === i)).filter(Boolean);
         if (picked.length) found = { q: found.q, ai: !!got.ai, items: picked };
       } catch (_) {
         // the owner's own words found what they found
@@ -223,7 +243,7 @@ window.ZephyrInterview = (host) => {
   // Told for a story the daemon no longer sends, or a switch that went off: nothing of it stays.
   function take(m) {
     const at = ui.at;
-    if (at.found) at.found.items = at.found.items.map((x) => items(m).find((y) => y.i === x.i)).filter(Boolean);
+    if (at.found) at.found.items = at.found.items.map((x) => all(m).find((y) => y.i === x.i)).filter(Boolean);
     const gone = at.card !== null && !here(m);
     if (gone) Object.assign(at, { card: null, step: -1 });
     const dark = { say: gone || (at.card === null && !on(m, "order")), ask: gone, list: !items(m).length, found: !at.found || !at.found.items.length, none: !on(m, "cards"), type: !on(m, "cards"), done: !on(m, "talk"), blank: !on(m, "blank") && !on(m, "hints") }[at.view];
@@ -233,7 +253,7 @@ window.ZephyrInterview = (host) => {
     // The story another device opened is the one on now here too.
     if (at.cur !== m.cur) {
       at.cur = m.cur;
-      const x = items(m).find((y) => y.i === m.cur);
+      const x = all(m).find((y) => y.i === m.cur);
       if (x && !x.mine && x.i !== at.card) open(m, x);
     }
     heardMore(m);
@@ -251,8 +271,8 @@ window.ZephyrInterview = (host) => {
       }
       return;
     }
-    const all = at.view === "list" ? items(m) : at.view === "found" ? at.found.items : at.view === "type" ? match(m, ui.typed || "") : [];
-    if (all[n - 1]) open(m, all[n - 1]);
+    const rows = at.view === "list" ? items(m) : at.view === "found" ? at.found.items : at.view === "type" ? match(m, ui.typed || "") : [];
+    if (rows[n - 1]) open(m, rows[n - 1]);
   }
   const gated = (m) => waits(m) && ui.at.view === "";
   const numbers = (m) => gated(m) || ["list", "found", "type"].includes(ui.at.view);
@@ -580,6 +600,6 @@ window.ZephyrInterview = (host) => {
     return { pill, line, card: rows && rows.length ? { title: line ? "" : c.top, rows } : null };
   }
 
-  return { on, items, place, tap, back, help, fold, asked, take, choose, numbers, tick, waits, quiet, list, resume, go, band, cardOf, restOf, soon, drawBand, drawCard, drawRest, plain, unasked, canType: (m) => o.types && on(m, "cards"),
+  return { on, items, leftOut, place, tap, back, help, fold, asked, take, choose, numbers, tick, waits, quiet, list, resume, go, band, cardOf, restOf, soon, drawBand, drawCard, drawRest, plain, unasked, canType: (m) => o.types && on(m, "cards"),
     type: () => { const at = ui.at; if (at.view === "say") bank(); at.back = at.view === "say" ? "say" : ""; go("type"); ui.typed = ""; ui.field = true; } };
 };

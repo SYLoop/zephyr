@@ -1199,6 +1199,8 @@
       hold,
       release: () => { if (ui.held) release(); render(); },
       goto: (s) => { go(ui.m, s); render(); },
+      // The cards of an interview its list of nine has no room for.
+      leftOut: () => (ui.m && isTalk(ui.m) ? talk.leftOut(ui.m) : []),
       // For the preview of an interview: its story `i`, open at a step, or the list of them all.
       story: (i, step) => { Object.assign(ui.at, i === null ? { view: "list", step: -1 } : { view: "say", card: i, step, since: now(), took: [] }); render(); },
       screen: (told) => { screen = Object.assign({ bar: 24, notch: null, menu: true }, screen, told); render(); },
