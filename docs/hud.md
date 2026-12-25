@@ -126,7 +126,12 @@ says *Go on to Task* with that step's words, and after the answer the card has e
 (15, 10, 43, 12 and 10 seconds). It all works with no AI and no microphone.
 
 Hold Option+Shift+M and type two or three words of the question: the stories they fit come up while you
-type. Nothing listens; without **AI picks the story** no model ranks them.
+type. Nothing listens; without **AI picks the story** no model ranks them. A word of a story's name or of what you wrote it is
+good for finds it; a common word such as *team* finds nothing by itself, and *No card fits* is said rather
+than a guess.
+
+The list has room for nine, one a key. Your questions keep their places first; the setup screen names the
+cards that do not fit, and those are still found by typing.
 
 **Writing the stories.** For each of the five steps, up to three short lines (80 letters) and a few
 keywords with commas. A step you leave empty says *not written yet* there and on the HUD: Zephyr fills in

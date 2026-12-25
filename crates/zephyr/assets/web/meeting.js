@@ -492,6 +492,7 @@ window.ZephyrMeetings = (shell) => {
       const what = F.shows(d).map((id) => F.name(d.kind, id).replace(/ \(.*/, ""));
       const later = waiting.filter((id) => !F.shows(d).includes(id)).map((id) => F.name(d.kind, id));
       const hole = d.aids.includes("cards") && !test ? holeOf(d) : null;
+      const out = test ? [] : meet.hud.leftOut();
       const use = async () => {
         if (!real && !test) Object.assign(d, { play: "real", told: null }); // a practice, used for a call
         if (F.toTell(d.kind, d.aids).length && !d.told) {
@@ -520,6 +521,7 @@ window.ZephyrMeetings = (shell) => {
           h("aside", {}, h("h2", {}, "What will show"), pv,
             h("p", { role: "status", class: "state" }, what.length ? F.list(what) + "." : "Nothing yet.", later.length ? h("b", {}, " Waits for their yes: " + F.list(later) + ".") : null),
             hole ? h("p", { class: "hole" }, "“" + hole.name + "” has no " + hole.step + " yet. ", btn("Write it", "write", () => { meet.row = hole.i; leave("lines", true).then(() => focus(hole.k)); }, "lnk")) : null,
+            out.length ? h("p", { class: "out" }, "The HUD’s list has room for 9 cards, your questions first. Not in it: " + F.list(out.map((n) => "“" + n + "”")) + ". Typing what they asked still finds a story. ", btn("Change them", "fewer", () => leave("lines", true), "lnk")) : null,
             meet.telling ? null : [
               meet.ready ? h("p", { class: "ok", role: "status" }, "Saved for the " + call + ". " + (d.planAt ? "Your key starts it when it is time." : "Start it here when they join.")) : null,
               test && !real ? btn("Start the practice", "start", () => start(), "pri") : meet.ready ? btn("Start the " + call + " now", "start", () => start(), "pri") : btn("Use these for the " + call, "use", use, "pri"),

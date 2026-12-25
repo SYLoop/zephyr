@@ -498,6 +498,37 @@ async function hudPass(browser, server, out) {
     eq("typed in the window", v.now, "They asked: a conflict Release split Tap to start it");
   });
 
+  // Common words name no story: a wrong one is worse than none.
+  const LIKE = [
+    { text: "x", name: "Payment outage", fits: "failure, pressure", steps: [step("", "The team lost checkout for an hour"), step(""), step("", "We rolled it back"), step("", "Nothing since")] },
+    { text: "x", name: "Release split", fits: "conflict", steps: [step("", "Two teams wanted the same day"), step(""), step("", "I moved one to Tuesday, with the team"), step("", "Both shipped")] },
+    { text: "Why us? A small team that ships every week", tag: "they_ask" }];
+  await on("interview-match", Object.assign({}, IVS, { cards: LIKE }), null, async () => {
+    for (const text of ["team", "a time you led a team", "tell me about your work with a team", "what do people say", "every day"]) {
+      const v = await typed(text);
+      eq(`"${text}"`, v.now, /^No card fits/);
+      await tap();
+    }
+    for (const [text, want] of [["a conflict in your team", "Release split"], ["pressure", "Payment outage"], ["under pressure with a team", "Payment outage"], ["checkout", "Payment outage"], ["the split release", "Release split"], ["conflicts", "Release split"]]) {
+      const v = await typed(text);
+      eq(`"${text}"`, v.now, "They asked: " + text + " " + want + " Tap to start it");
+      await press("back");
+    }
+  });
+
+  // More cards than there are keys: the questions to ask keep their places.
+  const MANY = [...["Payment outage", "Release split", "Onboarding", "Search rewrite", "Data loss"].map((name) => ({ text: "x", name, fits: name === "Data loss" ? "a mistake" : "" })), ...["Why us? One", "Why now? Two", "Why you? Three"].map((text) => ({ text, tag: "they_ask" })), ...["First 90 days?", "How do you release?", "What is hard here?"].map((text) => ({ text, tag: "my_q" }))];
+  await on("interview-many", Object.assign({}, IVS, { cards: MANY }), null, async () => {
+    let v = await tap();
+    eq("nine, with every question", v.now, "Press ⌥⇧ and its number 1 Payment outage 2 Release split 3 Onboarding 4 Search rewrite 5 Data loss a mistake 6 Why us? short 7 First 90 days? ask them 8 How do you release? ask them 9 What is hard here? ask them");
+    v = await press("9");
+    eq("the last question", v.now, "Ask them What is hard here?");
+    v = await typed("why now");
+    eq("one with no key is found by what was asked", v.now, /^They asked: why now Why now\?/);
+    v = await tap();
+    eq("and opens", v.now, /^Two/);
+  });
+
   // The time on this answer, next to its plan.
   await on("interview-talk", IVS, { aids: ALL }, async () => {
     await tap();
