@@ -234,7 +234,7 @@ async function playScenario(page, s, opts = {}) {
           await rules(v);
           seen.push(v.said);
           if (x.rung) ok = new RegExp(`int ${x.rung} of \\d`).test(v.ai);
-          else if (x.calm) ok = !!v.said && (s.kind === "coding" || /^Say this|^To end|Let me|hint/i.test(v.said));
+          else if (x.calm) ok = !!v.said && (s.kind === "coding" || /^Say this|^To end|Let me|Could you|hint/i.test(v.said));
           else {
             const want = x.card ? wordsOf(s, cards.get(x.card)) : x.own_notes ? own : [x.text];
             ok = has(v, want);
@@ -252,7 +252,13 @@ async function playScenario(page, s, opts = {}) {
       } else if (e.type === "end") {
         await click(page, "end");
         await click(page, "end-yes");
-        await page.locator(k("later")).waitFor({ timeout: 10000 });
+        // An hour played in seconds asks the server more than a minute's worth: the socket may be
+        // closed just now. The window says so, and the same button works once it is back.
+        for (let i = 0; i < 6 && !(await page.locator(k("later")).waitFor({ timeout: 4000 }).then(() => true, () => false)); i++) {
+          await page.clock.runFor(20000);
+          if (await page.locator(k("end-yes")).count()) await click(page, "end-yes");
+        }
+        await page.locator(k("later")).waitFor({ timeout: 4000 });
       } else if (e.type === "wrap") await wrapUp(page, s, fail);
       await page.waitForTimeout(30);
       await rules(await look(page));

@@ -891,7 +891,7 @@ window.ZephyrMeetings = (shell) => {
     meet.paint = () => {
       const { pill, line, card } = meet.shown || {};
       if (!pill) return void [top, said, buttons].forEach((n) => n.replaceChildren()); // nothing is on
-      top.replaceChildren(h("span", { class: pill.ai ? "ai-ink" : "" }, pill.mode || (only ? "Real test" : "")), h("span", {}, pill.min || ""));
+      top.replaceChildren(h("span", { class: pill.ai ? "ai-ink" : "" }, pill.mode || (only && m.kind === "coding" ? "Real test" : only ? "Time only" : "")), h("span", {}, pill.min || ""));
       const say = pill.say && !only ? h("p", { class: "clock" }, pill.cue) : null;
       const rows = (list) => h("ol", {}, list.map((r) => h("li", { class: r.state || (r.on ? "on" : r.seen ? "seen" : "") }, r.n !== undefined ? btn(String(r.n), "row-" + r.n, async () => { if (!/^\d$/.test(String(r.n))) return; await hud.key(String(r.n), true); if (m.kind !== "coding") hud.release(); }) : null, h("span", {}, r.text, r.small ? h("small", {}, r.small) : null))));
       said.replaceChildren(...[say, only && pill.min ? h("div", { class: "big" }, pill.min.replace(/ left$/, "") + " left") : null,

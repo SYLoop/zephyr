@@ -951,6 +951,7 @@
     const startsIn = (m) => (m.plan_at > now() + 30 ? "Starts in " + minutes(m.plan_at - now()) : "Starts now");
 
     function lineOf(m) {
+      if (m && waits(m) && !ui.open) return { top: "Ask the test supervisor", cue: "Say this first", rest: "“" + window.ZephyrFeatures.sentence(m.kind, m.aids) + "”", foot: "⌥⇧1: they said yes · ⌥⇧2: no" };
       if (ui.what === "req") {
         const { all, next } = unchecked(m);
         if (!next) return null;
@@ -961,7 +962,6 @@
       const item = m && here(m);
       const at = ui.at;
       const asked = m && question(m);
-      if (m && waits(m) && !ui.open) return { top: "Ask the test supervisor", cue: "Say this first", rest: "“" + window.ZephyrFeatures.sentence(m.kind, m.aids) + "”", foot: "⌥⇧1: they said yes · ⌥⇧2: no" };
       if (!item && asked) return { top: "They asked", cue: upper(asked[0]), rest: asked.slice(1).join(" + ") };
       if (!item) return m && ui.field ? { top: "They ask", cue: "Type two or three words", rest: "" } : null;
       const n = item.beats.length;

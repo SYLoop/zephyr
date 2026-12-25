@@ -3883,6 +3883,8 @@ async fn practice_hints_come_from_the_model_and_only_in_practice() {
     assert_eq!(ws.meeting_err("ask", ask).await, -32602, "over");
 
     // In a real one nothing is asked until the switch is on and the other side said yes.
+    let mut cards = cards;
+    cards["cards"].as_array_mut().unwrap().pop(); // the one the model refuses
     for (kind, rest, aid) in [("interview", cards, "hints"), ("coding", own, "plan")] {
         let m = ws.meeting("save", live(kind, "real", rest)).await;
         let id = m["id"].clone();
@@ -5528,7 +5530,7 @@ async fn a_meeting_resumes_within_thirty_minutes_of_its_end() {
         -32602,
         "not ended"
     );
-    ws.meeting("set", json!({"id": id, "aids": ["left", "hints"]}))
+    ws.meeting("set", json!({"id": id, "aids": ["left", "cards", "hints"]}))
         .await;
     ws.meeting("start", json!({"id": id})).await;
     ws.meeting("note", json!({"id": id, "text": "first"})).await;
@@ -5538,7 +5540,11 @@ async fn a_meeting_resumes_within_thirty_minutes_of_its_end() {
     let back = ws.meeting("resume", json!({"id": id})).await;
     assert_eq!(
         (&back["phase"], &back["ended"], &back["show"]),
-        (&json!("live"), &Value::Null, &json!(["left", "hints"])),
+        (
+            &json!("live"),
+            &Value::Null,
+            &json!(["left", "cards", "hints"])
+        ),
         "a practice goes on as it was: {back}"
     );
     assert_eq!(back["notes"].as_array().unwrap().len(), 1);

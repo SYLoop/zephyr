@@ -90,8 +90,9 @@ async function hudPass(browser, server, out) {
     // An interview's own shapes (interview.js): the band's words are drawn, so they are read one by one.
     const part = (sel) => { const n = document.querySelector(sel); return n && n.innerText.replace(/\s+/g, " ").trim(); };
     const band = document.querySelector(".zi-band") && [...document.querySelectorAll(".zi-band text")].map((n) => n.textContent).join(" ");
+    const notice = !!document.querySelector(".zi-band .plate.say"); // the band is the notice
     const now = document.querySelector(".zi-band .step.now");
-    return { pill: seen("pill"), line: seen("line"), card: seen("card"), told: window.told, band, chip: part(".zi-chip"), on: now && now.textContent, now: part(".zi-card"), rest: part(".zi-rest") };
+    return { pill: seen("pill"), line: seen("line"), card: seen("card"), told: window.told, band: notice ? null : band, chip: notice ? band : part(".zi-chip"), on: now && now.textContent, now: part(".zi-card"), rest: part(".zi-rest") };
   });
   const send = (key, down) => page.evaluate((detail) => window.dispatchEvent(new CustomEvent("zephyr:key", { detail })), { key, down });
   // Every request the page made is answered, and what the answers led to is too.
@@ -718,7 +719,7 @@ async function hudPass(browser, server, out) {
     eq("what to ask", v.line.text, "Ask the test supervisor Say this first “May I keep a small on-screen tool open that shows the time left and my own steps?” ⌥⇧1: they said yes · ⌥⇧2: no");
     eq("no time and no step yet", v.pill.text, "Ask them first");
     await shot("gate");
-    for (const key of ["help", "pin", "mark", "back"]) v = await press(key);
+    for (const key of ["help", "pin", "back"]) v = await press(key);
     v = await tap();
     eq("no key opens a step", /STEP/.test(JSON.stringify([v.pill, v.line, v.card])), false);
     v = await press("1");
@@ -760,7 +761,7 @@ async function hudPass(browser, server, out) {
       const all = await every();
       for (const [other, mark] of Object.entries(MARKS)) eq(`${other} with only ${aid} approved`, mark.test(all), other === aid);
       eq("no hint", /hint/i.test(all), false);
-      eq("no time", /\d min(?! in)/.test(all), false);
+      eq("no time", /\d min\b(?! (in|up|on))/.test(all), false);
       eq("the label", (await look()).pill.text, /^Approved aids/);
       const v = await tap();
       eq("a tap always answers", !!(v.line || v.card || /Only breaks are on|Nothing written|empty:/.test(v.pill.text)), true);

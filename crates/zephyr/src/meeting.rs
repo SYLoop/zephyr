@@ -1757,7 +1757,7 @@ fn meeting_set(store: &Store, p: &Value, now: i64) -> Result<Value, Refusal> {
     }
     if let Some(told) = one_of(text(p, "told", 10)?, "told", &["yes", "ask", ""])? {
         let any = m.aids.iter().any(|a| told_first(&m.kind, a));
-        if !told.is_empty() && !(any && m.play.as_deref() == Some("real")) {
+        if !told.is_empty() && (!any || m.play.as_deref() != Some("real")) {
             return Err(bad("there is nothing to tell them about"));
         }
         m.told = Some(told).filter(|t| !t.is_empty());
@@ -2448,7 +2448,12 @@ mod tests {
             refused(call(&s, "set", json!({"id": id, "aids": ["cards"]}))),
             BAD
         );
-        call(&s, "set", json!({"id": id, "aids": ["reqs", "plan"]})).unwrap();
+        call(
+            &s,
+            "set",
+            json!({"id": id, "aids": ["place", "reqs", "reading", "plan"]}),
+        )
+        .unwrap();
         assert_eq!(
             refused(call(&s, "ladder", json!({"id": id, "rung": 1}))),
             BAD,
@@ -2487,11 +2492,19 @@ mod tests {
         let m = call(&s, "get", json!({"id": id})).unwrap();
         assert_eq!(
             (&m["play"], &m["show"], &m["rungs"]),
-            (&json!("practice"), &json!(["reqs", "plan"]), &json!(5))
+            (
+                &json!("practice"),
+                &json!(["place", "reqs", "reading", "plan"]),
+                &json!(5)
+            )
         );
         // The end turns the switches off and closes the ladder and `set`.
         let m = call(&s, "end", json!({"id": id})).unwrap();
-        assert_eq!(m["aids"], json!(["reqs", "plan"]), "a practice keeps them");
+        assert_eq!(
+            m["aids"],
+            json!(["place", "reqs", "reading", "plan"]),
+            "a practice keeps them"
+        );
         assert_eq!(
             refused(call(&s, "ladder", json!({"id": id, "rung": 1}))),
             BAD

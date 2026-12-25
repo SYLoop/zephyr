@@ -572,6 +572,8 @@ window.ZephyrInterview = (host) => {
     const l = m ? label(m) : { text: "" };
     const pill = { mode: l.text, ai: l.ai, min: m ? time(m) : "", say: !!ui.notice, cue: ui.notice ? ui.notice.text : m && ui.at.step >= item(m).names.length ? "That answer is done" : "Ready" };
     if (!c) return { pill, line: null, card: null };
+    // Its numbers are buttons, not keys.
+    c = Object.assign({}, c, { top: (c.top || "").replace("Press ⌥⇧ and its number", "Pick one"), foot: (c.foot || "").replace("⌥⇧", "") });
     const lines = (c.lines || []).map(words);
     const line = c.rows && !c.big ? null : { top: c.top || (c.tie !== undefined && m && on(m, "order") ? item(m).names[c.tie] : ""), ai: c.ai, cue: c.big || c.empty || lines[0] || "", rest: [...(c.big ? lines : lines.slice(1)), c.foot].filter(Boolean).join(" · ") };
     const rows = c.rows || c.also || (r ? r.rows.map((x) => ({ text: x.name, small: x.text })) : null);
