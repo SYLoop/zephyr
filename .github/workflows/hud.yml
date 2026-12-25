@@ -68,13 +68,14 @@ jobs:
           path: |
             hud/speech-libs
             ~/speech
-          key: speech-${{ hashFiles('hud/macos/speech-libs.sh', 'hud/macos/speech-models.sh') }}
-      - run: macos/speech-libs.sh && macos/speech-models.sh ~/speech
+          key: speech-${{ hashFiles('hud/macos/speech-libs.sh', 'hud/src/speech.rs') }}
+      - run: macos/speech-libs.sh
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
       # The real models read this Mac's own voice: that they work, how fast, and in how much memory.
       - run: |
           sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize
+          ZEPHYR_SPEECH=~/speech cargo test --release --locked models_come -- --ignored --nocapture
           for model in v3 v2; do
             ZEPHYR_SPEECH=~/speech ZEPHYR_MODEL=$model cargo test --release --locked the_model -- --ignored --nocapture
           done

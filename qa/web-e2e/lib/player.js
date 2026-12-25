@@ -393,6 +393,18 @@ async function windowPass(newPage, out) {
       await shot("try-interview");
       await click(page, "back");
       // A practice is a copy: the real one stays as it was prepared.
+      await click(page, "sw-um");
+      const speech = (detail) => page.evaluate((d) => { window.zephyrHud = { tell: (what) => (window.said = what) }; window.dispatchEvent(new CustomEvent("zephyr:speech", { detail: d })); }, detail);
+      await speech({ state: "missing", percent: 0, mb: 488 });
+      await expect("the model comes only when it is asked for", [/needs a model: 488 MB, once/.test(await page.locator(".su .model").innerText()), await page.evaluate(() => window.said || null)], [true, null]);
+      await shot("model");
+      await click(page, "model");
+      await expect("one press", await page.evaluate(() => window.said), { speech: "get" });
+      await speech({ state: "loading", percent: 41, mb: 488 });
+      await expect("how far it is", await page.locator(".su .model").innerText(), "Downloading what hears the words: 41%");
+      await speech({ state: "ready", percent: 0, mb: 488 });
+      await expect("ready", await page.locator(".su .model").count(), 0);
+      await click(page, "sw-um");
       await click(page, "practice");
       await page.locator(k("end")).waitFor();
       await shot("practice");
@@ -409,6 +421,18 @@ async function windowPass(newPage, out) {
       await expect("in sight again", /^Your lines are on the HUD/.test(await line()), true);
       await click(page, "end");
       await click(page, "end-yes");
+      // The coach is on in a practice: its numbers come from the HUD a moment later.
+      await page.locator(".coach", { hasText: "adding it up" }).waitFor({ timeout: 5000 });
+      const id = await page.evaluate(() => Number(location.hash.split("/")[1]));
+      await page.evaluate((id) => new Promise((ok, no) => {
+        const ws = new WebSocket("wss://" + location.host + "/api/ws");
+        ws.onmessage = (f) => { const got = JSON.parse(f.data); if (got.id === 7) (got.error ? no(new Error(got.error.message)) : ok()); };
+        ws.onopen = () => ws.send(JSON.stringify({ jsonrpc: "2.0", id: 7, method: "zephyr.meeting_coach", params: { id, words: 970, fillers: 30, talk: 420, answers: 4, longest: 160 } }));
+      }), id);
+      await page.locator(".coach", { hasText: "Filler words" }).waitFor({ timeout: 8000 });
+      const seen = (await page.locator(".coach").innerText()).replace(/\s+/g, " ");
+      if (!/3 in 100 words/.test(seen) || !/2 min 40 s/.test(seen) || !/One thing to practise Stop after the result/.test(seen) || /score|grade [A-F]|\/ ?100/i.test(seen)) failures.push(`${scheme}: the coach says "${seen}"`);
+      await shot("coach");
       await click(page, "save");
       await page.locator("#meeting h1", { hasText: "Northwind" }).waitFor();
       await click(page, "new-interview");

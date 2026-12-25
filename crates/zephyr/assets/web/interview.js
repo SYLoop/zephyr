@@ -40,7 +40,7 @@ window.ZephyrInterview = (host) => {
   const item = (m) => here(m) || PLAIN;
 
   // The place in this interview, kept on this device by hud.js.
-  const place = (m) => ({ id: m.id, iv: true, view: "", back: "", card: null, step: -1, since: now(), took: [], used: [], asked: [], folded: false, help: 0, cur: m.cur, found: null, heard: heard(m) });
+  const place = (m) => ({ id: m.id, iv: true, view: "", back: "", card: null, step: -1, since: now(), took: [], used: [], asked: [], folded: false, help: 0, cur: m.cur, found: null, heard: heard(m), turn: 0, mute: false, notes: [] });
   const heard = (m) => Math.max(0, ...(m.notes || []).map((n) => n.id));
 
   // ---- moving ----
@@ -70,7 +70,7 @@ window.ZephyrInterview = (host) => {
       ui.must = false;
       return go("ask");
     }
-    Object.assign(at, { card: x.i, step: 0, took: [], since: now() });
+    Object.assign(at, { card: x.i, step: 0, took: [], since: now(), turn: at.turn + 1 });
     if (x.i !== null && x.i !== m.cur) {
       m.cur = at.cur = x.i;
       rpc("zephyr.meeting_set", { id: m.id, cur: x.i }).catch(() => null);
@@ -257,6 +257,45 @@ window.ZephyrInterview = (host) => {
   const gated = (m) => waits(m) && ui.at.view === "";
   const numbers = (m) => gated(m) || ["list", "found", "type"].includes(ui.at.view);
 
+  // ---- the coach: one or two words, now and then ----
+
+  const NOTES = { um: ["um", "“um”"], quiet: ["loud", "Too quiet"], nothing: ["loud", "Not heard"], face: ["face", "Out of frame"] };
+  const NOTE = 3; // seconds in sight
+  const REST = 20; // and between two of them
+  const CALL = 3; // the most in a real call, and one an answer
+  const coached = (m) => F.COACH.some((a) => on(m, a));
+
+  // What the app noticed. It is shown only where it is in nobody's way: never with a hint or while
+  // the owner looks for a story, and not after they turned the notes off.
+  function note(m, what) {
+    const [aid, text] = NOTES[what] || [];
+    const at = ui.at;
+    if (!aid || !on(m, aid) || at.mute || ui.hidden || ui.notice || ui.ending || gated(m)) return;
+    if (["found", "none", "type"].includes(at.view) || (at.view === "blank" && ui.say && ui.say.ai)) return;
+    const last = at.notes[at.notes.length - 1];
+    if (last && now() - last.at < REST) return;
+    if (m.play === "real" && (at.notes.length >= CALL || (last && last.turn === at.turn))) return;
+    at.notes = at.notes.concat({ at: now(), turn: at.turn }).slice(-CALL);
+    ui.coach = { text, until: now() + NOTE };
+    setTimeout(host.render, NOTE * 1000 + 50);
+    keep();
+  }
+
+  function mute(m) {
+    if (!coached(m)) return;
+    ui.at.mute = !ui.at.mute;
+    ui.coach = null;
+    say(ui.at.mute ? "Coach off" : "Coach on");
+    keep();
+  }
+
+  // What the app is to listen and look for, and the names it may hear.
+  function wants(m) {
+    const names = [m.person, ...items(m).filter((x) => x.story).map((x) => x.name)].flatMap((n) => clean(n).split(/[,·]/)).map((n) => n.trim()).filter((n) => n.length > 4);
+    const words = on(m, "um") || on(m, "content");
+    return { um: on(m, "um"), words, texts: on(m, "content"), face: on(m, "face"), alone: m.play !== "real", names: words ? [...new Set(names)].slice(0, 20) : [] };
+  }
+
   const unasked = (m) => items(m).find((x) => x.mine && !ui.at.asked.includes(x.i));
 
   // What the clock says unasked, each once.
@@ -279,7 +318,7 @@ window.ZephyrInterview = (host) => {
   // ---- drawing: shapes as plain data first, so that what did not change is not drawn again ----
 
   function label(m) {
-    const ai = on(m, "pick") || on(m, "hints");
+    const ai = on(m, "pick") || on(m, "hints") || on(m, "content");
     const [text, ink] = ui.offline ? ["Offline", "warn"] : waits(m) ? ["AI waits", "warn"] : m.play === "practice" ? [ai ? "Practice · AI on" : "Practice", ai ? "ai" : ""] : ai ? ["AI on · they know", "ai"] : ["cards", "order", "qs", "blank"].some((a) => on(m, a)) ? ["My cards", ""] : ["", ""];
     return { text: [text, ui.mic ? "Mic on" : ""].filter(Boolean).join(" · "), ink, ai };
   }
@@ -288,7 +327,7 @@ window.ZephyrInterview = (host) => {
 
   function band(m) {
     if (ui.hidden) return time(m) ? { only: time(m) } : null;
-    const chip = ui.notice ? ui.notice.text : "";
+    const chip = ui.notice ? ui.notice.text : ui.coach && now() < ui.coach.until ? ui.coach.text : "";
     const l = label(m);
     if (quiet(m) && !l.text) return chip ? { only: chip, say: true } : null;
     if (!l.text) return chip ? { only: chip, say: true } : time(m) ? { only: time(m) } : null;
@@ -570,7 +609,7 @@ window.ZephyrInterview = (host) => {
   function plain(m, b, c, r) {
     const words = (line) => line.map((x) => x.t).join("");
     const l = m ? label(m) : { text: "" };
-    const pill = { mode: l.text, ai: l.ai, min: m ? time(m) : "", say: !!ui.notice, cue: ui.notice ? ui.notice.text : m && ui.at.step >= item(m).names.length ? "That answer is done" : "Ready" };
+    const pill = { mode: l.text, ai: l.ai, min: m ? time(m) : "", say: !!(b && (b.chip || b.say)), cue: b && b.chip ? b.chip : b && b.say ? b.only : m && ui.at.step >= item(m).names.length ? "That answer is done" : "Ready" };
     if (!c) return { pill, line: null, card: null };
     // Its numbers are buttons, not keys.
     c = Object.assign({}, c, { top: (c.top || "").replace("Press ⌥⇧ and its number", "Pick one"), foot: (c.foot || "").replace("⌥⇧", "") });
@@ -580,6 +619,6 @@ window.ZephyrInterview = (host) => {
     return { pill, line, card: rows && rows.length ? { title: line ? "" : c.top, rows } : null };
   }
 
-  return { on, items, place, tap, back, help, fold, asked, take, choose, numbers, tick, waits, quiet, list, resume, go, band, cardOf, restOf, soon, drawBand, drawCard, drawRest, plain, unasked, canType: (m) => o.types && on(m, "cards"),
+  return { note, mute, wants, coached, on, items, place, tap, back, help, fold, asked, take, choose, numbers, tick, waits, quiet, list, resume, go, band, cardOf, restOf, soon, drawBand, drawCard, drawRest, plain, unasked, canType: (m) => o.types && on(m, "cards"),
     type: () => { const at = ui.at; if (at.view === "say") bank(); at.back = at.view === "say" ? "say" : ""; go("type"); ui.typed = ""; ui.field = true; } };
 };

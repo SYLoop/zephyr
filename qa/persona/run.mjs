@@ -104,7 +104,7 @@ function autoRules(s, v) {
   const out = [];
   if (v.korean.length) out.push(['english_only', 'Korean on screen: ' + v.korean[0]]);
   if (!v.live) return out;
-  const ai = s.aids.some((a) => ['pick', 'hints', 'plan'].includes(a));
+  const ai = s.aids.some((a) => ['pick', 'hints', 'content', 'plan'].includes(a));
   if (!ai && v.ai) out.push(['no_ladder_in_real', 'a hint with every AI switch off: ' + v.ai]);
   if (ai && v.mode !== (s.play === 'real' ? 'AI on · they know' : 'Practice · AI on')) out.push(['label_visible_while_ai', 'no AI label']);
   if (s.kind === 'coding' && s.play === 'real' && !ai && s.aids.some((a) => a !== 'left') && v.mode !== 'Approved aids') out.push(['label_visible_while_aids', 'no aids label']);

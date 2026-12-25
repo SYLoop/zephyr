@@ -82,6 +82,7 @@ pub const WEB_METHODS: &[&str] = &[
     "zephyr.meeting_note_rm",
     "zephyr.meeting_ladder",
     "zephyr.meeting_ask",
+    "zephyr.meeting_coach",
     "zephyr.meeting_end",
     "zephyr.meeting_wrap",
     "zephyr.meeting_delete",
@@ -655,7 +656,7 @@ impl Conn {
                     _ => (vec![error(id, -32000, "gateway is shutting down")], true),
                 }
             }
-            "zephyr.meeting_ladder" | "zephyr.meeting_ask" => {
+            "zephyr.meeting_ladder" | "zephyr.meeting_ask" | "zephyr.meeting_coach" => {
                 self.meeting_hint(id, method, params).await
             }
             m if crate::meeting::METHODS.contains(&m) => {

@@ -110,6 +110,8 @@
       skipped: [], // requirements said "not yet" to in this go
       ending: false, // an interview: asked whether it is over
       typed: "", // what is being typed in an interview's field
+      coach: null, // {text, until}: what the coach noticed
+      listened: null, // the interview the coach's numbers will be of
       mic: false, // the app listens how long the owner talks
       noai: false, // the daemon has no model for hints: what needs one is skipped
       rungs: {}, // the ladder's answers read so far, by rung (and card)
@@ -325,7 +327,7 @@
     }
 
     function leave() {
-      Object.assign(ui, { m: null, soon: null, open: "", what: "", say: null, held: null, kept: false, moved: false, notice: null, told: {}, pre: 0, must: false, field: false, skipped: [], rungs: {}, ending: false, typed: "", must: false, at: null });
+      Object.assign(ui, { m: null, soon: null, open: "", what: "", say: null, held: null, kept: false, moved: false, notice: null, told: {}, pre: 0, must: false, field: false, skipped: [], rungs: {}, ending: false, typed: "", must: false, coach: null, at: null });
     }
 
     // The meeting as the daemon has it now.
@@ -780,13 +782,25 @@
 
     // What the desktop app hears, without a sound or a word: whether it listens, why not, and that
     // the owner has talked for two minutes without a break.
-    const WHY = { speakers: "Mic off · it needs earphones", denied: "Mic off · allow it in System Settings", none: "Mic off · no microphone" };
-    function voice({ on, why, long }) {
+    const WHY = { speakers: "Mic off · it needs earphones", denied: "Mic off · allow it in System Settings", none: "Mic off · no microphone", camera: "Camera off · allow it in System Settings", model: "Filler words need their download" };
+    function voice({ on, why, long, note, facts }) {
       const m = ui.m;
+      if (facts) return brought(facts);
+      if (m && note && isTalk(m)) talk.note(m, note);
       if (on !== undefined) ui.mic = !!on; // as the app says, so the label is on for as long as it listens
-      if (m && m.mic && why && WHY[why]) say(WHY[why]);
-      if (m && ui.mic && long) say("You've talked 2 min" + (isCode(m) ? "" : " · ask one back"));
+      if (m && why && WHY[why]) say(WHY[why]);
+      if (m && m.mic && ui.mic && long) say("You've talked 2 min" + (isCode(m) ? "" : " · ask one back"));
       render();
+    }
+
+    // The interview is over and its words are numbers now: the daemon keeps those, once.
+    async function brought(facts, again = 3) {
+      if (!ui.listened) return;
+      try {
+        await rpc("zephyr.meeting_coach", Object.assign({ id: ui.listened }, facts));
+      } catch (error) {
+        if (error.message === "offline" && again) setTimeout(() => brought(facts, again - 1), 3000);
+      }
     }
 
     let timer = null;
@@ -883,6 +897,7 @@
       } else if (!pressed) return;
       else if (name === "pin") pin();
       else if (name === "hide") ui.hidden = !ui.hidden;
+      else if (name === "coach" && ui.m && isTalk(ui.m)) talk.mute(ui.m);
       else if (name === "back" && ui.m) back(ui.m);
       else if (name === "finish" && ui.m) await finish(ui.m);
       else if (name === "end" && ui.m) await end();
@@ -1154,7 +1169,7 @@
       put("line", [line, old, ui.field], () => drawLine(line, old, ui.field));
       put("card", [card, ui.kept], () => drawCard(card));
       const live = !!m && !timeOnly(m);
-      const told = { mic: live && !!m.mic, live, numbers: live && ((!!card && ui.what === "now") || (waits(m) && !ui.open)), type: ui.field && !!line, hidden: ui.hidden };
+      const told = { mic: live && !!m.mic, coach: {}, live, numbers: live && ((!!card && ui.what === "now") || (waits(m) && !ui.open)), type: ui.field && !!line, hidden: ui.hidden };
       tell(told);
       if (o.drawn) o.drawn({ pill, line, card });
     }
@@ -1182,7 +1197,9 @@
       put("line", ["iv", card], () => talk.drawCard(card));
       put("card", ["iv", rest], () => talk.drawRest(rest));
       const live = !!m;
-      tell({ mic: live && !!m.mic, live, numbers: live && !!card && !ui.ending && talk.numbers(m), type: ui.field && !!card, hidden: ui.hidden });
+      const coach = live ? talk.wants(m) : {};
+      if (coach.words) ui.listened = m.id;
+      tell({ mic: live && (!!m.mic || !!coach.words || talk.on(m, "loud")), coach, live, numbers: live && !!card && !ui.ending && talk.numbers(m), type: ui.field && !!card, hidden: ui.hidden });
       if (o.drawn) o.drawn(talk.plain(m, band, card, rest));
     }
 

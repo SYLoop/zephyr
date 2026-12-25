@@ -10,8 +10,8 @@
 //! (`page.js`): a signature asked of the HUD's own key (`key.rs`), or what the HUD shows (`Say`).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod face;
 mod key;
-#[allow(dead_code)]
 mod speech;
 mod voice;
 
@@ -34,13 +34,15 @@ const BAR: f64 = 24.0;
 
 /// The HUD's keys: what the page calls them, `hud.json`'s name for each and the default. Option
 /// with Space alone is taken by launchers and assistants (Muse on the owner's Mac).
-const KEYS: [(&str, &str, &str); 7] = [
+const KEYS: [(&str, &str, &str); 8] = [
     ("space", "stuck_key", "Alt+Shift+Space"),
     ("hide", "toggle_key", "Alt+Shift+KeyH"),
     ("help", "help_key", "Alt+Shift+Slash"),
     ("mark", "mark_key", "Alt+Shift+KeyM"),
     ("pin", "pin_key", "Alt+Shift+KeyG"),
     ("back", "back_key", "Alt+Shift+KeyB"),
+    // The coach's notes, off and on again.
+    ("coach", "coach_key", "Alt+Shift+KeyC"),
     // Asks first; the same key again ends it.
     ("finish", "end_key", "Alt+Shift+Digit0"),
 ];
@@ -65,6 +67,8 @@ const MENU: [(&str, &str); 6] = [
 #[serde(default)]
 struct Config {
     url: Option<String>,
+    /// `v2` for the older of the two speech models (`speech.rs`).
+    speech_model: Option<String>,
     #[serde(flatten)]
     rest: serde_json::Map<String, serde_json::Value>,
 }
@@ -105,8 +109,33 @@ struct Say {
     typing: Option<bool>,
     /// Whether the owner hid it: the web app's window says so.
     hidden: Option<bool>,
-    /// Whether the live meeting's microphone switch is on (`voice.rs`).
+    /// Whether a switch of the live meeting needs the microphone (`voice.rs`).
     mic: Option<bool>,
+    /// What of the coach is on (docs/hud.md, "The coach").
+    coach: Option<Coach>,
+}
+
+/// The coach's switches in the live meeting, as the page says them.
+#[derive(Deserialize, Default, Debug, Clone, PartialEq)]
+#[serde(default)]
+struct Coach {
+    /// An "um" is told as it is said.
+    um: bool,
+    /// The owner's words are read, for the numbers after; and `texts`, kept until the end for a model.
+    words: bool,
+    texts: bool,
+    face: bool,
+    /// A practice: nobody else is heard, so no earphones are needed, and the camera is this app's.
+    alone: bool,
+    /// The company's and the stories' names, to be written right.
+    names: Vec<String>,
+}
+
+/// What the web app's window says, on the owner's press: `{"speech": "get"}`.
+#[derive(Deserialize, Default, Debug)]
+#[serde(default)]
+struct Press {
+    speech: Option<String>,
 }
 
 #[derive(Default)]
@@ -117,6 +146,8 @@ struct State {
     typing: Mutex<bool>,
     hidden: Mutex<bool>,
     mic: Mutex<bool>,
+    face: Mutex<bool>,
+    coach: Mutex<Coach>,
     /// The menu's items that need a live meeting.
     menu: Mutex<Vec<MenuItem<tauri::Wry>>>,
     /// The screen as the HUD's page was last told.
@@ -356,6 +387,16 @@ fn guard(
             false
         }
         Go::Ui(query) => {
+            if let (APP, Some(server), Some(press)) = (label, &server, message::<Press>(&query)) {
+                if press.speech.as_deref() == Some("get") {
+                    let (app, server) = (app.clone(), server.clone());
+                    std::thread::spawn(move || {
+                        if ours(&app, APP, &server) {
+                            speech::get(&app);
+                        }
+                    });
+                }
+            }
             if let (HUD, Some(server), Some(say)) = (label, &server, message::<Say>(&query)) {
                 // Not from inside the web view's own callback, which waits for this answer.
                 let (app, server) = (app.clone(), server.clone());
@@ -400,6 +441,11 @@ fn heard(app: &AppHandle, server: &Url, say: Say) {
     turn(say.numbers, &state.numbers, number_keys);
     turn(say.typing, &state.typing, type_into);
     turn(say.hidden, &state.hidden, |app, _| tell_hidden(app));
+    // What it is on for comes first: the thread that starts looks at it at once.
+    if let Some(coach) = &say.coach {
+        *lock(&state.coach) = coach.clone();
+    }
+    turn(say.coach.map(|c| c.face), &state.face, face::watch);
     turn(say.mic, &state.mic, voice::listen);
 }
 
@@ -677,6 +723,7 @@ fn open_app(app: &AppHandle, server: Option<&Url>, meeting: Option<i64>) {
         .on_page_load(|w, load| {
             if load.event() == tauri::webview::PageLoadEvent::Finished {
                 tell_hidden(w.app_handle());
+                speech::tell(w.app_handle());
             }
         })
         .build();
@@ -955,6 +1002,11 @@ mod tests {
             (s.live, s.numbers, s.typing, s.mic),
             (Some(true), Some(true), Some(false), None)
         );
+        let s =
+            say(r#"{"mic": true, "coach": {"um": true, "words": true, "names": ["Northwind"]}}"#);
+        let c = s.unwrap().coach.unwrap();
+        assert!(c.um && c.words && !c.texts && !c.face && !c.alone, "{c:?}");
+        assert_eq!(c.names, ["Northwind"]);
         let s = say(r#"{"open": "wrap", "id": 7}"#).unwrap();
         assert_eq!((s.open.as_deref(), s.id), (Some("wrap"), Some(7)));
         assert!(say("not json").is_none());

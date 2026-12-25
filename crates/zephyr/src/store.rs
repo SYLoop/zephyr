@@ -10,7 +10,7 @@ use crate::meeting::{Card as MeetingCard, Meeting, Note as MeetingNote};
 /// The columns `meeting_row` reads, in its order.
 const MEETING_COLS: &str = "id, title, kind, play, person, lang, purpose, phase, minutes, \
     created, started, ended, assist, accom, cur, problem, reqs_done, rungs, wrap, call_at, \
-    reqs_custom, wrap_note, plan_at, stages, hints, aids, mic, told";
+    reqs_custom, wrap_note, plan_at, stages, hints, aids, mic, told, coach";
 
 /// A `meetings` row read with `MEETING_COLS`, its cards and notes not yet.
 fn meeting_row(r: &rusqlite::Row) -> rusqlite::Result<Meeting> {
@@ -20,6 +20,7 @@ fn meeting_row(r: &rusqlite::Row) -> rusqlite::Result<Meeting> {
     let stages: String = r.get(23)?;
     let hints: Option<String> = r.get(24)?;
     let aids: String = r.get(25)?;
+    let coach: Option<String> = r.get(28)?;
     Ok(Meeting {
         id: r.get(0)?,
         title: r.get(1)?,
@@ -36,6 +37,7 @@ fn meeting_row(r: &rusqlite::Row) -> rusqlite::Result<Meeting> {
         aids: serde_json::from_str(&aids).unwrap_or_default(),
         mic: r.get(26)?,
         told: r.get(27)?,
+        coach: coach.and_then(|c| serde_json::from_str(&c).ok()),
         cur: r.get(14)?,
         problem: r.get(15)?,
         cards: vec![],
@@ -52,7 +54,7 @@ fn meeting_row(r: &rusqlite::Row) -> rusqlite::Result<Meeting> {
     })
 }
 
-const SCHEMA_VERSION: i64 = 30;
+const SCHEMA_VERSION: i64 = 31;
 
 /// Queued and running tasks allowed at once (DESIGN §4.12); a start past this is refused.
 pub const MAX_OPEN_TASKS: i64 = 64;
@@ -1434,6 +1436,13 @@ impl Store {
                      || CASE WHEN assist THEN ',"plan"]' ELSE ']' END
                    WHERE kind = 'coding' AND play = 'practice' AND phase <> 'wrap';
                  PRAGMA user_version = 30;"#,
+            )?;
+        }
+        if version < 31 {
+            // What the coach made of an interview (JSON, `coach::Coach`): numbers, never words.
+            db.execute_batch(
+                "ALTER TABLE meetings ADD COLUMN coach TEXT;
+                 PRAGMA user_version = 31;",
             )?;
         }
         // The messages, posts and payments a run let go, by digest alone, so a second one the
@@ -3371,6 +3380,19 @@ impl Store {
         rows.collect()
     }
 
+    /// What the coach made of the owner's last practice interviews but `id`, the newest first.
+    pub fn coached(&self, id: i64, limit: i64) -> rusqlite::Result<Vec<crate::coach::Coach>> {
+        let mut stmt = self.db.prepare(
+            "SELECT coach FROM meetings
+             WHERE id <> ?1 AND kind = 'interview' AND play = 'practice' AND phase = 'wrap'
+                AND coach IS NOT NULL AND json_type(coach, '$.heard') = 'object'
+             ORDER BY ended DESC, id DESC LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![id, limit], |r| r.get::<_, String>(0))?;
+        rows.map(|c| Ok(serde_json::from_str(&c?).unwrap_or_default()))
+            .collect()
+    }
+
     /// How many cards each meeting has (meetings with none are left out).
     pub fn meeting_card_counts(&self) -> rusqlite::Result<std::collections::HashMap<i64, i64>> {
         let mut stmt = self.db.prepare(
@@ -3388,6 +3410,7 @@ impl Store {
         let wrap = m.wrap.as_ref().and_then(|w| serde_json::to_string(w).ok());
         let custom = serde_json::to_string(&m.reqs_custom).unwrap_or_else(|_| "[]".into());
         let stages = serde_json::to_string(&m.stages).unwrap_or_else(|_| "[]".into());
+        let coach = (m.coach.as_ref()).and_then(|c| serde_json::to_string(c).ok());
         let aids = serde_json::to_string(&m.aids).unwrap_or_else(|_| "[]".into());
         let hints = (m.hints != crate::meeting::Hints::default())
             .then(|| serde_json::to_string(&m.hints).ok())
@@ -3420,16 +3443,17 @@ impl Store {
             aids,
             m.mic,
             m.told,
+            coach,
             m.id
         ];
         if m.id == 0 {
             tx.execute(
                 "INSERT INTO meetings(title, kind, play, person, lang, purpose, phase, minutes,
                     created, started, ended, assist, accom, cur, problem, reqs_done, rungs, wrap,
-                    call_at, reqs_custom, wrap_note, plan_at, stages, hints, aids, mic, told)
+                    call_at, reqs_custom, wrap_note, plan_at, stages, hints, aids, mic, told, coach)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-                    ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)",
-                &values[..27],
+                    ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28)",
+                &values[..28],
             )?;
             m.id = tx.last_insert_rowid();
         } else {
@@ -3439,8 +3463,8 @@ impl Store {
                     ended = ?11, assist = ?12, accom = ?13, cur = ?14, problem = ?15,
                     reqs_done = ?16, rungs = ?17, wrap = ?18, call_at = ?19, reqs_custom = ?20,
                     wrap_note = ?21, plan_at = ?22, stages = ?23, hints = ?24,
-                    aids = ?25, mic = ?26, told = ?27
-                 WHERE id = ?28",
+                    aids = ?25, mic = ?26, told = ?27, coach = ?28
+                 WHERE id = ?29",
                 values,
             )?;
         }
@@ -5844,6 +5868,7 @@ mod tests {
             "ALTER TABLE meetings DROP COLUMN stages; ALTER TABLE meetings DROP COLUMN hints;";
         const V28: &str = "ALTER TABLE meetings DROP COLUMN aids; ALTER TABLE meeting_cards DROP COLUMN name; ALTER TABLE meeting_cards DROP COLUMN fits;";
         const V29: &str = "ALTER TABLE meetings DROP COLUMN mic;";
+        const V31: &str = "ALTER TABLE meetings DROP COLUMN coach;";
         const V30: &str =
             "ALTER TABLE meetings DROP COLUMN told; ALTER TABLE meeting_cards DROP COLUMN steps;";
         const V24: &str =
@@ -5908,7 +5933,8 @@ mod tests {
             let v22 = if version < 22 { V22 } else { "" };
             let v23 = if version < 23 { V23 } else { "" };
             // Before v24 the meeting tables are not there at all, so v25's columns go with them.
-            let v30 = if version < 24 { "" } else { V30 };
+            let v31 = if version < 24 { "" } else { V31 };
+            let v30 = if (24..30).contains(&version) { V30 } else { "" };
             let v29 = if (24..29).contains(&version) { V29 } else { "" };
             let v28 = if (24..28).contains(&version) { V28 } else { "" };
             let (v27, v26, v25, v24) = match version {
@@ -5919,7 +5945,7 @@ mod tests {
                 _ => ("", "", "", ""),
             };
             db.execute_batch(&format!(
-                "{LET_THROUGH} {v30} {v29} {v28} {v27} {v26} {v25} {v24} {v23} {v22} {v21} {v20} {v19} {v18} {v17} {v16} {v15} {v14} {undo} PRAGMA user_version = {version};"
+                "{LET_THROUGH} {v31} {v30} {v29} {v28} {v27} {v26} {v25} {v24} {v23} {v22} {v21} {v20} {v19} {v18} {v17} {v16} {v15} {v14} {undo} PRAGMA user_version = {version};"
             ))
             .unwrap();
             drop(db);

@@ -32,6 +32,7 @@ pub const METHODS: &[&str] = &[
     "zephyr.meeting_note_rm",
     "zephyr.meeting_ladder",
     "zephyr.meeting_ask",
+    "zephyr.meeting_coach",
     "zephyr.meeting_end",
     "zephyr.meeting_wrap",
     "zephyr.meeting_delete",
@@ -98,8 +99,12 @@ pub const TAGS: &[&str] = &["they_ask", "my_q", "close", "if_blank", "say", "che
 /// steps of an answer, the owner's cards, their questions, their line for a blank mind; and made by
 /// a model, the story that fits a question and the hints.
 pub const TALK_AIDS: &[&str] = &[
-    "left", "notice", "talk", "order", "cards", "qs", "blank", "pick", "hints",
+    "left", "notice", "talk", "order", "cards", "qs", "blank", "um", "loud", "face", "pick",
+    "hints", "content",
 ];
+/// The coach's: they hear and see the owner alone. On in a practice, off in a real one until the
+/// owner turns them on.
+const COACH: &[&str] = &["um", "loud", "face"];
 /// What a coding test can show: the time left, break reminders, where I was, my own steps and
 /// words, the requirements, the problem a sentence at a time with its example, my checks before
 /// handing in; and made by a model, the plan.
@@ -121,6 +126,9 @@ const STEP_LINE_MAX: usize = 80;
 const STEP_KEYS_MAX: usize = 100;
 /// A story's name, and what questions it is good for.
 const NAME_MAX: usize = 60;
+/// The answers a model reads after an interview, and the longest of each.
+const ANSWERS: usize = 20;
+const ANSWER_TEXT: usize = 6000;
 const FITS_MAX: usize = 80;
 /// The stages of a coding meeting, as the desktop HUD goes through them.
 pub const STAGES: &[&str] = &["Read", "Example", "Plan", "Code", "Test"];
@@ -157,6 +165,8 @@ pub struct Meeting {
     /// Of a real meeting, what the other side said to the ones they are told about first: `yes`,
     /// `ask` (the owner will ask as it starts), or nothing yet.
     pub told: Option<String>,
+    /// What the coach made of an interview, once it is over: numbers alone.
+    pub coach: Option<crate::coach::Coach>,
     /// Whether the desktop app may listen how long the owner talks (its level alone; nothing is
     /// kept). Never in a real coding test.
     pub mic: bool,
@@ -922,7 +932,7 @@ fn aids_of(kind: &str) -> &'static [&'static str] {
 
 /// Whether the other side is told about this one before it may show in a real meeting.
 fn told_first(kind: &str, aid: &str) -> bool {
-    kind == "coding" || ["pick", "hints"].contains(&aid)
+    kind == "coding" || ["pick", "hints", "content"].contains(&aid)
 }
 
 /// The switches as `play` begins with them: a real one with none the other side is told about.
@@ -934,6 +944,11 @@ fn first_aids(kind: &str, play: Option<&str>) -> Vec<String> {
     };
     (all.iter())
         .filter(|a| play != Some("real") || !told_first(kind, a))
+        .chain(
+            COACH
+                .iter()
+                .filter(|_| kind == "interview" && play == Some("practice")),
+        )
         .map(|a| a.to_string())
         .collect()
 }
@@ -958,6 +973,7 @@ impl Meeting {
             call_at: None,
             aids: first_aids(kind, None),
             told: None,
+            coach: None,
             mic: false,
             cur: 0,
             problem: None,
@@ -1219,6 +1235,12 @@ fn answer(store: &Store, m: &Meeting) -> Result<Value, Refusal> {
         let last = last_with(store, m)?;
         v["promised"] = json!(last.0);
         v["owed"] = json!(last.1);
+    } else if let Some(c) = &m.coach {
+        // Next to the owner's own practices. Before the app's numbers come it is only expected.
+        let past = store
+            .coached(m.id, crate::coach::LATEST as i64)
+            .map_err(db)?;
+        v["coach"] = json!({"view": crate::coach::view(c, &past)});
     }
     Ok(v)
 }
@@ -1361,7 +1383,7 @@ pub fn handle_at(store: &Store, method: &str, p: &Value, now: i64) -> Result<Val
             }
         }
         "zephyr.meeting_ladder" => meeting_ladder(store, p),
-        HINT_BEGIN => hint_begin(store, p),
+        HINT_BEGIN => hint_begin(store, p, now),
         HINT_END => hint_end(store, p, now),
         "zephyr.meeting_end" => {
             let mut m = load(store, id_of(p, "id")?)?;
@@ -1370,6 +1392,12 @@ pub fn handle_at(store: &Store, method: &str, p: &Value, now: i64) -> Result<Val
             }
             m.phase = "wrap".into();
             m.ended = Some(now);
+            // The desktop app brings its numbers in a moment (`meeting_coach`).
+            let hears = ["um", "content"].iter().any(|a| m.shows(a));
+            m.coach = (m.kind == "interview" && hears).then(|| crate::coach::Coach {
+                look: m.shows("content"),
+                ..Default::default()
+            });
             // A yes is for this meeting as it was: gone back to, the owner asks again.
             let kind = m.kind.clone();
             m.aids
@@ -1697,11 +1725,13 @@ fn replay(m: &mut Meeting, was: Option<String>) {
     let kind = m.kind.clone();
     m.told = None;
     match m.play.as_deref() {
-        Some("real") => m.aids.retain(|a| !told_first(&kind, a)),
+        Some("real") => {
+            (m.aids).retain(|a| !told_first(&kind, a) && !COACH.contains(&a.as_str()));
+        }
         play => {
             let first = first_aids(&kind, play);
-            m.aids
-                .extend(first.into_iter().filter(|_| kind == "coding"));
+            let new = |a: &String| kind == "coding" || COACH.contains(&a.as_str());
+            m.aids.extend(first.into_iter().filter(new));
         }
     }
 }
@@ -1809,11 +1839,42 @@ fn meeting_set(store: &Store, p: &Value, now: i64) -> Result<Value, Refusal> {
 
 /// The first half of a hint: `{now, ask}`. `now` is what is given without a model, if anything;
 /// `ask` is what to ask one, if it has more to say (`hints::Ask`). The rules are the ladder's.
-fn hint_begin(store: &Store, p: &Value) -> Result<Value, Refusal> {
+/// The numbers the desktop app made of an interview that just ended, once; and, with the switch
+/// **AI checks my answer** on, its answers' text for a model to read, which is kept nowhere.
+fn coach_begin(store: &Store, mut m: Meeting, q: &Value, now: i64) -> Result<Value, Refusal> {
+    let fresh = m.phase == "wrap" && m.ended.is_some_and(|e| now - e <= crate::coach::LATE);
+    let Some(c) = (m.coach.as_mut()).filter(|c| fresh && c.heard.is_none()) else {
+        return Err(bad("the coach was not on, or has its numbers"));
+    };
+    let number = |key: &str, max: f64| match q[key].as_f64() {
+        Some(n) if (0.0..=max).contains(&n) => Ok(n),
+        _ => Err(bad(format!("{key} must be a number up to {max}"))),
+    };
+    c.heard = Some(crate::coach::Heard {
+        words: number("words", 100_000.0)? as i64,
+        fillers: number("fillers", 100_000.0)? as i64,
+        talk: number("talk", 86_400.0)?,
+        answers: number("answers", 1_000.0)? as i64,
+        longest: number("longest", 86_400.0)?,
+    });
+    let look = std::mem::take(&mut c.look);
+    store.save_meeting(&mut m).map_err(db)?;
+    let mut answers: Vec<String> = vec![];
+    for t in q["texts"].as_array().into_iter().flatten().take(ANSWERS) {
+        answers.extend(text(&json!({"text": t}), "text", ANSWER_TEXT)?.filter(|t| !t.is_empty()));
+    }
+    let ask = (look && !answers.is_empty()).then_some(crate::hints::Ask::Answers { answers });
+    Ok(json!({"now": answer(store, &m)?, "ask": ask}))
+}
+
+fn hint_begin(store: &Store, p: &Value, now: i64) -> Result<Value, Refusal> {
     use crate::hints::Ask;
     let q = &p["params"];
     let m = load(store, id_of(q, "id")?)?;
     let en = english(&m.lang);
+    if p["method"] == "zephyr.meeting_coach" {
+        return coach_begin(store, m, q, now);
+    }
     if p["method"] == "zephyr.meeting_ladder" {
         // The owner's own problem has no rungs but a model's.
         if m.kind == "coding" && m.problem.is_none() && !m.reqs_custom.is_empty() {
@@ -1887,8 +1948,14 @@ fn hint_end(store: &Store, p: &Value, now: i64) -> Result<Value, Refusal> {
             false => Err(bad("the pick is off")),
         };
     }
-    allowed(&m)?;
     let odd = |_| bad("the hint could not be read");
+    if p["ask"]["want"] == "answers" {
+        if let Some(c) = m.coach.as_mut() {
+            c.read = Some(serde_json::from_value(p["said"].clone()).map_err(odd)?);
+        }
+        return save(store, m);
+    }
+    allowed(&m)?;
     match p["ask"]["want"].as_str() {
         Some("ladder") => {
             m.hints.own = Some(serde_json::from_value(p["said"].clone()).map_err(odd)?);

@@ -7,8 +7,8 @@ const DIR = path.resolve(__dirname, "../../scenarios");
 const KINDS = ["chat", "interview", "coding"];
 const EVENTS = ["call_start", "say", "silence", "stuck", "mark", "next", "note", "clock", "end", "wrap"];
 // The switches (crates/zephyr/src/meeting.rs, CODE_AIDS and TALK_AIDS), and those a model makes.
-const AIDS = { coding: ["left", "breaks", "place", "steps", "reqs", "reading", "checks", "plan"], interview: ["left", "notice", "talk", "order", "cards", "qs", "blank", "pick", "hints"], chat: [] };
-const AI = ["pick", "hints", "plan"];
+const AIDS = { coding: ["left", "breaks", "place", "steps", "reqs", "reading", "checks", "plan"], interview: ["left", "notice", "talk", "order", "cards", "qs", "blank", "um", "loud", "face", "pick", "hints", "content"], chat: [] };
+const AI = ["pick", "hints", "content", "plan"];
 const EXPECTS = ["card", "own_notes", "calm", "none", "rung", "text"];
 // The rules a scenario may ask for; the player checks each (player.js `RULES`).
 const RULES = ["english_only", "label_visible_while_ai", "label_visible_while_aids", "no_ladder_in_real",

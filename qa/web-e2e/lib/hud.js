@@ -536,6 +536,7 @@ async function hudPass(browser, server, out) {
       await send("mark", false);
       await settle();
       add(await look());
+      for (const note of ["um", "quiet", "face"]) { await press("space"); await voice({ note }); add(await look()); await wait(21); }
     };
     add(await look());
     fast = true;
@@ -549,10 +550,10 @@ async function hudPass(browser, server, out) {
     }
     return seen.join("\n");
   };
-  const SHOWS = { left: /band: [^|\n]*\d min/, notice: /chip: (\d min left|Time is up)/, talk: /planned|Go on to/, order: /Situation|Takeaway/, cards: /Payment outage|Double charges|Two teams|Why us/, qs: /90 days/, blank: /Let me/, pick: /AI picked/, hints: /[Hh]int \d of 3/ };
+  const SHOWS = { left: /band: [^|\n]*\d min/, notice: /chip: (\d min left|Time is up)/, talk: /planned|Go on to/, order: /Situation|Takeaway/, cards: /Payment outage|Double charges|Two teams|Why us/, qs: /90 days/, blank: /Let me/, pick: /AI picked/, hints: /[Hh]int \d of 3/, um: /“um”/, loud: /Too quiet/, face: /Out of frame/ };
   for (const play of ["practice", "real"]) {
-    for (const aid of ["", ...ALL, "pick", "hints"]) {
-      const first = ["pick", "hints"].includes(aid);
+    for (const aid of ["", ...ALL, "um", "loud", "face", "pick", "hints", "content"]) {
+      const first = ["pick", "hints", "content"].includes(aid);
       const set = Object.assign({ aids: aid ? [aid] : [] }, play === "real" && first ? { told: "yes" } : {});
       await on(`only-${aid || "nothing"}-${play}`, Object.assign({}, IVS, { play, minutes: 7 }), set, async () => {
         const all = await everyKey();
@@ -561,8 +562,9 @@ async function hudPass(browser, server, out) {
           if (["talk", "pick", "hints"].includes(other) || other !== aid) eq(`${other} with only ${aid || "nothing"} on`, (all.match(mark) || [null])[0], null);
           else eq(`${other} is on`, mark.test(all), true);
         }
+        if (aid === "content") eq("its label", /AI on/.test(all), true);
         if (!aid) eq("nothing at all", all.replace(/band: Practice|[\n|]/g, ""), "");
-      }, true, play === "practice" || !["", "notice", "talk"].includes(aid));
+      }, true, play === "practice" || !["", "notice", "talk", "um", "loud", "face"].includes(aid));
     }
   }
 
@@ -622,6 +624,72 @@ async function hudPass(browser, server, out) {
   });
 
   const CODE = ["left", "breaks", "place", "steps", "reqs", "reading", "checks", "plan"];
+  // The coach: what the app noticed, in a word or two for three seconds; at the end its numbers.
+  const COACH = ["um", "loud", "face"];
+  const noted = async (note) => { await voice({ note }); return (await look()).chip; };
+  const wants = (v) => { const t = v.told.filter((x) => x.coach).pop(); return Object.assign({ mic: t.mic }, t.coach); };
+  await on("coach", Object.assign({}, IVS, { play: "practice" }), { aids: [...ALL, ...COACH] }, async (m) => {
+    let v = await look();
+    eq("what the app is to hear", wants(v), { mic: true, um: true, words: true, texts: false, face: true, alone: true, names: ["Northwind", "Payment outage", "Release split"] });
+    eq("an um", await noted("um"), "“um”");
+    await shot("um");
+    v = await wait(4);
+    eq("gone after three seconds", v.chip, null);
+    eq("not another one right away", await noted("quiet"), null);
+    await wait(20);
+    eq("a while later", await noted("quiet"), "Too quiet");
+    await wait(25);
+    eq("the camera", await noted("face"), "Out of frame");
+    await wait(25);
+    // Never over a hint of the owner's search for a story, and never after they turned it off.
+    v = await typed("a conflict");
+    eq("a story is being chosen", await noted("um"), null);
+    await tap();
+    v = await press("coach");
+    eq("one key turns them off", v.chip, "Coach off");
+    await wait(25);
+    eq("off", await noted("um"), null);
+    v = await press("coach");
+    eq("and on", v.chip, "Coach on");
+    await wait(25);
+    eq("again", await noted("um"), "“um”");
+    // The end: the app is told to stop, and brings what it counted.
+    await rpc("end", { id: m.id });
+    v = await wait(11);
+    eq("nobody listens any more", wants(v), { mic: false });
+    await voice({ on: false });
+    await voice({ facts: { words: 970, fillers: 30, talk: 420, answers: 4, longest: 160 } });
+    await settle();
+    const got = (await rpc("get", { id: m.id })).coach.view;
+    eq("kept as numbers", [got.facts.map((f) => f.what), got.facts[0].now], [["fillers", "longest", "pace"], 3]);
+  });
+  await on("coach-real", IVS, { aids: [...ALL, ...COACH] }, async () => {
+    eq("earphones, and the call's own camera", wants(await look()).alone, false);
+    const all = [];
+    for (let i = 0; i < 6; i++) {
+      await tap();
+      await press("1");
+      all.push(await noted("um"));
+      await wait(25);
+      all.push(await noted("um"));
+      await wait(25);
+      for (let k = 0; k < 6; k++) await tap();
+    }
+    eq("one an answer, three a call", all, ["“um”", null, "“um”", null, "“um”", null, null, null, null, null, null, null]);
+  });
+  await on("coach-off", IVS, null, async () => {
+    const w = wants(await look());
+    eq("off in a real call until it is switched on", [w.mic, w.words, w.face], [false, false, false]);
+    for (const note of ["um", "quiet", "nothing", "face"]) { eq(note + " says nothing", await noted(note), null); await wait(21); }
+  });
+  await on("coach-content", IVS, { aids: [...ALL, "content"] }, async (m) => {
+    let w = wants(await look());
+    eq("not before their yes", [w.mic, w.words, w.texts], [false, false, false]);
+    await rpc("set", { id: m.id, told: "yes" });
+    w = wants(await wait(11));
+    eq("with it", [w.mic, w.words, w.texts, w.um], [true, true, true, false]);
+  });
+
   await on("code-practice", { kind: "coding", play: "practice", problem_id: "pair", minutes: 45 }, { aids: CODE }, async (m) => {
     let v = await tap();
     eq("reading", v.line.text, "Reading · tip Say it back in one sentence, out loud");

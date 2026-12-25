@@ -3723,6 +3723,8 @@ fn model_says(body: &[u8]) -> String {
             "Cause found → monitoring added → nobody complained",
             "monitoring",
         )
+    } else if asked.contains("<answer>") {
+        json!({"answers": [{"result": true, "missing": "None"}, {"result": false, "missing": "Result"}]})
     } else if asked.contains("<stories>") {
         json!({"first": 1, "second": 9})
     } else if asked.contains("<card>") {
@@ -4929,6 +4931,125 @@ async fn an_interview_sends_only_what_is_on() {
     let long = json!([{"lines": ["1", "2", "3", "4"]}]);
     let bad = json!({"title": "l", "kind": "interview", "cards": [{"text": "x", "steps": long}]});
     assert_eq!(ws.meeting_err("save", bad).await, -32602);
+    gw.shutdown().await;
+}
+
+/// The coach: numbers after the end, once; the answers' words only with the switch and the yes, only
+/// to the model, and never kept.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_coach_keeps_numbers_and_never_words() {
+    let stub = FcmStub::start().await;
+    let origin = stub.origin.clone();
+    let home = new_home("meeting-coach");
+    std::fs::write(home.join("vault.toml"), HINTS_VAULT).unwrap();
+    let gw = start_in(&home, free_port(), "", move |cfg| cfg.hints_api = origin);
+    gw.up().await;
+    let mut ws = gw.ws(&gw.cookie("phone")).await;
+    let new = |play: &str| json!({"title": "c", "kind": "interview", "play": play, "cards": [{"text": "x"}]});
+    let heard = |fillers: i64| {
+        json!({"words": 1000 - fillers, "fillers": fillers, "talk": 420.5, "answers": 2,
+               "longest": 100.0, "texts": ["SECRET we split it", "SECRET and then"]})
+    };
+    let bring = |id: &Value, mut v: Value| {
+        v["id"] = id.clone();
+        v
+    };
+    // On in a practice, off in a real one.
+    let m = ws.meeting("save", new("practice")).await;
+    for aid in ["um", "loud", "face"] {
+        assert!(m["show"].as_array().unwrap().contains(&json!(aid)), "{m}");
+    }
+    let real = ws.meeting("save", new("real")).await;
+    assert_eq!(
+        real["aids"],
+        json!(["left", "notice", "order", "cards", "qs", "blank"])
+    );
+    // Five practices with the live note alone: numbers, and no model is asked whatever is sent.
+    for i in 0..5 {
+        let id = ws.meeting("save", new("practice")).await["id"].clone();
+        ws.meeting("start", json!({"id": id})).await;
+        let early = bring(&id, heard(60));
+        assert_eq!(ws.meeting_err("coach", early).await, -32602, "not over yet");
+        let over = ws.meeting("end", json!({"id": id})).await;
+        assert_eq!(
+            over["coach"],
+            json!({"view": null}),
+            "expected, not there yet"
+        );
+        let v = ws.meeting("coach", bring(&id, heard(60 + i))).await;
+        assert_eq!(v["coach"]["view"]["facts"][0]["level"], Value::Null, "{v}");
+        assert_eq!(v["coach"]["view"]["facts"][0]["n"], i);
+        assert_eq!(
+            ws.meeting_err("coach", bring(&id, heard(1))).await,
+            -32602,
+            "once"
+        );
+    }
+    // Then the next is next to them.
+    let id = m["id"].clone();
+    ws.meeting("start", json!({"id": id})).await;
+    ws.meeting("end", json!({"id": id})).await;
+    assert_eq!(
+        ws.meeting_err("coach", json!({"id": id, "words": -1}))
+            .await,
+        -32602
+    );
+    let v = ws.meeting("coach", bring(&id, heard(20))).await;
+    assert_eq!(
+        (
+            &v["coach"]["view"]["facts"][0]["level"],
+            &v["coach"]["view"]["good"]
+        ),
+        (&json!("up"), &json!("fillers")),
+        "{v}"
+    );
+    let mut got = stub.got.lock().await;
+    assert!(got.try_recv().is_err(), "nobody was asked");
+    drop(got);
+    drop(ws);
+
+    // A real one: with the switch but no yes nobody is asked; with it, once.
+    let mut ws = gw.ws(&gw.cookie("laptop")).await;
+    for told in [Value::Null, json!("yes")] {
+        let id = ws.meeting("save", new("real")).await["id"].clone();
+        let mut set = json!({"id": id, "aids": ["um", "content"]});
+        if told == "yes" {
+            set["told"] = told.clone();
+        }
+        ws.meeting("set", set).await;
+        ws.meeting("start", json!({"id": id})).await;
+        ws.meeting("end", json!({"id": id})).await;
+        let v = ws.meeting("coach", bring(&id, heard(60))).await["coach"]["view"].clone();
+        if told == "yes" {
+            assert_eq!(
+                (&v["results"], &v["missing"]),
+                (&json!(1), &json!(3)),
+                "{v}"
+            );
+            let (_, _, body) = stub.next().await;
+            assert!(String::from_utf8_lossy(&body).contains("SECRET"));
+        } else {
+            assert_eq!(v["results"], Value::Null, "{v}");
+        }
+        assert_eq!(
+            ws.meeting("get", json!({"id": id})).await["coach"]["view"],
+            v
+        );
+    }
+    // With the coach off there is nothing to bring.
+    let id = real["id"].clone();
+    ws.meeting("start", json!({"id": id})).await;
+    let over = ws.meeting("end", json!({"id": id})).await;
+    assert!(over["coach"].is_null());
+    assert_eq!(ws.meeting_err("coach", bring(&id, heard(1))).await, -32602);
+    let mut got = stub.got.lock().await;
+    assert!(got.try_recv().is_err(), "asked once");
+    drop(got);
+    // The words are in no file.
+    for file in ["state.db", "state.db-wal"] {
+        let bytes = std::fs::read(gw.home.join(file)).unwrap_or_default();
+        assert!(!bytes.windows(6).any(|w| w == b"SECRET"), "{file}");
+    }
     gw.shutdown().await;
 }
 

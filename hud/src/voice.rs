@@ -1,10 +1,13 @@
-//! How long the owner has talked without a break (docs/hud.md): the HUD says so after two minutes.
-//! Only while the live meeting's own switch is on, and only with earphones, since over speakers the
-//! other side would count too. `macos/mic.swift` turns each tenth of a second of sound into its level;
-//! here a level becomes "talking" or not, and nothing of either is kept, written or sent. The page
-//! hears only that it listens, why it does not, and that two minutes have passed.
+//! The owner's voice (docs/hud.md): how long they have talked without a break, whether they are heard
+//! at all, and for the coach their "um"s. Only while a switch of the live meeting asks for it, and only
+//! with earphones, since over speakers the other side would count too; a practice alone needs none.
+//! `macos/mic.swift` turns each tenth of a second of sound into its level, which becomes "talking" or
+//! not here; the sound itself comes along only for the coach's words, and goes to `speech.rs` in this
+//! program. Nothing is written or sent: the page hears that it listens, why it does not, a note such
+//! as "too quiet", and at the end the numbers.
 
-use crate::{lock, send, State, HUD};
+use crate::speech::{self, Facts};
+use crate::{lock, send, Coach, State, HUD};
 use serde_json::json;
 use std::collections::VecDeque;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
@@ -66,8 +69,76 @@ impl Talk {
     }
 }
 
-/// Where the levels go while it listens. `None`: nobody listens, and a late one is dropped.
-static HEARD: Mutex<Option<Sender<(f32, f32)>>> = Mutex::new(None);
+/// Speech quieter than this is hard to hear on the other side; than `SILENT`, there is no microphone.
+const LOW: f32 = -44.0;
+const SILENT: f32 = -90.0;
+/// So much speech in a row that is too quiet is said, and then not again for so long.
+const LOW_FOR: f32 = 3.0;
+const AGAIN: f32 = 60.0;
+/// Nothing at all for so long: muted at the microphone, or not the one that is worn.
+const SILENT_FOR: f32 = 15.0;
+
+/// Whether the owner can be heard.
+#[derive(Default)]
+pub struct Loud {
+    room: VecDeque<f32>,
+    second: f32,
+    /// Seconds of speech just now, and the sum of its levels times their length.
+    talk: f32,
+    sum: f32,
+    since: Option<f32>,
+    silent: f32,
+    said: bool,
+}
+
+impl Loud {
+    /// One stretch of sound; what is to be said about it: `quiet` or `nothing`.
+    pub fn hear(&mut self, level: f32, secs: f32) -> Option<&'static str> {
+        if let Some(t) = self.since.as_mut() {
+            *t += secs;
+        }
+        if level <= SILENT {
+            self.silent += secs;
+            let now = self.silent >= SILENT_FOR && !self.said;
+            self.said |= now; // once a call: some microphones send nothing between words
+            return now.then_some("nothing");
+        }
+        self.silent = 0.0;
+        if self.room.is_empty() || self.second >= 1.0 {
+            self.room.push_back(level);
+            self.second = 0.0;
+            if self.room.len() > ROOM {
+                self.room.pop_front();
+            }
+        }
+        self.second += secs;
+        if let Some(now) = self.room.back_mut() {
+            *now = now.min(level);
+        }
+        let room = self.room.iter().copied().fold(0.0, f32::min);
+        if level <= room + ABOVE {
+            return None; // a gap between words, or nobody talks
+        }
+        self.talk += secs;
+        self.sum += level * secs;
+        if self.talk < LOW_FOR {
+            return None;
+        }
+        let low = self.sum / self.talk < LOW;
+        (self.talk, self.sum) = (0.0, 0.0);
+        let now = low && self.since.is_none_or(|t| t >= AGAIN);
+        if now {
+            self.since = Some(0.0);
+        }
+        now.then_some("quiet")
+    }
+}
+
+/// A tenth of a second of the microphone: its level, its length, and for the coach its sound.
+type Sound = (f32, f32, Vec<f32>);
+
+/// Where the sound goes while it listens. `None`: nobody listens, and what is late is dropped.
+static HEARD: Mutex<Option<Sender<Sound>>> = Mutex::new(None);
 
 #[cfg(target_os = "macos")]
 mod platform {
@@ -77,23 +148,30 @@ mod platform {
         fn zephyr_mic_allowed() -> i32;
         fn zephyr_mic_ask();
         fn zephyr_mic_earphones() -> i32;
-        fn zephyr_mic_start(heard: extern "C" fn(f32, f32)) -> i32;
+        fn zephyr_mic_start(words: i32, heard: extern "C" fn(f32, f32, *const f32, isize)) -> i32;
         fn zephyr_mic_stop();
         #[cfg(test)]
         pub fn zephyr_mic_level(samples: *const f32, count: usize) -> f32;
     }
 
-    extern "C" fn heard(level: f32, secs: f32) {
+    extern "C" fn heard(level: f32, secs: f32, sound: *const f32, count: isize) {
         if let Some(to) = lock(&HEARD).as_ref() {
-            let _ = to.send((level, secs));
+            let sound = match usize::try_from(count) {
+                // SAFETY: Swift's own buffer of `count` samples, there until this returns.
+                Ok(n) if n > 0 && !sound.is_null() => {
+                    unsafe { std::slice::from_raw_parts(sound, n) }.to_vec()
+                }
+                _ => vec![],
+            };
+            let _ = to.send((level, secs, sound));
         }
     }
 
     /// Why it cannot listen now, as the page calls it; `ask` while macOS waits for the owner.
-    pub fn stopped_by() -> Option<&'static str> {
+    pub fn stopped_by(alone: bool) -> Option<&'static str> {
         // SAFETY: these take nothing and return a number.
         match unsafe { zephyr_mic_allowed() } {
-            0 if unsafe { zephyr_mic_earphones() } == 1 => None,
+            0 if alone || unsafe { zephyr_mic_earphones() } == 1 => None,
             0 => Some("speakers"),
             2 => Some("ask"),
             _ => Some("denied"),
@@ -105,9 +183,9 @@ mod platform {
         unsafe { zephyr_mic_ask() }
     }
 
-    pub fn start() -> bool {
+    pub fn start(words: bool) -> bool {
         // SAFETY: `heard` is a plain function that lives as long as the program.
-        unsafe { zephyr_mic_start(heard) == 0 }
+        unsafe { zephyr_mic_start(words.into(), heard) == 0 }
     }
 
     pub fn stop() {
@@ -119,11 +197,11 @@ mod platform {
 /// Only a Mac listens; elsewhere the HUD is only developed.
 #[cfg(not(target_os = "macos"))]
 mod platform {
-    pub fn stopped_by() -> Option<&'static str> {
+    pub fn stopped_by(_: bool) -> Option<&'static str> {
         Some("none")
     }
     pub fn ask() {}
-    pub fn start() -> bool {
+    pub fn start(_: bool) -> bool {
         false
     }
     pub fn stop() {}
@@ -141,12 +219,43 @@ pub fn listen(app: &AppHandle, on: bool) {
 /// One thread at a time has the microphone.
 static ONE: Mutex<()> = Mutex::new(());
 
+/// The coach's words, read on a thread of their own: a reading takes longer than a tenth of a second.
+struct Reading {
+    sound: Sender<Vec<f32>>,
+    done: std::thread::JoinHandle<Option<Facts>>,
+}
+
+/// Starts reading, if the model is on this Mac.
+fn read(app: &AppHandle, coach: &Coach) -> Option<Reading> {
+    let (dir, model) = speech::ready(app)?;
+    let (sound, from) = channel::<Vec<f32>>();
+    let (app, coach) = (app.clone(), coach.clone());
+    let done = std::thread::spawn(move || {
+        let mut ear = speech::Ear::new(&dir, model, coach.um, coach.texts, coach.names)?;
+        while let Ok(mut sound) = from.recv() {
+            // What came while it was reading, all at once.
+            while let Ok(more) = from.try_recv() {
+                sound.extend(more);
+            }
+            if ear.hear(&sound) {
+                send(&app, HUD, "zephyr:voice", &json!({"note": "um"}));
+            }
+        }
+        Some(ear.done())
+    });
+    Some(Reading { sound, done })
+}
+
 fn follow(app: &AppHandle) {
     let _one = lock(&ONE);
     let wanted = || *lock(&app.state::<State>().mic);
+    let coach = || lock(&app.state::<State>().coach).clone();
     let tell = |what: serde_json::Value| send(app, HUD, "zephyr:voice", &what);
     let mut talk = Talk::default();
-    let mut from: Option<Receiver<(f32, f32)>> = None;
+    let mut loud = Loud::default();
+    let mut reading: Option<Reading> = None;
+    let mut missed = false;
+    let mut from: Option<Receiver<Sound>> = None;
     let mut asked = false;
     let mut told: Option<&str> = None;
     let mut looked: Option<Instant> = None;
@@ -154,7 +263,23 @@ fn follow(app: &AppHandle) {
         // Earphones go in and out, and the owner may answer macOS late: looked at every 2 seconds.
         if looked.is_none_or(|at| at.elapsed() >= Duration::from_secs(2)) {
             looked = Some(Instant::now());
-            let mut why = platform::stopped_by();
+            let coach = coach();
+            // Turned off in the call: what was read so far is dropped unseen.
+            if !coach.words {
+                if reading.take().is_some() {
+                    hush();
+                    from = None;
+                }
+            } else if reading.is_none() && !missed {
+                reading = read(app, &coach);
+                missed = reading.is_none();
+                if missed {
+                    tell(json!({"why": "model"}));
+                }
+                hush();
+                from = None;
+            }
+            let mut why = platform::stopped_by(coach.alone);
             if why == Some("ask") && !asked {
                 asked = true;
                 platform::ask();
@@ -162,9 +287,10 @@ fn follow(app: &AppHandle) {
             if why.is_none() && from.is_none() {
                 let (to, new) = channel();
                 *lock(&HEARD) = Some(to);
-                if platform::start() {
+                if platform::start(reading.is_some()) {
                     from = Some(new);
                     talk = Talk::default();
+                    loud = Loud::default();
                     told = None;
                     tell(json!({"on": true}));
                 } else {
@@ -184,9 +310,15 @@ fn follow(app: &AppHandle) {
             .as_ref()
             .map(|f| f.recv_timeout(Duration::from_secs(3)))
         {
-            Some(Ok((level, secs))) => {
+            Some(Ok((level, secs, sound))) => {
                 if talk.hear(level, secs) {
                     tell(json!({"long": true}));
+                }
+                if let Some(note) = loud.hear(level, secs) {
+                    tell(json!({"note": note}));
+                }
+                if let Some(r) = reading.as_ref().filter(|_| !sound.is_empty()) {
+                    let _ = r.sound.send(sound);
                 }
             }
             // Another microphone was chosen and the engine went quiet: started again.
@@ -200,6 +332,13 @@ fn follow(app: &AppHandle) {
     }
     hush();
     tell(json!({"on": false}));
+    // The call is over: the last words are read, and the numbers go to the page.
+    if let Some(Reading { sound, done }) = reading {
+        drop(sound);
+        if let Ok(Some(facts)) = done.join() {
+            tell(json!({"facts": facts}));
+        }
+    }
 }
 
 fn hush() {
@@ -260,6 +399,29 @@ mod tests {
         }
     }
 
+    #[test]
+    fn too_quiet_and_nothing_at_all_are_said() {
+        let mut l = Loud::default();
+        // Words at `level` with gaps, over a quiet room.
+        let speak = |l: &mut Loud, level: f32, secs: f32| -> Vec<&str> {
+            (0..(secs * 10.0) as usize)
+                .filter_map(|i| l.hear(if i % 8 == 7 { -75.0 } else { level }, 0.1))
+                .collect()
+        };
+        assert!(speak(&mut l, -28.0, 60.0).is_empty());
+        assert_eq!(speak(&mut l, -52.0, 40.0), ["quiet"], "once a minute");
+        assert_eq!(speak(&mut l, -52.0, 40.0), ["quiet"]);
+        // The room alone is nobody.
+        let silence = |l: &mut Loud, level: f32, secs: f32| -> Vec<&str> {
+            (0..(secs * 10.0) as usize)
+                .filter_map(|_| l.hear(level, 0.1))
+                .collect()
+        };
+        assert!(silence(&mut l, -70.0, 300.0).is_empty());
+        assert!(silence(&mut l, -100.0, 14.0).is_empty());
+        assert_eq!(silence(&mut l, -100.0, 600.0), ["nothing"], "once a call");
+    }
+
     /// The Swift code links and measures; the microphone itself needs the owner's Mac.
     #[cfg(target_os = "macos")]
     #[test]
@@ -272,6 +434,9 @@ mod tests {
         assert!(level(1.0).abs() < 0.1);
         assert!((level(0.1) + 20.0).abs() < 0.1);
         assert!(level(0.0) <= -99.0);
-        assert!(platform::stopped_by().is_some(), "nobody allowed it here");
+        assert!(
+            platform::stopped_by(true).is_some(),
+            "nobody allowed it here"
+        );
     }
 }

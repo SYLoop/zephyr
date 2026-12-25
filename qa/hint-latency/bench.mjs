@@ -37,7 +37,7 @@ function moments() {
   const out = [];
   for (const f of fs.readdirSync(SCEN).filter((f) => f.endsWith(".json")).sort()) {
     const s = JSON.parse(fs.readFileSync(path.join(SCEN, f), "utf8"));
-    const ai = s.kind === "chat" || s.aids.some((a) => ["pick", "hints", "plan"].includes(a));
+    const ai = s.kind === "chat" || s.aids.some((a) => ["pick", "hints", "content", "plan"].includes(a));
     if (!ai) continue;
     const cards = s.prep.cards;
     let cur = 0, start = 0, heard = "";

@@ -19,10 +19,11 @@ fn run(program: &str, args: &[&str]) -> String {
 }
 
 /// Compiles macos/enclave.swift (the Secure Enclave key, which only CryptoKit offers without an
-/// entitlement) and macos/mic.swift (how loud the owner is) into a static library for the target's architecture, and links it.
+/// entitlement), macos/mic.swift (the microphone) and macos/face.swift (the camera) into a static library for the target's architecture, and links it.
 fn enclave() {
     println!("cargo:rerun-if-changed=macos/enclave.swift");
     println!("cargo:rerun-if-changed=macos/mic.swift");
+    println!("cargo:rerun-if-changed=macos/face.swift");
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
     let arch = match std::env::var("CARGO_CFG_TARGET_ARCH").unwrap().as_str() {
         "aarch64" => "arm64",
@@ -48,6 +49,7 @@ fn enclave() {
         library,
         "macos/enclave.swift",
         "macos/mic.swift",
+        "macos/face.swift",
     ];
     run(&swiftc, &args);
     // The Swift runtime is macOS's own; the toolchain's folder has its compatibility shims.
@@ -63,10 +65,13 @@ fn enclave() {
     for framework in [
         "AVFoundation",
         "CoreAudio",
+        "CoreMedia",
+        "CoreVideo",
         "CryptoKit",
         "Foundation",
         "LocalAuthentication",
         "Security",
+        "Vision",
     ] {
         println!("cargo:rustc-link-lib=framework={framework}");
     }

@@ -19,6 +19,7 @@ pub mod catalog;
 pub mod channel;
 pub mod chat;
 pub mod checkpoint;
+pub mod coach;
 pub mod config;
 pub mod desktop;
 pub mod discord;

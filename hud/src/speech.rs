@@ -8,7 +8,15 @@
 //! about every second, so that an "um" is noticed within two; after the pause it is read once more,
 //! and that reading counts.
 
+use crate::{lock, send, APP};
 use serde::Serialize;
+use serde_json::json;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Mutex;
+use std::time::Duration;
+use tauri::{AppHandle, Manager};
 
 /// A second of sound has this many samples.
 pub const RATE: usize = 16_000;
@@ -229,8 +237,159 @@ impl Model {
     }
 }
 
+/// The folder the models are kept in.
+fn folder(app: &AppHandle) -> Option<PathBuf> {
+    Some(app.path().app_local_data_dir().ok()?.join("speech"))
+}
+
+/// The one model the owner has (`speech_model` in hud.json; v3 unless it says v2).
+fn chosen(app: &AppHandle) -> Model {
+    Model::named(crate::load_config(app).speech_model.as_deref())
+}
+
+/// Whether both are whole: a model's folder is there only once all of it is (`fetch`).
+fn there(dir: &Path, model: Model) -> bool {
+    dir.join(model.name).join("tokens.txt").is_file() && dir.join(SILERO.name).is_file()
+}
+
+/// Where the models are, if they are there.
+pub fn ready(app: &AppHandle) -> Option<(PathBuf, Model)> {
+    let (dir, model) = (folder(app)?, chosen(app));
+    (cfg!(target_os = "macos") && there(&dir, model)).then_some((dir, model))
+}
+
+/// What the web app's window says about the model: `ready`, `missing`, `loading` with how much of it
+/// is there, or `failed`.
+static STATE: Mutex<(&str, u64)> = Mutex::new(("", 0));
+
+/// Tells the web app's window about the model, as its page loads and as this changes.
+pub fn tell(app: &AppHandle) {
+    let model = chosen(app);
+    let (mut state, percent) = *lock(&STATE);
+    if state.is_empty() {
+        state = match ready(app) {
+            Some(_) => "ready",
+            None => "missing",
+        };
+    }
+    let mb = (model.size + SILERO.size) / 1_000_000;
+    let what = json!({"state": state, "percent": percent, "mb": mb});
+    send(app, APP, "zephyr:speech", &what);
+}
+
+/// The owner pressed the button for it: the model comes from its makers' page on GitHub, once.
+pub fn get(app: &AppHandle) {
+    let Some(dir) = folder(app).filter(|_| lock(&STATE).0 != "loading") else {
+        return;
+    };
+    let (app, model) = (app.clone(), chosen(app));
+    let say = move |state, percent| {
+        *lock(&STATE) = (state, percent);
+        tell(&app);
+    };
+    say("loading", 0);
+    std::thread::spawn(move || {
+        let done = fetch(&dir, SILERO, &|_| ()).and_then(|()| {
+            fetch(&dir, model, &|bytes| {
+                say("loading", (bytes * 100 / model.size).min(99))
+            })
+        });
+        if let Err(why) = &done {
+            eprintln!("zephyr hud: the speech model did not come: {why}");
+        }
+        say(if done.is_ok() { "ready" } else { "failed" }, 0);
+    });
+}
+
+/// Downloads a model into `dir`, looks at its digest and only then puts it in its place. macOS's own
+/// curl and tar do the work: an interrupted download goes on where it was.
+pub fn fetch(dir: &Path, model: Model, heard: &dyn Fn(u64)) -> Result<(), String> {
+    let place = dir.join(model.name);
+    if place.exists() {
+        return Ok(());
+    }
+    let bad = |e: std::io::Error| e.to_string();
+    std::fs::create_dir_all(dir).map_err(bad)?;
+    let part = dir.join(format!("{}.part", model.file()));
+    let mut curl = Command::new("/usr/bin/curl")
+        .args([
+            "-fsSL", "--retry", "5", "--proto", "=https", "-C", "-", "-o",
+        ])
+        .arg(&part)
+        .arg(model.url())
+        .spawn()
+        .map_err(bad)?;
+    let done = loop {
+        if let Some(done) = curl.try_wait().map_err(bad)? {
+            break done;
+        }
+        std::thread::sleep(Duration::from_millis(700));
+        heard(part.metadata().map_or(0, |m| m.len()));
+    };
+    if !done.success() {
+        return Err(format!("curl: {done}"));
+    }
+    if digest(&part).map_err(bad)? != model.sha256 {
+        let _ = std::fs::remove_file(&part);
+        return Err("it is not the file it should be".into());
+    }
+    if model.file() == model.name {
+        return std::fs::rename(&part, &place).map_err(bad);
+    }
+    let open = dir.join("opening");
+    if open.exists() {
+        std::fs::remove_dir_all(&open).map_err(bad)?;
+    }
+    std::fs::create_dir(&open).map_err(bad)?;
+    let done = Command::new("/usr/bin/tar")
+        .arg("-xjf")
+        .arg(&part)
+        .arg("-C")
+        .arg(&open)
+        .status()
+        .map_err(bad)?;
+    if !done.success() {
+        return Err(format!("tar: {done}"));
+    }
+    std::fs::rename(open.join(model.name), &place).map_err(bad)?;
+    let _ = std::fs::remove_dir_all(&open);
+    let _ = std::fs::remove_file(&part);
+    Ok(())
+}
+
+fn digest(file: &Path) -> std::io::Result<String> {
+    let mut from = std::fs::File::open(file)?;
+    let mut sum = ring::digest::Context::new(&ring::digest::SHA256);
+    let mut some = vec![0; 1 << 20];
+    loop {
+        match from.read(&mut some)? {
+            0 => break,
+            n => sum.update(&some[..n]),
+        }
+    }
+    Ok(data_encoding::HEXLOWER.encode(sum.finish().as_ref()))
+}
+
 #[cfg(target_os = "macos")]
 pub use engine::Ear;
+
+/// Elsewhere the HUD is only developed: nobody reads.
+#[cfg(not(target_os = "macos"))]
+pub struct Ear;
+
+#[cfg(not(target_os = "macos"))]
+impl Ear {
+    pub fn new(_: &Path, _: Model, _: bool, texts: bool, names: Vec<String>) -> Option<Self> {
+        Session::new(texts, names).done(); // what the Mac's would do with them
+        None
+    }
+    pub fn hear(&mut self, _: &[f32]) -> bool {
+        false
+    }
+    pub fn done(self) -> Facts {
+        Facts::default()
+    }
+}
 
 #[cfg(target_os = "macos")]
 mod engine {
@@ -421,6 +580,38 @@ mod tests {
         assert_eq!(fixed("a grand finale"), "a grand finale");
     }
 
+    #[test]
+    fn a_file_that_is_another_is_not_used() {
+        let dir = std::env::temp_dir().join(format!("zephyr-digest-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("abc");
+        std::fs::write(&file, "abc").unwrap();
+        assert_eq!(
+            digest(&file).unwrap(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert!(!there(&dir, V3), "a half of it is none");
+        std::fs::write(dir.join(SILERO.name), "").unwrap();
+        std::fs::create_dir(dir.join(V3.name)).unwrap();
+        assert!(!there(&dir, V3));
+        std::fs::write(dir.join(V3.name).join("tokens.txt"), "").unwrap();
+        assert!(there(&dir, V3) && !there(&dir, V2));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!((Model::named(None), Model::named(Some("v2"))), (V3, V2));
+        assert!(V3.url().ends_with("-v3-int8.tar.bz2") && SILERO.url().ends_with("int8.onnx"));
+    }
+
+    /// All three come as the app fetches them, into `ZEPHYR_SPEECH`; the next test reads with them.
+    #[test]
+    #[ignore = "downloads a gigabyte: hud.yml does"]
+    fn models_come() {
+        let dir = PathBuf::from(std::env::var("ZEPHYR_SPEECH").expect("ZEPHYR_SPEECH"));
+        for model in [SILERO, V3, V2] {
+            fetch(&dir, model, &|_| ()).unwrap();
+        }
+        assert!(there(&dir, V3) && there(&dir, V2));
+    }
+
     /// The real model on this Mac: `ZEPHYR_SPEECH` is a folder with both models. What it reads is
     /// macOS's own voice (`say`), so it says how fast it is and whether an "um" is heard, not how
     /// well it understands the owner.
@@ -485,9 +676,7 @@ mod tests {
             .args(["-o", "rss=", "-p", &pid])
             .output()
             .unwrap();
-        let kb = String::from_utf8_lossy(&out.stdout)
-            .trim()
-            .parse::<u64>();
+        let kb = String::from_utf8_lossy(&out.stdout).trim().parse::<u64>();
         kb.unwrap_or(0) / 1024
     }
 }

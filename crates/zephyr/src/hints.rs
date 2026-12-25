@@ -27,6 +27,8 @@ const LADDER_WAIT: Duration = Duration::from_secs(20);
 /// The longest line two or three of the HUD's lines hold, and an example answer.
 const LINE_MAX: usize = 90;
 const ANSWER_MAX: usize = 220;
+/// The parts of a story, as `Ask::Answers` names the one left out.
+const MISSING: &[&str] = &["Situation", "Task", "Action", "Result", "Takeaway", "None"];
 /// Said when the vault has no `hints` service; the HUD's page knows it by these words.
 pub const UNSET: &str = "hints from a model are not set up";
 
@@ -45,6 +47,8 @@ pub enum Ask {
         question: String,
         cards: Vec<(usize, String)>,
     },
+    /// Whether each answer of an interview that is over said how it ended, and what it left out.
+    Answers { answers: Vec<String> },
     /// What a pasted error means.
     Error { text: String, en: bool },
 }
@@ -66,6 +70,14 @@ const PICK: &str = "Someone in a job interview typed a few words of the question
     Below are their own stories, one a line, each with its number. Reply with `first`: the number \
     of the story that answers the question best, and `second`: the next best. Use -1 where no \
     story answers it.";
+
+const ANSWERS: &str = "Below are answers someone gave in a job interview, one an <answer> tag, \
+    written down by a machine that mishears some words. For each, in the same order, reply with \
+    `result`: whether it said how things ended, such as an outcome, a number or what changed; and \
+    `missing`: the one part of the story that is not there and should be, of Situation, Task, \
+    Action, Result and Takeaway, or None. An answer that is not a story, such as why they want \
+    the job, misses None and has a result when it answers something. Judge only what was said, \
+    never the person, their English or how they feel.";
 
 const LADDER: &str = "You help someone practise a coding test with a problem of their own, given \
     as its requirement lines. Reply in {lang}; code is Python. Fill in five steps of help, each \
@@ -124,6 +136,19 @@ impl Ask {
                 ),
                 object(json!({"first": {"type": "integer"}, "second": {"type": "integer"}})),
                 100,
+            ),
+            Ask::Answers { answers } => (
+                ANSWERS,
+                true,
+                (answers.iter())
+                    .map(|a| format!("<answer>{a}</answer>"))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                object(json!({"answers": list(object(json!({
+                    "result": {"type": "boolean"},
+                    "missing": {"type": "string", "enum": MISSING},
+                })))})),
+                1000,
             ),
             Ask::Syntax { step } => (SYNTAX, true, format!("<step>{step}</step>"), line, 200),
             Ask::Error { text, en } => (ERROR, *en, format!("<error>{text}</error>"), line, 300),
@@ -185,6 +210,19 @@ impl Ask {
                 let second = there(&v["second"]).filter(|n| first.is_some_and(|f| f != *n));
                 let picks: Vec<usize> = [first, second].into_iter().flatten().collect();
                 Ok(json!({"ai": true, "picks": picks}))
+            }
+            // Numbers alone: how many said a result, and the part left out most often.
+            Ask::Answers { answers } => {
+                let all = v["answers"].as_array().ok_or(BAD)?;
+                if all.is_empty() || all.len() > answers.len() {
+                    return Err(BAD);
+                }
+                let results = all.iter().filter(|a| a["result"] == true).count();
+                let times = |part: &str| all.iter().filter(|a| a["missing"] == part).count();
+                let missing = (0..MISSING.len() - 1)
+                    .filter(|&i| times(MISSING[i]) > 0)
+                    .max_by_key(|&i| (times(MISSING[i]), i));
+                Ok(json!({"answers": all.len(), "results": results, "missing": missing}))
             }
             Ask::Syntax { .. } | Ask::Error { .. } => Ok(json!(bold(&v, LINE_MAX)?)),
             Ask::Ladder { lines, .. } => {
@@ -295,6 +333,7 @@ pub async fn answer(cfg: &Config, ask: &Ask) -> Result<Value, &'static str> {
         Ask::Syntax { .. } => "syntax",
         Ask::Error { .. } => "error",
         Ask::Pick { .. } => "pick",
+        Ask::Answers { .. } => "answers",
     };
     // Which kind, how long and whether; never what.
     let how = got.as_ref().err().copied().unwrap_or("ok");
@@ -308,7 +347,7 @@ pub async fn answer(cfg: &Config, ask: &Ask) -> Result<Value, &'static str> {
 /// The answer's text. Each status has its own reason, none the provider's words.
 async fn send(cfg: &Config, key: &str, ask: &Ask) -> Result<String, &'static str> {
     let wait = match ask {
-        Ask::Ladder { .. } => LADDER_WAIT,
+        Ask::Ladder { .. } | Ask::Answers { .. } => LADDER_WAIT,
         _ => LINE_WAIT,
     };
     let http = reqwest::Client::builder()
