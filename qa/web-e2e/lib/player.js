@@ -271,8 +271,9 @@ async function wrapUp(page, s, fail) {
     await click(page, "save");
   }
   await page.locator(k("new-chat")).waitFor({ timeout: 10000 });
-  const row = squash(await page.locator("#meeting .page").innerText());
-  if (s.kind === "chat" ? !/thank-you needs an email address/.test(row) : !/Finished/.test(row)) await fail("the list does not say what is left: " + row.slice(0, 200));
+  // The list as it is read again.
+  const want = s.kind === "chat" ? "thank-you needs an email address" : "Finished";
+  await page.locator("#meeting .item", { hasText: want }).first().waitFor({ timeout: 5000 }).catch(() => fail(`the list does not say "${want}"`));
 }
 
 // ---- every window, light and dark ----

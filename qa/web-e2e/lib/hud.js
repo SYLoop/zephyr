@@ -593,7 +593,7 @@ async function hudPass(browser, server, out) {
   const openPast = async (id) => {
     await past.goto(server.origin + "/#meeting/" + id);
     await past.reload();
-    await past.locator("#meeting .page").waitFor();
+    await past.locator('#meeting [data-k="later"]').waitFor();
   };
   const key = (k) => past.locator(`#meeting [data-k="${k}"]`);
   const chat = await rpc("save", { title: "After", kind: "chat", person: "Dana Kim", cards: DANA });

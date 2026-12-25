@@ -740,7 +740,7 @@ window.ZephyrMeetings = (shell) => {
     hud.take(m);
     hud.render();
     meet.paint();
-    return h("div", { class: "zp" }, top, said, h("div", { class: "sp" }), buttons, h("div", { class: "under" }, only ? null : h("details", { class: "more", open: meet.opened === "tools", ontoggle: (e) => { meet.opened = e.target.open ? "tools" : null; } }, h("summary", { k: "more-tools" }, "Type something"), h("div", { class: "in" }, tools.slice(0, 4))), only ? tools[4] : null, end));
+    return h("div", { class: "zp" }, top, said, h("div", { class: "sp" }), buttons, h("div", { class: "under" }, only || !tools.slice(0, 4).some(Boolean) ? null : h("details", { class: "more", open: meet.opened === "tools", ontoggle: (e) => { meet.opened = e.target.open ? "tools" : null; } }, h("summary", { k: "more-tools" }, "Type something"), h("div", { class: "in" }, tools.slice(0, 4))), tools[4], end));
   }
 
   // The meeting on screen is read again every few seconds: the HUD may have moved or ended it. Not
@@ -1001,7 +1001,7 @@ window.ZephyrMeetings = (shell) => {
   return {
     // The screen was opened.
     show() {
-      load();
+      if (!meet.want) load(); // else the one the address names is on its way
     },
     // Another screen was opened.
     hidden() {

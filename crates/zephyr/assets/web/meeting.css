@@ -109,7 +109,8 @@
 .zp .buttons-big > button { border-radius: 18px; font-size: 22px; font-weight: 700; }
 .zp .one { min-height: 92px; background: #fff; color: #111; }
 .zp .two { min-height: 64px; font-size: 19px; }
-.zp .buttons-big .row button { flex: 1; min-height: 52px; border-radius: 14px; }
+.zp .buttons-big .row { flex-wrap: nowrap; }
+.zp .buttons-big .row button { flex: 1; padding: 0 6px; white-space: nowrap; min-height: 52px; border-radius: 14px; }
 .zp .under { display: flex; flex-direction: column; gap: 10px; }
 
 @media (max-width: 700px) { .zw .page { padding: 20px 16px 32px; } .zw .foot button { padding: 0 15px; } }

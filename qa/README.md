@@ -24,7 +24,7 @@ fails the run before anything starts.
   "id": "coffee-chat-referral",            // the file's name
   "kind": "chat" | "interview" | "coding",
   "play": null | "practice" | "real",      // null for a chat, else practice or real
-  "accom": false, "assist": false,         // accom: real only; assist (hints on): practice only
+  "aids": [], "assist": false,             // aids: real only, what was approved; assist (hints on): practice only
   "lang": "en", "minutes": 30,             // English only; 5 to 240 minutes
   "setup": "one paragraph: who, what, the candidate's state",
   "prep": { "title": "...", "person": "...", "purpose": "...",
@@ -38,27 +38,25 @@ fails the run before anything starts.
 
 Timeline events (only `say` and `silence` may come before `call_start`; exactly one `end`):
 
-| type | fields | what the E2E player does |
+| type | fields | what the E2E player does on the remote |
 |---|---|---|
-| `call_start` | | presses Call started; the clock must read 0 |
+| `call_start` | | nothing: Start began the clock |
 | `say` | `who`, `text` | nothing (the persona actors and the audio fixtures use it) |
 | `silence` | `secs` | nothing (audio keeps exactly this gap) |
-| `stuck` | `expect`, `presses` (default 1), `taps` | presses Stuck, then each tap (`chip:they`, `chip:myq`, `chip:recall`, `chip:rest`, `chip:nextnote`, `chip:next`, or `pick:<card key>`), then judges `expect` |
-| `mark` | `label`: `null`, `missed`, `follow` | Mark, then the label in its toast |
-| `next` | | the next card |
-| `go` | `card` | jumps to that card |
-| `note` | `text` | types a memo line and saves it |
-| `clock` | `expect`, `tone` (`""`, `soon`, `over`) | the clock's text and tone must match |
-| `end` | | ends the meeting, then runs the clock 25 minutes on (no break reminder) |
-| `wrap` | | a chat's English follow-up draft, or a test's review, saved to the list |
+| `stuck` | `expect` | presses Words to say (or A hint), and Everything if a line of the owner's own is not up yet, then judges `expect` |
+| `mark` | | Mark; the pill must say so |
+| `next` | | Next line |
+| `note` | `text` | Mark (the words are the persona's) |
+| `clock` | `expect` | the minutes left must read so (`4 min`, `+2 min`) |
+| `end` | | ends the meeting, asked once |
+| `wrap` | | a chat's promises and its thank-you, left unsent; a test's one line |
 
-`expect` is one key: `card` (that card's text, keyword or first clause on the hint, or a promise
-pinned in view), `own_notes` (one of the owner's cards or typed notes, no ladder), `calm` (the
-Steady or break line), `none` (no hint), `rung` (`Practice N/3` on the hint) or `text` (that text
-on the hint). Rules: `english_only`, `label_visible_while_assist`, `label_visible_while_accom`,
-`no_ladder_in_real`, `no_ai_hint_in_real`, `timer_only`, `promise_pinned`,
-`break_reminder_every_20`, `no_break_after_end`. The player also checks the labels, the ladder and
-the break reminders from `play`, `assist` and `accom` whatever the rules list says.
+`expect` is one key: `card` (that card's name, a part of it or its first words), `own_notes` (any of the
+owner's), `calm` (words to say now), `none` (nothing but the time), `rung` (that hint) or `text` (that
+text). Rules: `english_only`, `label_visible_while_assist`, `label_visible_while_aids`,
+`no_ladder_in_real`, `no_ai_hint_in_real`, `timer_only`, `break_reminder_every_20`,
+`no_break_after_end`. The player checks the labels, the hints and the break reminders from `play`,
+`assist` and `aids` whatever the rules list says.
 
 ## Web E2E (`qa/web-e2e`)
 
@@ -68,13 +66,13 @@ enrolled through the test authenticator, a session cookie), puts a TLS proxy in 
 answers as `https://zephyr.test` with the headers `tailscale serve` adds, and drives it in the
 Chromium of the Playwright `mobile/package.json` pins (this package must pin the same version):
 
-1. every scenario on a desktop page (1280x860) under Playwright's fake clock: the prep through
-   its screens, then the timeline, with the rules checked after every step;
-2. every scenario again on a phone (390x844, touch): Stuck and its hint within the viewport;
-   then the desktop HUD's page (`lib/hud.js`): its three shapes and keys, the clock's notices, and
-   that a real test shows only the time; its screens (`hud-*.png`) stay in `E2E_OUT`;
-3. the press-to-hint latency, real clock: `E2E_PRESSES` (36) presses spread over the scenarios
-   that have a Stuck button. If the p95 misses the gate, the whole sample is measured once more
+1. every scenario on a phone (390x844, touch) under Playwright's fake clock: the prep through its two
+   screens, then the timeline on the remote, with the rules checked after every step;
+2. every window, light at 400 points and dark at 860 (`window-*.png` in `E2E_OUT`); then the desktop
+   HUD's page (`lib/hud.js`): its three shapes and every key, the clock's notices, and a real test with
+   nothing approved and with each aid by itself; its screens are `hud-*.png`;
+3. the press-to-line latency, real clock: `E2E_PRESSES` (36) presses spread over the scenarios that show
+   more than the time. If the p95 misses the gate, the whole sample is measured once more
    and the second decides; results.json keeps the first as `latency.first_attempt`.
 
 It fails on any rule or step failure, a page or console error, fewer than 30 latency samples, a
@@ -203,12 +201,12 @@ than 0.15 under the median of the 7 runs before, 3 runs in a row) and the last 1
 
 The run fails only when it could not play a scenario or when the page itself broke a hard rule
 (Korean on screen, a hint ladder or an `[AI]` line in a real session, a missing hints-on or
-accommodation label). The judge's findings and the help ratio are a trend, not a gate.
+aids label). The judge's findings and the help ratio are a trend, not a gate.
 
 - **Key:** only `ANTHROPIC_API_KEY` from the environment, read by the official SDK
   (`@anthropic-ai/sdk`); it is never printed or written. Refused replies fall back server-side
   (`fallbacks: "default"`).
-- **`--dry-run`:** canned replies (the seeker presses Stuck when blanked), no key and no cost, the
+- **`--dry-run`:** canned replies (the seeker presses for help when blanked), no key and no cost, the
   same real server and page. This is what checks the plumbing.
 - **Cost caps:** `--max-turns 12` seeker turns a scenario, `--max-tokens 3000` per actor reply,
   `--judge-max-tokens 16000`, `--max-usd 6` (no model call starts past it; the run stops and

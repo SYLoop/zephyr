@@ -1,55 +1,65 @@
 # Desktop HUD (M1)
 
-What the meeting helper shows over a call or an editor on a Mac: nothing but the mode, where you are
-and the time, until a key asks for the next words. It is a Tauri app in `hud/` with two windows:
+What the meeting helper shows over a call or an editor on a Mac: the mode, where you are and the
+time left, until a key asks for the next words. It is a Tauri app in `hud/` with two windows:
 
 - **The HUD**: transparent, as wide as the screen, above the menu bar and a full-screen call, on
-  every Space. It shows the web app's `/hud.html` (`assets/web/hud.js`) and takes neither the focus
-  nor a click. The design is the owner's of 2026-12-24.
-- **Zephyr**: an ordinary window with the web app, to sign in, prepare, keep notes and wrap up. It
-  opens by itself when the HUD needs a sign-in and when a meeting ends, and from the tray menu.
+  every Space. It shows the web app's `/hud.html` (`assets/web/hud.js`) and takes no click, and the
+  keyboard only while you type a question. The design is the owner's of 2026-12-25.
+- **Zephyr**: an ordinary window with the web app (`meeting.js`), to sign in, prepare and wrap up. It
+  opens by itself when the HUD needs a sign-in and when a meeting ends, and from the menu.
 
 ## The three shapes
 
 | Shape | When | What |
 |---|---|---|
-| **Pill**, about 300 × 22 in the middle, right below the menu bar; at the very top over a full-screen call (split around a notch) | always, while a meeting is live | the mode, where you are, a bar of the time left |
-| **Two lines**, 380 wide right under the camera | a tap of Option+Shift+Space | the next thing to say, or one step of the code; a tap again goes on to the next |
-| **Card**, under the camera on a call, at the right edge over code | while Option+Shift+Space is held | where you are in the call or story; the requirements while reading, all the steps while writing |
+| **Pill**, 296 x 32 in the middle right below the menu bar, at the right edge in a coding test; at the very top over a full-screen call (split around a notch) | always, while a meeting is live | the mode, a cue for where you are, the minutes left as a number and a thin bar |
+| **Line**, 360 wide under the pill | a tap of Option+Shift+Space | the next thing to say in a few big words, the rest small under it; a tap again goes on |
+| **Card**, 360 wide, over code at the right edge | while Option+Shift+Space is held | the whole list: your lines, your stories and what each is good for, the requirements, your steps |
 
-A line nobody presses again goes dim after 20 seconds and folds into the pill after a minute; a tap
+A line nobody presses again goes dim after 20 seconds and folds into the pill after two minutes; a tap
 brings the same one back. Nothing moves, blinks or makes a sound. The HUD speaks English.
 
-**The keys**, all global (Tauri's plugin). The last three are taken only while a meeting is live, so
-your editor has them the rest of the time:
+**What is big.** Up to nine words show whole. Of a longer line the words before its first comma show big
+and the rest small, or the ones you tapped in **Choose other words**.
+
+**The keys**, all global (Tauri's plugin). All but the first and the last are taken only while a meeting
+is live, so your editor has them the rest of the time:
 
 | Key | Does |
 |---|---|
-| Option+Shift+Space | tap: the line, then the next one. Hold: the card, until you let go |
-| Option+Shift+/ | help, one step deeper each time. In a coding practice with hints on: nudge, two methods, pseudocode, code with blanks, answer. In an interview: words to buy time first, then the hints in practice. On a call: a sentence to ask again |
-| Option+Shift+M | a mark, for a thought to come back to; the pill says when |
-| Option+Shift+G | keeps the card open; the pointer works on it, so requirements can be checked off |
+| Option+Shift+Space | tap: your line, then the next. Hold: the whole list, until you let go |
+| Option+Shift+/ | words to say when your mind goes blank; in a practice the AI hints follow, one a press. In a coding practice: a nudge, two methods, the steps, code with blanks; held, the answer. In the list: one down |
+| Option+Shift+M | a mark. Held, on a call or in an interview: type two or three words of the question, `part 1 / part 2`; they stay over your answer |
+| Option+Shift+G | keeps the list open. In a test: what is not checked off yet, one at a time (tap: yes; Option+Shift+/: not yet) |
 | Option+Shift+H | hides or shows the HUD |
+| Option+Shift+1 to 9 | only while the list is up: opens that story, or checks off that requirement |
 
-**What it says unasked** is only what the clock knows, in the pill, for 20 seconds: the last 5 minutes
-(10 in a coding test) with what is still open, 90 seconds into an answer, 3 minutes on picking a
-method, 12 minutes on one step, a break every 20 minutes, and a planned start 15 minutes before (set
-**Starts at** in the prep).
+The menu bar's icon has the same for the mouse, and **End the call**.
+
+**What it says unasked** is only what the clock knows, in the pill, which turns white for 20 seconds: the
+last 5 minutes (10 in a coding test) with what you have not asked yet, 90 seconds into an answer,
+3 minutes on picking a method, 12 minutes on one step, a break every 20 minutes, and a planned start
+15 minutes before (**When**, in the prep). The first tap after *5 min left* opens the thing not asked.
 
 **What comes up when:**
 
-| | Before (tap; hold for the card) | During | Stuck | After, in the Zephyr window |
+| | Before (tap; hold for the card) | During | Blank | After, in the Zephyr window |
 |---|---|---|---|---|
-| **Call** | the goal, then the first words. Card: who it is, the goal, what you promised, last time's open to-dos with the same name included | your cue cards; **To end** comes last | Option+Shift+/: a sentence to ask again, then your ending (the ending first in the last 5 minutes) | *What did you promise?* goes to the to-dos |
-| **Interview** | your stories by name, then your **If I go blank** line | the story part by part. Card: its parts and its numbers | Option+Shift+/: your line for a blank mind, then two stories to choose from (tap: the first, Option+Shift+/: the second), then in practice the hints | practice: one story to go over again, from the ones you marked |
-| **Coding** | the first move | the problem a sentence at a time, the example, 3 minutes to pick a method, the steps with a sentence to say aloud, 3 checks before handing in (tick them with Option+Shift+G and a click) | Option+Shift+/ | practice: the stage that took longest |
+| **Call** | the goal, what you promised and what they promised last time, then the first words | your lines, then the goal, then **How I will end** | words to buy time, ask again, your ending (first in the last 5 minutes) | what you promised and until when, what they promised, then a short thank-you |
+| **Interview** | your stories by name, then your line for a blank mind | the story part by part, *Did that cover it?*, and the next story waits. **If they ask** and your own questions follow | your line for a blank mind, then in practice the three hints | one line to try next time; in practice the stories you marked |
+| **Coding** | the first move | the problem a sentence at a time, the example, 3 minutes to pick a method, the steps with a sentence to say aloud, the checks before handing in | the hints; with approved aids, where you were | one line; the step that took longest |
 
 One more tap after the last line before the start begins the meeting; once it is time, the first tap
-goes straight to the words to say. The two stories are picked by the words you typed about the
-question, else the ones you have not told yet: nothing listens, and no model ranks them.
+goes straight to the words to say. A question typed before an answer puts the story whose words and
+*good for* fit it on: nothing listens, and no model ranks them.
+
+**On the phone** the live meeting is a remote with the same lines: *Next line*, *Words to say*, *Everything*,
+*Mark*. The desktop's Zephyr window has, during a call, only what needs typing: the question, the
+requirements, an error, what was approved, and the end.
 
 **Hints from a model** (Claude Haiku), in a practice with hints on and nowhere else. The pill keeps
-saying *hints on*, and each one is marked **AI**:
+saying *AI on*, and each one is marked **AI hint** (a built-in problem's own are *Hint*):
 
 - an interview's nudge, hint and example answer, from the story card you are on;
 - all five steps for a coding problem of your own, made from the requirement lines you pasted;
@@ -65,19 +75,30 @@ comes in time, an interview gets the hints it always had, and the rest is not of
 wrong, and can add to a story: an answer with a number that is not on your card, or mostly words that
 are not, is thrown away, but read an example answer once before you make it yours.
 
-**The rules are the web app's** (DESIGN §4.27), and the daemon keeps them whatever the HUD asks: hints
-and answers only in practice with hints on, and the pill says so all the while. A real interview shows
-your own notes. A real test with the proctor's approval shows your own steps (the notes you wrote
-before), the stages, the requirements, the problem's own example and text, your sentence to say aloud, your
-checks and the clock; ask for every one of these by name. A real test
-without it shows the time left, and no key does anything. Screen sharing shows the HUD as it is.
+**The rules** (DESIGN §4.27) are kept by the daemon whatever the HUD asks: hints and answers only in
+practice with hints on, and the pill says so all the while. A real interview shows your own stories and
+the time left.
 
-**Writing for it.** A story card with ` / ` between its parts is shown part by part; four parts are
-named Situation, Task, Action, Result. In a coding test the notes are your steps, in order. Two or
-three words typed as a note while a question is asked (in the Zephyr window or on the phone) stay
-over your answer. A pasted requirement line with an arrow (`[2, 7, 11], goal 9 → [0, 1]`) becomes the
-example. The prep has a section each for **To end** (calls), **If I go blank** (interviews), **Say while
-coding** and **Before I hand in** (coding); left empty, the HUD has words of its own for all but the ending.
+**What was approved** is ticked one by one in the prep, or in the Zephyr window during the test. Ask for
+each by its name; what is not ticked never shows, on any key:
+
+| | Coding test | Interview |
+|---|---|---|
+| **Breaks** | a reminder every 20 minutes | the same |
+| **Where I was** | the stage you are on and its one-line advice, a note after 12 minutes on one step | *2 of 3* over a part, and grey for what you told |
+| **My own steps** | your steps, and your sentence to say while coding | (your stories always show) |
+| **Requirements** | the lines you must meet, to check off | |
+| **Reading help** | the problem a sentence at a time, and its example | |
+| **Last checks** | your own list before you hand in | |
+| **The question** | | the words you typed of it, over your answer |
+
+With nothing ticked a real test shows the time left, and no key does anything. Screen sharing shows the
+HUD as it is.
+
+**Writing for it.** A story has a name, what it is good for, and three parts of a few words. In a coding
+test the notes are your steps, in order. A pasted requirement line with an arrow (`[2, 7, 11], goal 9 →
+[0, 1]`) becomes the example. **More to have ready** in the prep has the ending, the line for a blank mind,
+short answers, a sentence to say while coding and your last checks.
 
 The HUD keeps its place in a meeting (the step, since when) on the Mac; the card on now is the
 daemon's, so the phone and the HUD follow each other within 10 seconds.
@@ -147,16 +168,16 @@ and Korean typing on the owner's Mac on 2026-12-24; of the three shapes only the
 Mac. The `hud` workflow looks at the screen of a
 Mac with the newest macOS itself (`hud/macos/see-through.py`): the pill right below the menu bar and
 nothing of the bar covered, everything else showing through, nothing left when hidden, the pill at the
-top over a full-screen window. Its screenshots are the run's artifact `zephyr-hud-screen`.
+top over a full-screen window, and typing into the HUD over that window, which gets the keyboard back. Its screenshots are the run's artifact `zephyr-hud-screen`.
 
 | # | Check | How | Pass |
 |---|---|---|---|
 | 1 | The pill keeps out of the menu bar | Start a meeting; then make Meet full screen, and look at the notch if there is one | It is right below the menu bar and covers none of it. In full screen it goes to the very top within 3 seconds |
 | 2 | A tap and a hold type nothing | Caret in Meet's chat or an editor: tap Option+Shift+Space, then hold it for 2 seconds | The line, then the card while held; no character lands, and the caret stays |
-| 3 | The other keys fit your editor | Option+Shift+/, M and G in your editor with a practice live, then with none | Live: the HUD answers. None: the editor has them back. Else set another in `hud.json` |
+| 3 | The other keys fit your editor | Option+Shift+/, M and G, and 1 to 9 with the list up, in your editor with a practice live, then with none | Live: the HUD answers. None: the editor has them back. Else set another in `hud.json` |
 | 4 | Clicks go through | Click the call's buttons under the pill's row and beside a line | They work as if the HUD were not there |
-| 5 | A card kept open | Option+Shift+G in a coding practice, click a requirement, click beside the card | The first is checked off, the second reaches the app below |
-| 6 | Reading at a glance | A real call, 60 cm away | A line is read in one look, and the other side does not notice |
+| 5 | Typing the question | In a call, hold Option+Shift+M, type a few words in English and in Korean, Enter, then type in the call's chat | The words are over your line; Meet stays in front, and the chat has the keyboard again |
+| 6 | Reading at a glance | A real call, 60 cm away | The pill and a line are read in one look, and the other side does not notice |
 | 7 | Screen share | Share the screen in Meet | Write down what the others see. Nothing hides the HUD |
 | 8 | Signing in | Sign out and in again in the Zephyr window | Touch ID asks; the HUD comes back by itself within seconds |
 

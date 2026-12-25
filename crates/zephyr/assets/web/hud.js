@@ -235,8 +235,12 @@
     // Zephyr window or on the phone. " / " or " + " makes two parts.
     function question(m) {
       if (isCode(m) || !may(m, "question")) return null;
-      const typed = (m.notes || []).filter((n) => n.text.trim() && n.at > (ui.at.answered || 0) && now() - n.at < ASKED).pop();
+      // By its number, and by when it was first seen here: the server's clock may not be this one's.
+      const at = ui.at;
+      const typed = (m.notes || []).filter((n) => n.text.trim() && n.id > (at.answered || 0)).pop();
       if (!typed) return null;
+      if (at.heard !== typed.id) Object.assign(at, { heard: typed.id, heardAt: now() });
+      if (now() - at.heardAt >= ASKED) return null;
       const all = clean(typed.text).split(/\s*[/+]\s*/).map((s) => s.trim()).filter(Boolean);
       return all.length ? all : null;
     }
@@ -425,7 +429,7 @@
     function next(m) {
       const at = ui.at;
       at.answer = 0;
-      at.answered = now();
+      at.answered = Math.max(0, ...(m.notes || []).map((n) => n.id));
       const all = list(m);
       let i = all.findIndex((x, k) => x.story && !at.used.includes(k));
       if (i < 0) i = all.findIndex((x, k) => x.mine && !at.seen.includes(k));
