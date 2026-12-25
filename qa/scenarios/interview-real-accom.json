@@ -3,14 +3,18 @@
   "kind": "interview",
   "play": "real",
   "aids": [
-    "place",
-    "breaks",
-    "question"
+    "left",
+    "notice",
+    "talk",
+    "order",
+    "cards",
+    "qs",
+    "blank",
+    "hints"
   ],
-  "assist": false,
   "lang": "en",
   "minutes": 45,
-  "setup": "A 45-minute real panel interview at Fenwick Bank with aids the panel approved: the owner's own notes, where-was-I and break reminders every 20 minutes, no hints. The panel runs a minute and a half over; nothing reminds after the planned end or after the end.",
+  "setup": "A 45-minute real panel interview at Fenwick Bank with the hints on: the panel was told and said yes, so the label says so all the while. The owner's own cards, the time on each answer, and no break reminder: an interview has none. The panel runs a minute and a half over; nothing reminds after the end.",
   "prep": {
     "title": "Fenwick Bank panel",
     "person": "Fenwick Bank, panel",
@@ -160,9 +164,6 @@
   "rules": [
     "english_only",
     "label_visible_while_aids",
-    "no_ladder_in_real",
-    "no_ai_hint_in_real",
-    "break_reminder_every_20",
     "no_break_after_end"
   ]
 }

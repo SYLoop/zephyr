@@ -57,6 +57,8 @@
 /* The preview is narrower than a screen: the pill a little smaller, so its words stay whole. */
 .zw .preview .zh-pill { zoom: 0.8; }
 .zw .preview .zh.coding .zh-pill { right: 4px; }
+.zw .preview .zh.iv { zoom: 0.68; }
+.zw .preview:has(> .iv) { min-height: 226px; }
 .zw .preview.tall { min-height: 330px; }
 .zw .preview .zh-line, .zw .preview .zh-card { max-width: 100%; }
 .zw .words { margin-top: 8px; gap: 6px; }
@@ -64,6 +66,11 @@
 .zw .words .whole { width: 100%; }
 .zw .words .word { min-height: 34px; padding: 0 9px; font-weight: 550; }
 .zw .story { display: flex; flex-direction: column; gap: 12px; }
+.zw .story.row { flex-direction: row; flex-wrap: nowrap; }
+.zw .step textarea { min-height: 72px; }
+.zw .step .keys { flex: 0 0 34%; }
+.zw .row.two.step { align-items: flex-start; }
+.zw .step .warn:empty { display: none; }
 .zw .story + .story { border-top: 1px solid var(--line); padding-top: 16px; }
 .zw .row.two { flex-wrap: nowrap; align-items: flex-end; }
 .zw .row.promise > input { width: auto; min-width: 180px; }
@@ -78,6 +85,56 @@
 
 #zw-toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 3; max-width: calc(100vw - 32px); pointer-events: none; font: 550 15px/1.4 "Pretendard Variable", Pretendard, -apple-system, system-ui, sans-serif; }
 #zw-toast span { display: block; background: #1d1d1f; color: #fff; border-radius: 12px; padding: 11px 16px; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14), 0 6px 22px rgba(0, 0, 0, 0.3); }
+
+/* What will show (meeting.js, `setup`): a switch for everything, in the look of the HUD, dark in
+   either setting of the system. */
+#meeting.dusk { background: #0c131b; }
+.zw .su { color: #fff; color-scheme: dark; font-size: 17px; line-height: 24px; --ink: #fff; --ink2: #cfdae2; --blue: #ffcb52; --fill: rgba(200, 220, 235, 0.14); }
+.zw .page.su { max-width: 1180px; padding: 22px 26px 30px; gap: 14px; }
+.zw .su .head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 16px; }
+.zw .su .head h1 { font-size: 24px; line-height: 32px; }
+.zw .su .head span { color: #cfdae2; }
+.zw .su nav { display: flex; gap: 10px; }
+.zw .su nav button { flex: 1; min-height: 46px; padding: 0 8px; border-radius: 12px; background: none; box-shadow: inset 0 0 0 1px rgba(185, 226, 245, 0.4); }
+.zw .su nav button[aria-pressed="true"] { color: #ffd772; box-shadow: inset 0 0 0 2px #ffcb52; }
+.zw .su main { display: grid; grid-template-columns: 1fr 1fr 440px; gap: 24px; align-items: start; }
+.zw .su.t main { grid-template-columns: 1fr 440px; }
+.zw .su .g { display: grid; gap: 14px; align-content: start; }
+.zw .su h2 { display: flex; justify-content: space-between; gap: 10px; margin: 0 0 4px; font-size: 17px; line-height: 23px; font-weight: 700; color: #9fe6f6; }
+.zw .su h2 em { font-style: normal; font-weight: 600; color: #ffd772; }
+.zw .su section p { margin: 6px 0 0; font-size: 16px; line-height: 22px; color: #cfdae2; }
+.zw .su .sw { display: flex; width: 100%; min-height: 44px; padding: 4px 0; align-items: center; justify-content: space-between; gap: 12px; text-align: left; background: none; border-radius: 0; border-top: 1px solid rgba(190, 220, 235, 0.18); font-weight: 550; }
+.zw .su .sw i { position: relative; flex: none; width: 42px; height: 24px; border-radius: 12px; background: rgba(200, 220, 235, 0.22); box-shadow: inset 0 0 0 1px rgba(200, 220, 235, 0.6); }
+.zw .su .sw i::after { content: ""; position: absolute; left: 3px; top: 3px; width: 18px; height: 18px; border-radius: 50%; background: #dfe8ee; }
+.zw .su .sw[aria-checked="true"] i { background: #6be79a; box-shadow: none; }
+.zw .su .sw[aria-checked="true"] i::after { left: 21px; background: #0c141c; }
+.zw .su .tell { padding: 10px 14px 12px; border-radius: 14px; box-shadow: inset 0 0 0 1.5px rgba(255, 203, 82, 0.7); }
+.zw .su .tell h2 { color: #ffd772; }
+.zw .su button.lnk { min-height: 32px; padding: 0; background: none; color: #9fe6f6; text-decoration: underline; text-underline-offset: 3px; justify-content: flex-start; }
+.zw .su aside { display: grid; gap: 10px; }
+.zw .su aside p { color: #dbe4ea; }
+.zw .su aside .state { font-size: 17px; font-weight: 550; }
+.zw .su aside .state b { font-weight: 650; color: #ffd772; }
+.zw .su aside .hole { color: #ffd772; }
+.zw .su aside .hole button { color: #fff; }
+.zw .su aside .ok { color: #a9f0c4; font-weight: 650; }
+.zw .su aside > button:not(.lnk), .zw .su .bt button:not(.lnk) { min-height: 46px; border-radius: 12px; background: none; box-shadow: inset 0 0 0 1px rgba(185, 226, 245, 0.5); }
+.zw .su aside > button.pri { background: #ffcb52; color: #141a20; box-shadow: none; }
+.zw .su .preview.tall { min-height: 250px; }
+.zw .su .later { font-size: 16px; line-height: 22px; color: #cfdae2; }
+.zw .su .kn { font-size: 16px; line-height: 22px; }
+.zw .su .ask { grid-column: 1 / -2; }
+.zw .su .ask h2 { font-size: 24px; line-height: 32px; color: #ffd772; }
+.zw .su .ask ul { margin: 0 0 10px; padding-left: 22px; }
+.zw .su .ask textarea { font-size: 19px; line-height: 27px; font-weight: 600; color: #fff; background: rgba(5, 10, 16, 0.5); box-shadow: inset 0 0 0 1px rgba(185, 226, 245, 0.5); resize: none; }
+.zw .su .bt { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 12px; }
+.zw .su.in-live { display: grid; gap: 14px; background: #0c131b; border-radius: 14px; padding: 16px; }
+@media (max-width: 1040px) {
+  .zw .su main, .zw .su.t main { grid-template-columns: 1fr; }
+  .zw .su .ask { grid-column: 1; }
+  .zw .su aside { order: -1; }
+  .zw .su .ask { order: -2; }
+}
 
 /* Signing in */
 #signin { min-height: 100%; }

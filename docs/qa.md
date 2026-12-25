@@ -42,8 +42,8 @@ GitHub's runners, which fetch theirs, when `ZEPHYR_CI` is `hosted`.
 
 ### Socket (`tests/web.rs`)
 
-- **Proves:** every `zephyr.meeting_*` method over the real web socket: each refusal (`assist` in
-  real, `play` fixed after start, changes in `wrap`), the limits, and that after a whole meeting
+- **Proves:** every `zephyr.meeting_*` method over the real web socket: each refusal (what is
+  told first with no yes, `play` fixed after start, changes in `wrap`), each switch by itself, the limits, and that after a whole meeting
   no file but `state.db` and no table but the meeting tables holds its text.
 - **Cannot:** see the screen. A rule the server keeps can still be worded or drawn so a proctor
   misreads it.
@@ -60,13 +60,14 @@ the remote there runs the overlay's own code. Then every window is opened, light
 width and dark at a usual one, and the desktop HUD's page is gone through key by key.
 
 - **Proves:**
-  - each scenario's `rules` after every step: the AI label while `assist` is on, the aids label while
-    anything is approved, no hint in a real session, the time alone in a real test with nothing
+  - each scenario's `rules` after every step: the AI label while a model may help, the aids label while
+    anything is approved, no hint with its switch off, the time alone in a real test with nothing else
     approved, no Hangul in an English session;
-  - on the HUD's page, a real test with **each aid by itself**: every key is pressed, and nothing of
-    the five others may show; the same for a real interview's three;
-  - the clock: `clock` events read the expected minutes, a line dims after 20 s and folds after two
-    minutes, a break reminder every 20 minutes where approved and none elsewhere or past the end;
+  - on the HUD's page, **each switch by itself**, of a real test and of an interview in practice and
+    real: every key is pressed, and nothing of any other may show; what is told first before the yes,
+    after a yes and after a no;
+  - the clock: `clock` events read the expected minutes, a call's line dims after 20 s and folds after two
+    minutes, an interview's stays, a break reminder every 20 minutes where approved and none elsewhere or past the end;
   - the wrap-up: a chat's promises, its thank-you, and what the list says is left; a test's one line;
   - press to line visible, **p95 < 100 ms** over at least 30 presses (36 by default, real clock);
   - no window wider than itself, no console or page error, and the help ratio of each scenario.
@@ -115,10 +116,10 @@ ignored / hurt and lists rule findings. Models, caps and commands are in `qa/REA
 ## Scenarios and the help ratio
 
 A scenario (`qa/scenarios/<id>.json`, schema in `qa/README.md`) is one fixed English session:
-`kind`, `play`, `aids`, `assist`, `minutes`, a `setup` paragraph, the `prep` (cards with `key`,
+`kind`, `play`, `aids`, `minutes`, a `setup` paragraph, the `prep` (cards with `key`,
 `tag`, `todo`, an optional `kw`; a coding test's `reqs_custom`), a `timeline` and the `rules` it
 must keep. There are eight: two coffee chats, interview practice with hints, a real interview, a
-real interview with approved aids, a real coding test with approved aids and pasted requirements,
+real interview with the hints on after they said yes, a real coding test with approved aids and pasted requirements,
 a timer-only real coding test, and coding practice with hints. They include the simulation's
 blank-out moments.
 

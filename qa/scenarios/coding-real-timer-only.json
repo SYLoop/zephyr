@@ -2,11 +2,12 @@
   "id": "coding-real-timer-only",
   "kind": "coding",
   "play": "real",
-  "aids": [],
-  "assist": false,
+  "aids": [
+    "left"
+  ],
   "lang": "en",
   "minutes": 30,
-  "setup": "A 30-minute real coding test with nothing approved: the timer only. Stuck is not offered, nothing about the problem shows, and the test is closed with Finished.",
+  "setup": "A 30-minute real coding test where only the time left was approved. Stuck is not offered, nothing about the problem shows, and the test is closed with Finished.",
   "prep": {
     "title": "Brackets real test",
     "person": "",

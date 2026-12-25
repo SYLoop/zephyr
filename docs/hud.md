@@ -5,11 +5,12 @@ time left, until a key asks for the next words. It is a Tauri app in `hud/` with
 
 - **The HUD**: transparent, as wide as the screen, above the menu bar and a full-screen call, on
   every Space. It shows the web app's `/hud.html` (`assets/web/hud.js`) and takes no click, and the
-  keyboard only while you type a question. The design is the owner's of 2026-12-25.
+  keyboard only while you type a question. The design is the owner's of 2026-12-25; an interview has
+  shapes of its own (below).
 - **Zephyr**: an ordinary window with the web app (`meeting.js`), to sign in, prepare and wrap up. It
   opens by itself when the HUD needs a sign-in and when a meeting ends, and from the menu.
 
-## The three shapes
+## A call and a coding test: three shapes
 
 | Shape | When | What |
 |---|---|---|
@@ -29,16 +30,18 @@ is live, so your editor has them the rest of the time:
 | Key | Does |
 |---|---|
 | Option+Shift+Space | tap: your line, then the next. Hold: the whole list, until you let go |
-| Option+Shift+/ | words to say when your mind goes blank; in a practice the AI hints follow, one a press. In a coding practice: a nudge, two methods, the steps, code with blanks; held, the answer. In the list: one down |
-| Option+Shift+M | a mark. Held, on a call or in an interview: type two or three words of the question, `part 1 / part 2`; they stay over your answer |
-| Option+Shift+G | keeps the list open. In a test: what is not checked off yet, one at a time (tap: yes; Option+Shift+/: not yet) |
-| Option+Shift+H | hides or shows the HUD |
+| Option+Shift+/ | words to say when your mind goes blank; with **AI hints** on, they follow, one a press. In a coding test with **AI plan and hints** on: a nudge, two methods, the steps, code with blanks; held, the answer. In the list: one down |
+| Option+Shift+M | a mark. Held, on a call or in an interview: type two or three words of the question, `part 1 / part 2`; they stay over your answer. In an interview the story that fits them comes up |
+| Option+Shift+B | one back |
+| Option+Shift+0 | asks whether it is over; the same key again ends it |
+| Option+Shift+G | keeps the list open. In an interview: folds the steps still to come, or shows them again. In a test: what is not checked off yet, one at a time (tap: yes; Option+Shift+/: not yet) |
+| Option+Shift+H | hides or shows the HUD; in an interview the time left stays |
 | Option+Shift+1 to 9 | only while the list is up: opens that story, or checks off that requirement |
 
 The menu bar's icon has the same for the mouse, and **End the call**.
 
 **What it says unasked** is only what the clock knows, in the pill, which turns white for 20 seconds: the
-last 5 minutes (10 in a coding test) with what you have not asked yet, 90 seconds into an answer,
+last 5 minutes (10 in a coding test) with what you have not asked yet,
 3 minutes on picking a method, 12 minutes on one step, a break every 20 minutes, and a planned start
 15 minutes before (**When**, in the prep). The first tap after *5 min left* opens the thing not asked.
 
@@ -47,7 +50,7 @@ last 5 minutes (10 in a coding test) with what you have not asked yet, 90 second
 | | Before (tap; hold for the card) | During | Blank | After, in the Zephyr window |
 |---|---|---|---|---|
 | **Call** | the goal, what you promised and what they promised last time, then the first words | your lines, then the goal, then **How I will end** | words to buy time, ask again, your ending (first in the last 5 minutes) | what you promised and until when, what they promised, then a short thank-you |
-| **Interview** | your stories by name, then your line for a blank mind | the story part by part, *Did that cover it?*, and the next story waits. **If they ask** and your own questions follow | your line for a blank mind, then in practice the three hints | one line to try next time; in practice the stories you marked |
+| **Interview** | your stories by name, short answers and questions | the story step by step (next section) | your line for a blank mind, then the three hints where they are on | one line to try next time, and the stories you marked |
 | **Coding** | the first move | the problem a sentence at a time, the example, 3 minutes to pick a method, the steps with a sentence to say aloud, the checks before handing in | the hints; with approved aids, where you were | one line; the step that took longest |
 
 **How long you have talked.** With **Tell me when I talk for 2 minutes** ticked for a meeting (off by
@@ -60,17 +63,17 @@ kept or sent (`hud/macos/mic.swift`, `hud/src/voice.rs`). Steady noise is taken 
 typing for two minutes without a pause could be taken for you.
 
 One more tap after the last line before the start begins the meeting; once it is time, the first tap
-goes straight to the words to say. A question typed before an answer puts the story whose words and
-*good for* fit it on: nothing listens, and no model ranks them.
+goes straight to the words to say.
 
 **On the phone** the live meeting is a remote with the same lines: *Next line*, *Words to say*, *Everything*,
-*Mark*. The desktop's Zephyr window has, during a call, only what needs typing: the question, the
-requirements, an error, what was approved, and the end.
+*Mark*, and *Back* in an interview. The desktop's Zephyr window has, during a call, only what needs
+typing: the question, the requirements, an error; and the switches and the end.
 
-**Hints from a model** (Claude Haiku), in a practice with hints on and nowhere else. The pill keeps
-saying *AI on*, and each one is marked **AI hint** (a built-in problem's own are *Hint*):
+**Hints from a model** (Claude Haiku), only with their switch on. The HUD keeps saying
+*Practice · AI on*, or in a real one *AI on · they know*, and each one is marked **AI hint** (a built-in problem's own are *Hint*):
 
 - an interview's nudge, hint and example answer, from the story card you are on;
+- with **AI picks the story** on, which of your stories fits the question you typed (*AI picked it*);
 - all five steps for a coding problem of your own, made from the requirement lines you pasted;
 - with a step of the code on the line, Option+Shift+/ first shows how that step is written in Python,
   once a step; the next press goes deeper;
@@ -84,30 +87,56 @@ comes in time, an interview gets the hints it always had, and the rest is not of
 wrong, and can add to a story: an answer with a number that is not on your card, or mostly words that
 are not, is thrown away, but read an example answer once before you make it yours.
 
-**The rules** (DESIGN §4.27) are kept by the daemon whatever the HUD asks: hints and answers only in
-practice with hints on, and the pill says so all the while. A real interview shows your own stories and
-the time left.
+## What may show: a switch for each
 
-**What was approved** is ticked one by one in the prep, or in the Zephyr window during the test. Ask for
-each by its name; what is not ticked never shows, on any key:
+The last screen before an interview or a test has every feature with its switch, a preview drawn from
+them, and templates on buttons: **Interview**, **Coding test**, **Time only**, and **My usual** once you
+keep one on this device. What is off never shows, on any key, and the daemon does not even send it
+(DESIGN §4.27).
 
-| | Coding test | Interview |
+| | Interview | Coding test |
 |---|---|---|
-| **Breaks** | a reminder every 20 minutes | the same |
-| **Where I was** | the stage you are on and its one-line advice, a note after 12 minutes on one step | *2 of 3* over a part, and grey for what you told |
-| **My own steps** | your steps, and your sentence to say while coding | (your stories always show) |
-| **Requirements** | the lines you must meet, to check off | |
-| **Reading help** | the problem a sentence at a time, and its example | |
-| **Last checks** | your own list before you hand in | |
-| **The question** | | the words you typed of it, over your answer |
+| Yours to switch | **Time left**, **Notice at 5 minutes**, **Time on this answer** (each step next to its plan); **Speaking order (START)**, **Stories and keywords**, **My questions**, **Line for going blank** | |
+| Told of first | **AI picks the story**, **AI hints** | everything: **Time left**, **Break timer**, **Where I was**, **My own steps**, **Requirements list**, **Reading help**, **Last checks**, **AI plan and hints** |
 
-With nothing ticked a real test shows the time left, and no key does anything. Screen sharing shows the
-HUD as it is.
+In a real one the second group is off at the start, and one of them shows only after you say the other
+side was told and said yes. *What to say* has a sentence for it; Zephyr sends nothing. You can also ask as
+the call begins: the HUD shows the sentence, and Option+Shift+1 is their yes, Option+Shift+2 their no.
+Until then the label says *AI waits*. One more switched on asks again. A practice has nobody to ask.
 
-**Writing for it.** A story has a name, what it is good for, and three parts of a few words. In a coding
-test the notes are your steps, in order. A pasted requirement line with an arrow (`[2, 7, 11], goal 9 →
-[0, 1]`) becomes the example. **More to have ready** in the prep has the ending, the line for a blank mind,
-short answers, a sentence to say while coding and your last checks.
+*Try these in practice* starts a copy with the same cards and switches; the real one stays as it was.
+With everything off nothing shows at all. Screen sharing shows the HUD as it is.
+
+## An interview
+
+One under the other, below the camera, so that your eyes stay near it:
+
+- **The band**, about 700 wide: *My cards* (or that AI is on), the time left, and the steps of the
+  answer, **S**ituation, **T**ask, **A**ction, **R**esult, **T**akeaway: done, now and to come. Over a
+  full-screen call on a screen with a notch it goes below the notch.
+- **The card**: what to say in the step on now, two or three short lines, your keywords in amber.
+- **The rest**: a line for each step still to come, so that you see how the answer ends.
+  Option+Shift+G folds them.
+
+A tap of Option+Shift+Space opens the numbered list of your stories, short answers and questions; its
+number (or a tap, for the next one not told yet) opens one, and each tap is one step on. Option+Shift+B
+goes back. Nothing moves by itself. With **Time on this answer** on, a step half as long again as planned
+says *Go on to Task* with that step's words, and after the answer the card has each step next to its plan
+(15, 10, 43, 12 and 10 seconds). It all works with no AI and no microphone.
+
+Hold Option+Shift+M and type two or three words of the question: the stories they fit come up while you
+type. Nothing listens; without **AI picks the story** no model ranks them.
+
+**Writing the stories.** For each of the five steps, up to three short lines (80 letters) and a few
+keywords with commas. A step you leave empty says *not written yet* there and on the HUD: Zephyr fills in
+nothing. Stories written before there were steps have their parts put where they belong, and the rest
+empty. *Bring my cards from …* starts from your last interview's.
+
+## Writing for a call and a test
+
+In a coding test the notes are your steps, in order. A pasted requirement line with an arrow (`[2, 7,
+11], goal 9 → [0, 1]`) becomes the example. **More to have ready** in the prep has the ending, the line for
+a blank mind, short answers, a sentence to say while coding and your last checks.
 
 The HUD keeps its place in a meeting (the step, since when) on the Mac; the card on now is the
 daemon's, so the phone and the HUD follow each other within 10 seconds.
@@ -145,7 +174,8 @@ every key optional:
 
 ```json
 { "url": "https://zephyr.example.ts.net/", "stuck_key": "Alt+Shift+Space", "toggle_key": "Alt+Shift+KeyH",
-  "help_key": "Alt+Shift+Slash", "mark_key": "Alt+Shift+KeyM", "pin_key": "Alt+Shift+KeyG" }
+  "help_key": "Alt+Shift+Slash", "mark_key": "Alt+Shift+KeyM", "pin_key": "Alt+Shift+KeyG",
+  "back_key": "Alt+Shift+KeyB", "end_key": "Alt+Shift+Digit0" }
 ```
 
 `url` must be `https://` (or `http://127.0.0.1`/`localhost` for a local test). Keys use Tauri's
@@ -198,14 +228,15 @@ top over a full-screen window, and typing into the HUD over that window, which g
 |---|---|---|---|
 | 1 | The pill keeps out of the menu bar | Start a meeting; then make Meet full screen, and look at the notch if there is one | It is right below the menu bar and covers none of it. In full screen it goes to the very top within 3 seconds |
 | 2 | A tap and a hold type nothing | Caret in Meet's chat or an editor: tap Option+Shift+Space, then hold it for 2 seconds | The line, then the card while held; no character lands, and the caret stays |
-| 3 | The other keys fit your editor | Option+Shift+/, M and G, and 1 to 9 with the list up, in your editor with a practice live, then with none | Live: the HUD answers. None: the editor has them back. Else set another in `hud.json` |
+| 3 | The other keys fit your editor | Option+Shift+/, M, G, B and 0, and 1 to 9 with the list up, in your editor with a practice live, then with none | Live: the HUD answers. None: the editor has them back. Else set another in `hud.json` |
 | 4 | Clicks go through | Click the call's buttons under the pill's row and beside a line | They work as if the HUD were not there |
 | 5 | Typing the question | In a call, hold Option+Shift+M, type a few words in English and in Korean, Enter, then type in the call's chat | The words are over your line; Meet stays in front, and the chat has the keyboard again |
 | 6 | Reading at a glance | A real call, 60 cm away | The pill and a line are read in one look, and the other side does not notice |
 | 7 | Screen share | Share the screen in Meet | Write down what the others see. Nothing hides the HUD |
 | 8 | Signing in | Sign out and in again in the Zephyr window | Touch ID asks; the HUD comes back by itself within seconds |
 | 9 | The microphone | Tick it for a call with earphones; start; talk; end the call | macOS asks once. The other side hears you as before. *Mic on* is there while the orange dot is, and both go within a few seconds of the end |
-| 10 | Its permission | Install the next version | Unsigned: it may ask again. Signed: it does not |
+| 10 | The interview's band | A real interview on Meet, one story from end to end, in a window and full screen | The steps are read without leaving the camera for long; over a full-screen call it sits below the notch, and covers none of Meet's buttons |
+| 11 | Its permission | Install the next version | Unsigned: it may ask again. Signed: it does not |
 
 If a check fails because Tauri cannot do it, the design's fallback is a small Swift sidecar for
 that part alone (the on-hold MagicW files), not a rewrite.

@@ -18,7 +18,7 @@ export function seekerSystem(s) {
   return `${SEEKER_PERSONA}
 
 The meeting: ${s.setup}
-Kind: ${s.kind}${s.play ? `, ${s.play}` : ''}${s.assist ? ', answer and hint help switched on' : ''}${s.aids.length ? `, aids approved: ${s.aids.join(', ')}` : ''}. About ${s.minutes} minutes.
+Kind: ${s.kind}${s.play ? `, ${s.play}` : ''}${s.aids.length ? `, switched on: ${s.aids.join(', ')}` : ''}. About ${s.minutes} minutes.
 
 Each turn you get what the other person just said (or a silence), and the text of Zephyr's screen
 with its buttons. Reply as JSON:

@@ -2,8 +2,15 @@
   "id": "interview-practice-hints",
   "kind": "interview",
   "play": "practice",
-  "aids": [],
-  "assist": true,
+  "aids": [
+    "left",
+    "notice",
+    "order",
+    "cards",
+    "qs",
+    "blank",
+    "hints"
+  ],
   "lang": "en",
   "minutes": 40,
   "setup": "A 40-minute mock behavioural interview with a friend, Dana, with hints on. From sim/transcript-interview-practice.md: 'be more specific' (3:30), a stacked follow-up on the double charges (8:45), off-card questions on stinging feedback (19:15) and a hypothetical review (25:00), and 'why you, what worries you' (32:30).",
@@ -163,6 +170,6 @@
   ],
   "rules": [
     "english_only",
-    "label_visible_while_assist"
+    "label_visible_while_ai"
   ]
 }

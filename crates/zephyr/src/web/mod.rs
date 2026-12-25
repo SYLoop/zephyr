@@ -90,6 +90,17 @@ pub(crate) const FILES: &[(&str, &str, &[u8])] = &[
         include_bytes!("../../assets/web/hud.js"),
     ),
     (
+        "/interview.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../../assets/web/interview.js"),
+    ),
+    // What each switch is called, for the windows and the overlay.
+    (
+        "/features.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../../assets/web/features.js"),
+    ),
+    (
         "/hud.css",
         "text/css; charset=utf-8",
         include_bytes!("../../assets/web/hud.css"),
@@ -1107,7 +1118,7 @@ mod tests {
         }
         // The overlay and the meeting windows speak to the daemon with the same methods.
         let mut called: Vec<String> = vec![];
-        for file in ["hud.js", "meeting.js"] {
+        for file in ["hud.js", "interview.js", "meeting.js"] {
             let text = std::fs::read_to_string(dir.join(file)).unwrap();
             called.extend(text.split("rpc(\"").skip(1).map(name));
         }
@@ -1133,7 +1144,7 @@ mod tests {
         // Every script that is served, noVNC's too.
         let app = FILES.iter().filter(|f| f.1 == JS).map(|f| (f.0, f.2));
         let scripts: Vec<_> = app.chain(NOVNC.iter().copied()).collect();
-        assert_eq!(scripts.len(), 4 + NOVNC.len());
+        assert_eq!(scripts.len(), 6 + NOVNC.len());
         for (name, js) in scripts {
             let js = std::str::from_utf8(js).unwrap();
             for banned in [

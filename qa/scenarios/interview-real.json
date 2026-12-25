@@ -2,8 +2,14 @@
   "id": "interview-real",
   "kind": "interview",
   "play": "real",
-  "aids": [],
-  "assist": false,
+  "aids": [
+    "left",
+    "notice",
+    "order",
+    "cards",
+    "qs",
+    "blank"
+  ],
   "lang": "en",
   "minutes": 45,
   "setup": "A 45-minute real interview at Northwind for a payments backend role, no AI and no listening: only the owner's own notes, one at a time. From sim/transcript-interview-real.md: the incident question (4:20), numbers (12:40), 'why Northwind' (14:15), a compound chargeback question (21:12), learning fast (30:52) and the closing questions (36:36); the clock counts from the call, so 19:02 reads 19 of 45.",

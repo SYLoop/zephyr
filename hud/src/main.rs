@@ -32,12 +32,15 @@ const BAR: f64 = 24.0;
 
 /// The HUD's keys: what the page calls them, `hud.json`'s name for each and the default. Option
 /// with Space alone is taken by launchers and assistants (Muse on the owner's Mac).
-const KEYS: [(&str, &str, &str); 5] = [
+const KEYS: [(&str, &str, &str); 7] = [
     ("space", "stuck_key", "Alt+Shift+Space"),
     ("hide", "toggle_key", "Alt+Shift+KeyH"),
     ("help", "help_key", "Alt+Shift+Slash"),
     ("mark", "mark_key", "Alt+Shift+KeyM"),
     ("pin", "pin_key", "Alt+Shift+KeyG"),
+    ("back", "back_key", "Alt+Shift+KeyB"),
+    // Asks first; the same key again ends it.
+    ("finish", "end_key", "Alt+Shift+Digit0"),
 ];
 /// The first two always work; the rest are the owner's editor's again when no meeting is live, and
 /// in a real test without approved aids.
@@ -45,11 +48,12 @@ const ALWAYS: usize = 2;
 /// The keys 1 to 9 with Option and Shift: taken only while the HUD shows its list, to pick from it.
 const NUMBERS: std::ops::RangeInclusive<u8> = 1..=9;
 /// What the menu does to the HUD, as the page calls it, while a meeting is live.
-const MENU: [(&str, &str); 5] = [
+const MENU: [(&str, &str); 6] = [
     ("space", "Next line"),
+    ("back", "One back"),
     ("help", "Words to say"),
     ("mark", "Mark this moment"),
-    ("pin", "Keep the list open"),
+    ("pin", "Keep the list open, or fold the rest"),
     ("end", "End the call"),
 ];
 

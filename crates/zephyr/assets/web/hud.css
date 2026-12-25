@@ -77,3 +77,73 @@ html:has(body.over), body.over { margin: 0; height: 100%; background: transparen
 .zh-card pre { margin: 0 8px; font: 14px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace; white-space: pre-wrap; }
 .zh-card u { text-decoration: none; background: rgba(197, 191, 255, 0.28); border-radius: 5px; padding: 0 9px; color: #fff; }
 .zh-card .foot { margin: 7px 8px 0; font-size: 14px; line-height: 19px; color: #bcbcc4; font-weight: 500; }
+
+/* An interview (interview.js): the band, what to say now and the rest of the answer, one under the
+   other below the camera, so that the eyes stay near it. Amber is now, green is said, blue is to come. */
+.zh.iv { display: flex; flex-direction: column; align-items: center; padding-top: var(--top, 28px); color: #eef4f8; }
+.zh.iv > div { display: contents; }
+.zh.iv p { margin: 0; }
+.zi-band { position: relative; flex: none; max-width: 100%; line-height: 0; }
+.zi-band svg { display: block; max-width: 100%; height: auto; overflow: visible; }
+.zi-band text { font-size: 18px; font-weight: 650; fill: #dbe4ea; }
+.zi-band .plate { fill: rgba(12, 20, 29, 0.86); filter: drop-shadow(0 4px 12px rgba(5, 10, 16, 0.4)); }
+.zi-band .edge { fill: none; stroke: #b9e2f5; stroke-opacity: 0.55; stroke-width: 1.2; }
+.zi-band .word { fill: #fff; font-size: 17px; }
+.zi-band .word.right, .zi-band .word.only { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.zi-band .word.ink-ai { fill: #a6ecfa; }
+.zi-band .word.ink-warn { fill: #ffd772; }
+.zi-band .plate.say { fill: #fff; }
+.zi-band .word.said { fill: #0c141c; }
+.zi-band .dot { fill: #1a2833; stroke: #a7b7c4; stroke-width: 1.6; }
+.zi-band .dot.done { fill: #123024; stroke: #6be79a; stroke-width: 1.8; }
+.zi-band .dot.now { fill: #3a2b0b; stroke: #ffcb52; stroke-width: 2.2; }
+.zi-band .dot.hole { fill: #2a2210; stroke: #ffcb52; stroke-width: 1.8; stroke-dasharray: 3.5 4; }
+.zi-band .tick { fill: none; stroke: #6be79a; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.zi-band .star { fill: #ffcb52; }
+.zi-band .step.now { fill: #ffd772; font-weight: 750; }
+.zi-band .step.done { fill: #a9f0c4; }
+.zi-band .step.hole { fill: #ffd772; }
+.zi-band .way { stroke: #8fa1ae; stroke-width: 1.6; stroke-linecap: round; }
+.zi-band .way.done { stroke: #6be79a; stroke-width: 2.4; }
+.zi-band .way.hole { stroke: #ffcb52; stroke-width: 2; stroke-dasharray: 3 6; }
+.zi-band .way.fill { stroke: #ffcb52; stroke-width: 4; }
+.zi-band .tie { stroke: #ffcb52; stroke-width: 1.4; }
+.zi-chip { position: absolute; left: 50%; top: 9px; transform: translateX(-50%); height: 27px; padding: 0 13px; border-radius: 14px; background: #fff; color: #0c141c; font-size: 17px; line-height: 27px; font-weight: 700; white-space: nowrap; }
+.zi-card, .zi-rest { position: relative; flex: none; width: 520px; max-width: calc(100% - 12px); border-radius: 14px; background: rgba(12, 19, 27, 0.86); }
+.zi-card { margin-top: 5px; padding: 12px 20px 13px; box-shadow: 0 4px 18px rgba(5, 10, 16, 0.35); overflow-wrap: break-word; }
+.zi-card.w400 { width: 400px; }
+.zi-card.w470 { width: 470px; }
+.zi-card.w550 { width: 550px; }
+.zi-card.w600 { width: 600px; }
+.zi-card .corner { position: absolute; width: 18px; height: 18px; border: 0 solid #ffcb52; }
+.zi-card .corner.a { left: 4px; top: 4px; border-width: 2px 0 0 2px; border-top-left-radius: 9px; }
+.zi-card .corner.b { right: 4px; top: 4px; border-width: 2px 2px 0 0; border-top-right-radius: 9px; }
+.zi-card .corner.c { left: 4px; bottom: 4px; border-width: 0 0 2px 2px; border-bottom-left-radius: 9px; }
+.zi-card .corner.d { right: 4px; bottom: 4px; border-width: 0 2px 2px 0; border-bottom-right-radius: 9px; }
+.zi-card .top, .zi-card .foot { font-size: 18px; line-height: 25px; font-weight: 500; color: #d5dfe6; }
+.zi-card .ai { float: right; margin-left: 12px; font-size: 17px; line-height: 25px; font-weight: 650; color: #8be8fa; }
+.zi-card .big { font-size: 27px; line-height: 33px; font-weight: 700; color: #ffd772; }
+.zi-card .big.long { font-size: 23px; line-height: 30px; }
+.zi-card .say { position: relative; padding-left: 20px; font-size: 24px; line-height: 31px; font-weight: 600; color: #fff; }
+.zi-card .say b { font-weight: 750; color: #ffd772; }
+.zi-card .say.first::before { content: "▸"; position: absolute; left: -2px; color: #ffcb52; font-size: 18px; }
+.zi-card ol { list-style: none; margin: 0; padding: 0; }
+.zi-card li { display: flex; gap: 12px; font-size: 20px; line-height: 27px; padding: 3px 0; font-weight: 600; color: #fff; }
+.zi-card li .n { flex: none; width: 16px; color: #ffd772; }
+.zi-card li .t { flex: 1; }
+.zi-card li .s { flex: 0 1 auto; max-width: 45%; font-size: 18px; font-weight: 500; color: #d5dfe6; text-align: right; }
+.zi-card li.on .t { color: #ffd772; }
+.zi-card li.seen, .zi-card li.seen .s { color: #a9b8c2; }
+.zi-card .bars { display: block; max-width: 100%; height: auto; margin: 6px 0; }
+.zi-card .bars text { font-size: 17px; font-weight: 600; fill: #fff; }
+.zi-card .bars .name { fill: #d5dfe6; }
+.zi-card .bars text.over { fill: #ffd772; }
+.zi-card .bars rect.plan { fill: #9fb2bf; }
+.zi-card .bars rect.you { fill: #6be79a; }
+.zi-card .bars rect.over { fill: #ffcb52; }
+.zi-field.zh-field { font-size: 25px; line-height: 33px; font-weight: 650; background: none; border-radius: 0; box-shadow: 0 2px 0 #ffcb52; margin: 0 0 8px; padding: 0 0 2px; }
+.zi-field.zh-field:focus-visible { outline: none; }
+.zi-rest { margin-top: 8px; padding: 8px 20px 9px; }
+.zi-rest p { display: flex; font-size: 17px; line-height: 25px; font-weight: 550; color: #e6edf2; }
+.zi-rest .name { flex: none; width: 96px; font-weight: 650; color: #9fe6f6; }
+.zi-rest .hole, .zi-rest .hole .name { color: #ffd772; }

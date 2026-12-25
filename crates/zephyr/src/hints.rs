@@ -183,9 +183,8 @@ impl Ask {
                 };
                 let first = there(&v["first"]);
                 let second = there(&v["second"]).filter(|n| first.is_some_and(|f| f != *n));
-                Ok(
-                    json!({"ai": true, "picks": [first, second].iter().flatten().collect::<Vec<_>>()}),
-                )
+                let picks: Vec<usize> = [first, second].into_iter().flatten().collect();
+                Ok(json!({"ai": true, "picks": picks}))
             }
             Ask::Syntax { .. } | Ask::Error { .. } => Ok(json!(bold(&v, LINE_MAX)?)),
             Ask::Ladder { lines, .. } => {
