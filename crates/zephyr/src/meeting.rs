@@ -3,13 +3,14 @@
 //! line it shows is the owner's own text or a built-in practice problem's.
 //!
 //! The rules live here, on the server, whatever the app shows:
-//! - `assist` (the nudge → hint → answer ladder) only in practice, off by default; a meeting
-//!   switched to real loses it, and no rung is given while it is off;
-//! - `aids` (what the proctor or interviewer approved, ticked one by one) only in real mode, none
-//!   by default; a meeting switched to practice loses them. None of them gives a hint, and in a
-//!   real coding test only what is ticked goes out;
+//! - every feature of an interview or a coding test is a switch of the meeting's own (`aids`), and
+//!   what is off neither shows nor goes out once it runs, in practice too;
+//! - the ones the other side is told about first (`told_first`: whatever a model makes, and in a
+//!   coding test every aid, the clock included) wait in a real one until the owner says they said
+//!   yes (`told`). They are off when a meeting is made real, a new one of them asks again, and the
+//!   end forgets the yes;
 //! - `play` and `kind` are fixed once the meeting starts, so real cannot be made practice
-//!   mid-meeting; the ladder answers only while live, and the end turns hints and aids off;
+//!   mid-meeting; the ladder answers only while live;
 //! - meeting text stays in the meeting tables: nothing here writes the inbox, a session, the
 //!   audit or a log line with it (a storage error is logged without it).
 //!
@@ -93,12 +94,31 @@ pub const RESUME_SECS: i64 = 30 * 60;
 /// the words a chat ends with, what to do when the mind goes blank in an interview, and for a
 /// coding test a sentence to say while writing and a check before handing in.
 pub const TAGS: &[&str] = &["they_ask", "my_q", "close", "if_blank", "say", "check"];
-/// The aids a proctor can approve for a real coding test, each on its own: where I was, break
-/// reminders, my own steps and words, the requirements, the problem a sentence at a time with its
-/// example, my checks before handing in.
-pub const CODE_AIDS: &[&str] = &["place", "breaks", "steps", "reqs", "reading", "checks"];
-/// The aids an interviewer can approve: where I was, break reminders, the question over my answer.
-pub const TALK_AIDS: &[&str] = &["place", "breaks", "question"];
+/// What an interview can show: the time left, a notice near the end, the time on this answer, the
+/// steps of an answer, the owner's cards, their questions, their line for a blank mind; and made by
+/// a model, the story that fits a question and the hints.
+pub const TALK_AIDS: &[&str] = &[
+    "left", "notice", "talk", "order", "cards", "qs", "blank", "pick", "hints",
+];
+/// What a coding test can show: the time left, break reminders, where I was, my own steps and
+/// words, the requirements, the problem a sentence at a time with its example, my checks before
+/// handing in; and made by a model, the plan.
+pub const CODE_AIDS: &[&str] = &[
+    "left", "breaks", "place", "steps", "reqs", "reading", "checks", "plan",
+];
+/// The switches a new meeting starts with: an interview's are the owner's own notes, a coding
+/// practice has all but the plan.
+const TALK_FIRST: &[&str] = &["left", "notice", "order", "cards", "qs", "blank"];
+const CODE_FIRST: &[&str] = &[
+    "left", "breaks", "place", "steps", "reqs", "reading", "checks",
+];
+/// The steps of an answer: Situation, Task, Action, Result, Takeaway; of a short one: Answer,
+/// Reason, Next.
+const STEPS: usize = 5;
+/// The most short lines a step holds, and the length of one and of its keywords.
+const STEP_LINES: usize = 3;
+const STEP_LINE_MAX: usize = 80;
+const STEP_KEYS_MAX: usize = 100;
 /// A story's name, and what questions it is good for.
 const NAME_MAX: usize = 60;
 const FITS_MAX: usize = 80;
@@ -132,9 +152,11 @@ pub struct Meeting {
     pub plan_at: Option<i64>,
     /// When the owner pressed "call started"; the clock counts from it, else from `started`.
     pub call_at: Option<i64>,
-    pub assist: bool,
-    /// Of a real meeting: the aids approved (`CODE_AIDS`, `TALK_AIDS`).
+    /// The switches that are on (`CODE_AIDS`, `TALK_AIDS`); a chat has none.
     pub aids: Vec<String>,
+    /// Of a real meeting, what the other side said to the ones they are told about first: `yes`,
+    /// `ask` (the owner will ask as it starts), or nothing yet.
+    pub told: Option<String>,
     /// Whether the desktop app may listen how long the owner talks (its level alone; nothing is
     /// kept). Never in a real coding test.
     pub mic: bool,
@@ -224,6 +246,36 @@ pub struct Card {
     /// A story's name, and the questions it is good for; "" on other cards.
     pub name: String,
     pub fits: String,
+    /// What to say at each step of the answer, written by the owner; empty where nothing is yet.
+    pub steps: Vec<Step>,
+}
+
+/// One step of a story: up to three short lines, and its keywords with commas between.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct Step {
+    #[serde(default)]
+    pub lines: Vec<String>,
+    #[serde(default)]
+    pub keys: String,
+}
+
+impl Card {
+    /// All of a story as one text, for a hint to be made from and held against.
+    fn story(&self) -> String {
+        let said: Vec<String> = (self.steps.iter())
+            .map(|s| {
+                let mut all = s.lines.clone();
+                all.push(s.keys.clone());
+                all.retain(|l| !l.is_empty());
+                all.join(". ")
+            })
+            .filter(|s| !s.is_empty())
+            .collect();
+        match said.is_empty() {
+            true => self.text.clone(),
+            false => said.join(" / "),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -829,7 +881,7 @@ fn draft(person: &str, actions: &[Action], en: bool) -> Draft {
 }
 
 /// Keeps the rules true after a change of kind or play: chat has no play and no aids, the
-/// others default to practice; real loses `assist`, practice loses the aids; only coding has a
+/// others default to practice and to their first switches; only coding has a
 /// problem.
 pub fn normalize(m: &mut Meeting) {
     if m.kind == "chat" {
@@ -837,14 +889,15 @@ pub fn normalize(m: &mut Meeting) {
     } else if m.play.is_none() {
         m.play = Some("practice".into());
     }
-    if m.play.as_deref() != Some("practice") {
-        m.assist = false;
-    }
     if !mic_allowed(m) {
         m.mic = false;
     }
-    let known = aids_of(m);
+    let known = aids_of(&m.kind);
     m.aids.retain(|a| known.contains(&a.as_str()));
+    // Nobody is told of anything in a practice, nor when none of it is on.
+    if m.play.as_deref() != Some("real") || !m.aids.iter().any(|a| told_first(&m.kind, a)) {
+        m.told = None;
+    }
     if m.kind != "coding" && (m.problem.is_some() || !m.reqs_custom.is_empty()) {
         m.problem = None;
         m.reqs_custom.clear();
@@ -858,13 +911,31 @@ fn mic_allowed(m: &Meeting) -> bool {
     m.kind != "coding" || m.play.as_deref() != Some("real")
 }
 
-/// The aids that can be approved for `m`: none but in real mode.
-fn aids_of(m: &Meeting) -> &'static [&'static str] {
-    match (m.play.as_deref(), m.kind.as_str()) {
-        (Some("real"), "coding") => CODE_AIDS,
-        (Some("real"), "interview") => TALK_AIDS,
+/// Every switch a meeting of this kind has.
+fn aids_of(kind: &str) -> &'static [&'static str] {
+    match kind {
+        "coding" => CODE_AIDS,
+        "interview" => TALK_AIDS,
         _ => &[],
     }
+}
+
+/// Whether the other side is told about this one before it may show in a real meeting.
+fn told_first(kind: &str, aid: &str) -> bool {
+    kind == "coding" || ["pick", "hints"].contains(&aid)
+}
+
+/// The switches as `play` begins with them: a real one with none the other side is told about.
+fn first_aids(kind: &str, play: Option<&str>) -> Vec<String> {
+    let all = match kind {
+        "coding" => CODE_FIRST,
+        "interview" => TALK_FIRST,
+        _ => &[],
+    };
+    (all.iter())
+        .filter(|a| play != Some("real") || !told_first(kind, a))
+        .map(|a| a.to_string())
+        .collect()
 }
 
 impl Meeting {
@@ -885,8 +956,8 @@ impl Meeting {
             ended: None,
             plan_at: None,
             call_at: None,
-            assist: false,
-            aids: vec![],
+            aids: first_aids(kind, None),
+            told: None,
             mic: false,
             cur: 0,
             problem: None,
@@ -927,14 +998,21 @@ impl Meeting {
         // Rule 5: of a real coding meeting only what was approved goes out: with nothing ticked,
         // the time alone. The owner's own lines stay theirs to edit in prep; from the start they
         // are hidden the same way.
-        let real = self.play.as_deref() == Some("real");
-        let real_code = real && self.kind == "coding";
-        let ticked = |aid: &str| self.aids.iter().any(|a| a == aid);
-        let may = |aid: &str| !real_code || ticked(aid);
+        // While it runs, only of the switches that are on and may show; the owner's window has it
+        // all to write in before, and what was theirs after.
+        let real_code = self.play.as_deref() == Some("real") && self.kind == "coding";
+        let may = |aid: &str| match self.kind.as_str() {
+            "chat" => true,
+            _ if running || real_code => self.shows(aid),
+            _ => true,
+        };
         let over = self.phase == "wrap";
         let hide_own = !may("reqs") && (running || over);
-        let hidden = |c: &Card| match c.tag.as_deref() {
-            Some("check") => !may("checks"),
+        let hidden = |c: &Card| match (self.kind.as_str(), c.tag.as_deref()) {
+            ("interview", Some("my_q")) => !may("qs"),
+            ("interview", Some("if_blank")) => !may("blank"),
+            ("interview", _) => !may("cards"),
+            (_, Some("check")) => !may("checks"),
             _ => !may("steps"),
         };
         let problem = match self.problem.as_deref().and_then(problem) {
@@ -972,11 +1050,13 @@ impl Meeting {
         } else {
             json!(self.reqs_custom)
         };
-        let cards: Vec<Value> = (self.cards.iter())
-            .filter(|c| !running || !hidden(c))
-            .map(|c| {
-                json!({"id": c.id, "text": c.text, "who": c.who, "done": c.done, "kw": c.kw,
-                       "todo": c.todo, "tag": c.tag, "name": c.name, "fits": c.fits})
+        // `i`: its place among them all, which `cur`, a note's card and a hint's `q` go by.
+        let cards: Vec<Value> = (self.cards.iter().enumerate())
+            .filter(|(_, c)| !running || self.kind == "chat" || !hidden(c))
+            .map(|(i, c)| {
+                json!({"id": c.id, "i": i, "text": c.text, "who": c.who, "done": c.done,
+                       "kw": c.kw, "todo": c.todo, "tag": c.tag, "name": c.name, "fits": c.fits,
+                       "steps": c.steps})
             })
             .collect();
         let wrap = self.wrap.as_ref().map(|w| {
@@ -986,12 +1066,16 @@ impl Meeting {
             }
             v
         });
-        // Marks belong to "where I was", a question typed in an interview to "the question".
-        let shown = |n: &Note| match (running && real, self.kind.as_str(), n.text.is_empty()) {
-            (true, "coding", _) => ticked("place"),
-            (true, _, false) => ticked("question"),
+        // Notes belong to "where I was", a question typed in an interview to the cards.
+        let shown = |n: &Note| match (running, self.kind.as_str(), n.text.is_empty()) {
+            (true, "coding", _) => may("place"),
+            (true, "interview", false) => may("cards"),
             _ => true,
         };
+        let timed = !running || ["left", "notice"].iter().any(|a| may(a));
+        let show: Vec<&str> = (aids_of(&self.kind).iter().copied())
+            .filter(|a| self.shows(a))
+            .collect();
         let notes: Vec<Value> = (self.notes.iter())
             .filter(|n| shown(n))
             .map(|n| json!({"id": n.id, "at": n.at, "text": n.text, "card": n.card}))
@@ -1003,10 +1087,11 @@ impl Meeting {
         json!({
             "id": self.id, "title": self.title, "kind": self.kind, "play": self.play,
             "person": self.person, "lang": self.lang, "purpose": self.purpose,
-            "phase": self.phase, "minutes": self.minutes, "created": self.created,
+            "phase": self.phase, "minutes": timed.then_some(self.minutes), "created": self.created,
             "started": self.started, "ended": self.ended, "call_at": self.call_at,
             "plan_at": self.plan_at,
-            "assist": self.assist, "aids": self.aids, "mic": self.mic, "cur": self.cur, "problem": problem,
+            "aids": self.aids, "told": self.told, "show": show, "mic": self.mic, "cur": self.cur,
+            "problem": problem,
             "cards": cards, "notes": notes,
             "reqs_done": if running && !may("reqs") { &[][..] } else { &self.reqs_done[..] },
             "reqs_custom": reqs_custom, "rungs": self.rungs, "stages": stages, "wrap": wrap,
@@ -1031,13 +1116,22 @@ impl Meeting {
         })
     }
 
-    /// Whether a hint may be given now: in practice, with hints on, while it runs.
-    fn hinted(&self) -> bool {
-        self.phase == "live" && self.assist && self.practice()
+    /// Whether a switch may show: it is on, and in a real meeting the other side said yes to it if
+    /// they are told about it first.
+    fn shows(&self, aid: &str) -> bool {
+        self.aids.iter().any(|a| a == aid)
+            && (self.play.as_deref() != Some("real")
+                || !told_first(&self.kind, aid)
+                || self.told.as_deref() == Some("yes"))
     }
 
-    fn practice(&self) -> bool {
-        self.kind != "chat" && self.play.as_deref() == Some("practice")
+    /// Whether a hint may be given now: while it runs, with the switch for it showing.
+    fn hinted(&self) -> bool {
+        let of = match self.kind.as_str() {
+            "coding" => "plan",
+            _ => "hints",
+        };
+        self.phase == "live" && self.shows(of)
     }
 }
 
@@ -1276,8 +1370,11 @@ pub fn handle_at(store: &Store, method: &str, p: &Value, now: i64) -> Result<Val
             }
             m.phase = "wrap".into();
             m.ended = Some(now);
-            m.assist = false;
-            m.aids.clear();
+            // A yes is for this meeting as it was: gone back to, the owner asks again.
+            let kind = m.kind.clone();
+            m.aids
+                .retain(|a| m.play.as_deref() != Some("real") || !told_first(&kind, a));
+            m.told = None;
             m.mic = false;
             m.wrap = Some(match m.wrap.take() {
                 Some(w) => refill(&m, w),
@@ -1308,8 +1405,11 @@ pub fn handle_at(store: &Store, method: &str, p: &Value, now: i64) -> Result<Val
             }
             m.phase = "live".into();
             m.ended = None;
-            m.assist = false;
-            m.aids.clear();
+            // A yes is for this meeting as it was: gone back to, the owner asks again.
+            let kind = m.kind.clone();
+            m.aids
+                .retain(|a| m.play.as_deref() != Some("real") || !told_first(&kind, a));
+            m.told = None;
             m.mic = false;
             save(store, m)
         }
@@ -1370,6 +1470,7 @@ fn meeting_save(store: &Store, p: &Value, now: i64) -> Result<Value, Refusal> {
                 if *kind != m.kind {
                     m.kind = kind.clone();
                     m.play = None;
+                    m.aids = first_aids(kind, None);
                 }
             }
             m
@@ -1385,7 +1486,8 @@ fn meeting_save(store: &Store, p: &Value, now: i64) -> Result<Value, Refusal> {
         if play != m.play && m.phase != "prep" {
             return Err(bad("play is fixed after start"));
         }
-        m.play = play;
+        let was = std::mem::replace(&mut m.play, play).or(Some("practice".into()));
+        replay(&mut m, was);
     }
     if let Some(lang) = lang {
         m.lang = lang;
@@ -1542,6 +1644,10 @@ fn apply_cards(m: &mut Meeting, given: &Value) -> Result<(), Refusal> {
             kw,
             todo: todo.unwrap_or(old.as_ref().is_some_and(|o| o.todo)),
             tag: tag.unwrap_or(old.as_ref().and_then(|o| o.tag.clone())),
+            steps: match &c["steps"] {
+                Value::Null => old.as_ref().map(|o| o.steps.clone()).unwrap_or_default(),
+                v => steps_of(v)?,
+            },
             name: name.unwrap_or_else(|| was(|o| o.name)),
             fits: fits.unwrap_or_else(|| was(|o| o.fits)),
         });
@@ -1553,8 +1659,51 @@ fn apply_cards(m: &mut Meeting, given: &Value) -> Result<(), Refusal> {
     Ok(())
 }
 
+/// A story's steps as they are sent: at most five, each of at most three lines.
+fn steps_of(v: &Value) -> Result<Vec<Step>, Refusal> {
+    let list = v.as_array().ok_or_else(|| bad("steps must be a list"))?;
+    if list.len() > STEPS {
+        return Err(bad(format!("at most {STEPS} steps")));
+    }
+    let mut all = vec![];
+    for s in list {
+        let mut lines = vec![];
+        for l in s["lines"].as_array().into_iter().flatten() {
+            lines.extend(
+                text(&json!({"line": l}), "line", STEP_LINE_MAX)?.filter(|l| !l.is_empty()),
+            );
+        }
+        if lines.len() > STEP_LINES {
+            return Err(bad(format!("at most {STEP_LINES} lines a step")));
+        }
+        let keys = text(s, "keys", STEP_KEYS_MAX)?.unwrap_or_default();
+        all.push(Step { lines, keys });
+    }
+    // Nothing written at all is no steps.
+    let empty = all.iter().all(|s| *s == Step::default());
+    Ok(if empty { vec![] } else { all })
+}
+
 fn text_field(c: &Value, key: &str) -> Result<Option<String>, Refusal> {
     text(c, key, 20)
+}
+
+/// After a change of play: made real, nothing the other side is told about is on; made practice,
+/// what a real coding test had off is back.
+fn replay(m: &mut Meeting, was: Option<String>) {
+    if was.is_none() || was == m.play {
+        return;
+    }
+    let kind = m.kind.clone();
+    m.told = None;
+    match m.play.as_deref() {
+        Some("real") => m.aids.retain(|a| !told_first(&kind, a)),
+        play => {
+            let first = first_aids(&kind, play);
+            m.aids
+                .extend(first.into_iter().filter(|_| kind == "coding"));
+        }
+    }
 }
 
 fn meeting_set(store: &Store, p: &Value, now: i64) -> Result<Value, Refusal> {
@@ -1562,6 +1711,7 @@ fn meeting_set(store: &Store, p: &Value, now: i64) -> Result<Value, Refusal> {
     if m.phase == "wrap" {
         return Err(bad("the meeting has ended"));
     }
+    let was = m.play.clone();
     if let Some(play) = one_of(text(p, "play", 20)?, "play", &["practice", "real"])? {
         if m.kind == "chat" {
             return Err(bad("a chat has no practice or real mode"));
@@ -1571,36 +1721,46 @@ fn meeting_set(store: &Store, p: &Value, now: i64) -> Result<Value, Refusal> {
         }
         m.play = Some(play);
     }
-    // A change of play first, so its side effects (rules 1 and 2) apply before the switches.
+    // A change of play first, so its side effects apply before the switches.
+    replay(&mut m, was);
     normalize(&mut m);
-    if let Some(on) = flag(p, "assist")? {
-        if on && !m.practice() {
-            return Err(bad("assist is only for practice"));
-        }
-        m.assist = on;
-    }
     if let Some(on) = flag(p, "mic")? {
         if on && !mic_allowed(&m) {
             return Err(bad("the microphone is never on in a real coding test"));
         }
         m.mic = on;
     }
-    // Every one approved, by name: what is not in the list is off.
+    // Every one that is on, by name. One more of those the other side is told about asks again.
     if !p["aids"].is_null() {
         let given = p["aids"]
             .as_array()
             .ok_or_else(|| bad("aids must be a list"))?;
-        let known = aids_of(&m);
+        let known = aids_of(&m.kind);
         if !given.is_empty() && known.is_empty() {
-            return Err(bad("aids are only for real mode"));
+            return Err(bad("a chat has no aids"));
         }
         if (given.iter()).any(|a| !a.as_str().is_some_and(|a| known.contains(&a))) {
             return Err(bad(format!("aids must be of {}", known.join(", "))));
         }
-        m.aids = (known.iter())
+        let on: Vec<String> = (known.iter())
             .filter(|k| given.iter().any(|a| a == *k))
             .map(|k| k.to_string())
             .collect();
+        if on
+            .iter()
+            .any(|a| told_first(&m.kind, a) && !m.aids.contains(a))
+        {
+            m.told = None;
+        }
+        m.aids = on;
+        normalize(&mut m);
+    }
+    if let Some(told) = one_of(text(p, "told", 10)?, "told", &["yes", "ask", ""])? {
+        let any = m.aids.iter().any(|a| told_first(&m.kind, a));
+        if !told.is_empty() && !(any && m.play.as_deref() == Some("real")) {
+            return Err(bad("there is nothing to tell them about"));
+        }
+        m.told = Some(told).filter(|t| !t.is_empty());
     }
     match flag(p, "call_start")? {
         None => {}
@@ -1671,17 +1831,32 @@ fn hint_begin(store: &Store, p: &Value) -> Result<Value, Refusal> {
             let card = usize::try_from(at).ok().and_then(|i| m.cards.get(i));
             card.map(|c| Ask::Story {
                 rung: now["rung"].as_i64().unwrap_or(1),
-                card: c.text.clone(),
+                card: c.story(),
                 en,
             })
         });
         return Ok(json!({"now": now, "ask": ask.flatten()}));
     }
+    let want = one_of(text(q, "want", 20)?, "want", &["syntax", "error", "pick"])?;
+    // Which of the owner's stories fits what was asked.
+    if want.as_deref() == Some("pick") {
+        if m.phase != "live" || m.kind != "interview" || !m.shows("pick") {
+            return Err(bad("the pick is off"));
+        }
+        let cards: Vec<(usize, String)> = (m.cards.iter().enumerate())
+            .filter(|(_, c)| c.tag.is_none() && !c.todo)
+            .map(|(i, c)| (i, format!("{} ({}): {}", c.name, c.fits, c.story())))
+            .collect();
+        let question = multiline(q, "text", NOTE_MAX)?.unwrap_or_default();
+        if question.is_empty() || cards.is_empty() {
+            return Err(bad("a question and a story are required"));
+        }
+        return Ok(json!({"now": null, "ask": Ask::Pick { question, cards }}));
+    }
     allowed(&m)?;
     if m.kind != "coding" {
-        return Err(bad("only a coding practice is asked about"));
+        return Err(bad("only a coding test is asked about"));
     }
-    let want = one_of(text(q, "want", 20)?, "want", &["syntax", "error"])?;
     let said = |max| {
         let said = multiline(q, "text", max)?.unwrap_or_default();
         match said.is_empty() {
@@ -1706,6 +1881,12 @@ fn hint_begin(store: &Store, p: &Value) -> Result<Value, Refusal> {
 /// again, as the meeting may have ended while it was asked.
 fn hint_end(store: &Store, p: &Value, now: i64) -> Result<Value, Refusal> {
     let mut m = load(store, id_of(p, "id")?)?;
+    if p["ask"]["want"] == "pick" {
+        return match m.phase == "live" && m.shows("pick") {
+            true => Ok(p["said"].clone()),
+            false => Err(bad("the pick is off")),
+        };
+    }
     allowed(&m)?;
     let odd = |_| bad("the hint could not be read");
     match p["ask"]["want"].as_str() {
@@ -1730,14 +1911,14 @@ fn hint_end(store: &Store, p: &Value, now: i64) -> Result<Value, Refusal> {
     }
 }
 
-/// Rule 1: hints only in a live practice with hints on.
+/// Hints only while it runs, with the switch for them showing.
 fn allowed(m: &Meeting) -> Result<(), Refusal> {
     if m.phase != "live" {
         return Err(bad("the ladder is only open while live"));
     }
     match m.hinted() {
         true => Ok(()),
-        false => Err(bad("assist is off")),
+        false => Err(bad("hints are off")),
     }
 }
 
@@ -1776,12 +1957,7 @@ fn own_rung(store: &Store, mut m: Meeting, n: i64) -> Result<Value, Refusal> {
 
 fn meeting_ladder(store: &Store, p: &Value) -> Result<Value, Refusal> {
     let mut m = load(store, id_of(p, "id")?)?;
-    if m.phase != "live" {
-        return Err(bad("the ladder is only open while live"));
-    }
-    if !(m.assist && m.practice()) {
-        return Err(bad("assist is off"));
-    }
+    allowed(&m)?;
     let n = id_of(p, "rung")?;
     let last = match m.kind == "coding" {
         true => CODE_RUNGS,
@@ -1801,7 +1977,11 @@ fn meeting_ladder(store: &Store, p: &Value) -> Result<Value, Refusal> {
         };
         let card = (usize::try_from(q).ok().and_then(|q| m.cards.get(q)))
             .ok_or_else(|| bad("no story card there"))?;
-        story_rung(card, n, english(&m.lang))
+        let card = Card {
+            text: card.story(),
+            ..card.clone()
+        };
+        story_rung(&card, n, english(&m.lang))
     };
     if n > m.rungs {
         m.rungs = n;
@@ -1983,6 +2163,7 @@ mod tests {
             tag: None,
             name: String::new(),
             fits: String::new(),
+            steps: vec![],
         }
     }
 
@@ -2039,7 +2220,7 @@ mod tests {
                 .unwrap();
                 assert!(!hangul(&m["problem"]), "{}", m["problem"]);
                 let id = m["id"].clone();
-                call(&s, "set", json!({"id": id, "assist": true})).unwrap();
+                call(&s, "set", json!({"id": id, "aids": ["reqs", "plan"]})).unwrap();
                 call(&s, "start", json!({"id": id})).unwrap();
                 for rung in 1..=3 {
                     let r = call(&s, "ladder", json!({"id": id, "rung": rung})).unwrap();
@@ -2084,20 +2265,36 @@ mod tests {
         let mut m = Meeting::new("interview", 0);
         normalize(&mut m);
         assert_eq!(m.play.as_deref(), Some("practice"));
-        m.assist = true;
+        assert_eq!(
+            m.aids, TALK_FIRST,
+            "their own notes, and nothing a model makes"
+        );
+        m.aids = vec!["order".into(), "reqs".into(), "hints".into()];
+        m.told = Some("yes".into());
+        normalize(&mut m);
+        assert_eq!(
+            m.aids,
+            ["order", "hints"],
+            "an interview has no requirements"
+        );
+        assert_eq!(m.told, None, "nobody is told of a practice");
+        assert!(m.shows("hints"));
         m.play = Some("real".into());
+        assert!(
+            !m.shows("hints") && m.shows("order"),
+            "a real one waits for the yes"
+        );
+        m.told = Some("ask".into());
+        assert!(!m.shows("hints"));
+        m.told = Some("yes".into());
         normalize(&mut m);
-        assert!(!m.assist, "real turns assist off");
-        m.aids = vec!["place".into(), "reqs".into()];
+        assert!(m.shows("hints"));
+        m.aids = vec!["order".into()];
         normalize(&mut m);
-        assert_eq!(m.aids, ["place"], "an interview has no requirements");
-        m.play = Some("practice".into());
-        normalize(&mut m);
-        assert!(m.aids.is_empty(), "practice needs no approval");
+        assert_eq!(m.told, None, "a yes to nothing is none");
         m.kind = "chat".into();
-        m.assist = true;
         normalize(&mut m);
-        assert_eq!((m.play.clone(), m.assist, m.aids.len()), (None, false, 0));
+        assert_eq!((m.play.clone(), m.aids.len()), (None, 0));
         m.kind = "interview".into();
         m.problem = Some("pair".into());
         m.cur = 5;
@@ -2248,10 +2445,10 @@ mod tests {
             BAD
         );
         assert_eq!(
-            refused(call(&s, "set", json!({"id": id, "aids": ["place"]}))),
+            refused(call(&s, "set", json!({"id": id, "aids": ["cards"]}))),
             BAD
         );
-        call(&s, "set", json!({"id": id, "assist": true})).unwrap();
+        call(&s, "set", json!({"id": id, "aids": ["reqs", "plan"]})).unwrap();
         assert_eq!(
             refused(call(&s, "ladder", json!({"id": id, "rung": 1}))),
             BAD,
@@ -2289,12 +2486,12 @@ mod tests {
         // A failed call changes nothing.
         let m = call(&s, "get", json!({"id": id})).unwrap();
         assert_eq!(
-            (&m["play"], &m["assist"], &m["rungs"]),
-            (&json!("practice"), &json!(true), &json!(5))
+            (&m["play"], &m["show"], &m["rungs"]),
+            (&json!("practice"), &json!(["reqs", "plan"]), &json!(5))
         );
         // The end turns the switches off and closes the ladder and `set`.
         let m = call(&s, "end", json!({"id": id})).unwrap();
-        assert_eq!((&m["assist"], &m["aids"]), (&json!(false), &json!([])));
+        assert_eq!(m["aids"], json!(["reqs", "plan"]), "a practice keeps them");
         assert_eq!(
             refused(call(&s, "ladder", json!({"id": id, "rung": 1}))),
             BAD

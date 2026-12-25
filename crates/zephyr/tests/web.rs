@@ -3723,6 +3723,8 @@ fn model_says(body: &[u8]) -> String {
             "Cause found → monitoring added → nobody complained",
             "monitoring",
         )
+    } else if asked.contains("<stories>") {
+        json!({"first": 1, "second": 9})
     } else if asked.contains("<card>") {
         line("Two teams → split the release", "split the release")
     } else {
@@ -3767,7 +3769,8 @@ async fn practice_hints_come_from_the_model_and_only_in_practice() {
         .meeting("save", live("interview", "practice", cards.clone()))
         .await;
     let id = m["id"].clone();
-    ws.meeting("set", json!({"id": id, "assist": true})).await;
+    ws.meeting("set", json!({"id": id, "aids": ["cards", "hints"]}))
+        .await;
     ws.meeting("start", json!({"id": id})).await;
     // No key yet: the built-in hint, and nothing was asked.
     let plain = ws
@@ -3832,7 +3835,8 @@ async fn practice_hints_come_from_the_model_and_only_in_practice() {
         -32602,
         "hints off"
     );
-    ws.meeting("set", json!({"id": id, "assist": true})).await;
+    ws.meeting("set", json!({"id": id, "aids": ["reqs", "plan"]}))
+        .await;
     let rungs = [
         ("post", json!("Count a short list by hand")),
         (
@@ -3878,17 +3882,48 @@ async fn practice_hints_come_from_the_model_and_only_in_practice() {
     ws.meeting("end", json!({"id": id})).await;
     assert_eq!(ws.meeting_err("ask", ask).await, -32602, "over");
 
-    // Never in a real one, with aids or not, and nothing is asked.
-    for (kind, rest) in [("interview", cards), ("coding", own)] {
+    // In a real one nothing is asked until the switch is on and the other side said yes.
+    for (kind, rest, aid) in [("interview", cards, "hints"), ("coding", own, "plan")] {
         let m = ws.meeting("save", live(kind, "real", rest)).await;
         let id = m["id"].clone();
-        ws.meeting("set", json!({"id": id, "aids": ["place"]}))
-            .await;
         ws.meeting("start", json!({"id": id})).await;
-        let ladder = json!({"id": id, "rung": 1, "q": 0});
+        let ladder = json!({"id": id, "rung": 2, "q": 0});
+        for set in [
+            json!({"id": id}),
+            json!({"id": id, "aids": [aid]}),
+            json!({"id": id, "told": "ask"}),
+        ] {
+            let m = ws.meeting("set", set).await;
+            assert!(!m["show"].as_array().unwrap().contains(&json!(aid)), "{m}");
+            assert_eq!(ws.meeting_err("ladder", ladder.clone()).await, -32602);
+            let ask = json!({"id": id, "want": "error", "text": "KeyError: 7"});
+            assert_eq!(ws.meeting_err("ask", ask).await, -32602);
+            let pick = json!({"id": id, "want": "pick", "text": "a conflict"});
+            assert_eq!(ws.meeting_err("ask", pick).await, -32602);
+        }
+        let mut got = stub.got.lock().await;
+        assert!(got.try_recv().is_err(), "a refused hint asks nobody");
+        drop(got);
+        let m = ws.meeting("set", json!({"id": id, "told": "yes"})).await;
+        assert!(m["show"].as_array().unwrap().contains(&json!(aid)), "{m}");
+        assert_eq!(ws.meeting("ladder", ladder.clone()).await["ai"], true);
+        stub.next().await;
+        // One more of them asks again, and until then none of them shows.
+        let more = if kind == "coding" { "steps" } else { "pick" };
+        let m = ws
+            .meeting("set", json!({"id": id, "aids": [aid, more]}))
+            .await;
+        assert_eq!((&m["told"], &m["show"]), (&Value::Null, &json!([])), "{m}");
         assert_eq!(ws.meeting_err("ladder", ladder).await, -32602);
-        let ask = json!({"id": id, "want": "error", "text": "KeyError: 7"});
-        assert_eq!(ws.meeting_err("ask", ask).await, -32602);
+        if kind == "interview" {
+            // The story that fits what was asked, only of the ones that are there.
+            ws.meeting("set", json!({"id": id, "told": "yes"})).await;
+            let pick = json!({"id": id, "want": "pick", "text": "a conflict"});
+            let got = ws.meeting("ask", pick).await;
+            assert_eq!((&got["picks"], &got["ai"]), (&json!([1]), &json!(true)));
+            stub.next().await;
+        }
+        ws.meeting("end", json!({"id": id})).await;
     }
     let mut got = stub.got.lock().await;
     assert!(got.try_recv().is_err(), "a refused hint asks nobody");
@@ -4238,8 +4273,8 @@ async fn meetings_are_made_read_changed_listed_and_deleted() {
         "chat forces play null, and English is the default: {m}"
     );
     assert_eq!(
-        (&m["assist"], &m["aids"], &m["cur"]),
-        (&json!(false), &json!([]), &json!(0))
+        (&m["show"], &m["aids"], &m["cur"]),
+        (&json!([]), &json!([]), &json!(0))
     );
     assert_eq!(m["cards"][0]["kw"], "팀 분위기");
     assert_eq!(m["cards"][1]["who"], "ai");
@@ -4512,53 +4547,42 @@ async fn the_meeting_rules_are_kept_by_the_server() {
         .await;
     let id = iv["id"].clone();
     assert_eq!(iv["play"], "real");
-    // Rule 1: no assist in real mode, nor in a chat.
-    assert_eq!(
-        ws.meeting_err("set", json!({"id": id, "assist": true}))
-            .await,
-        -32602
-    );
-    assert_eq!(
-        ws.meeting_err("set", json!({"id": chat, "assist": true}))
-            .await,
-        -32602
-    );
-    assert_eq!(
-        ws.meeting_err("set", json!({"id": chat, "aids": ["place"]}))
-            .await,
-        -32602
-    );
-    assert_eq!(
-        ws.meeting_err("set", json!({"id": chat, "play": "practice"}))
-            .await,
-        -32602
-    );
-    // Rule 2: aids in real only, each by its name.
+    // Rule 1: a real one begins with the owner's own notes, and a chat has no switches.
+    let own = json!(["left", "notice", "order", "cards", "qs", "blank"]);
+    assert_eq!((&iv["aids"], &iv["told"]), (&own, &Value::Null));
+    for p in [
+        json!({"id": chat, "aids": ["left"]}),
+        json!({"id": chat, "play": "practice"}),
+        json!({"id": id, "aids": ["everything"]}),
+        json!({"id": id, "told": "maybe"}),
+        // Nobody can say yes to nothing.
+        json!({"id": id, "told": "yes"}),
+    ] {
+        assert_eq!(ws.meeting_err("set", p.clone()).await, -32602, "{p}");
+    }
+    // Rule 2: what a model makes waits for the other side's yes.
     let m = ws
-        .meeting("set", json!({"id": id, "aids": ["place"]}))
+        .meeting("set", json!({"id": id, "aids": ["left", "hints"]}))
         .await;
     assert_eq!(
-        (&m["aids"], &m["assist"]),
-        (&json!(["place"]), &json!(false))
+        (&m["aids"], &m["show"]),
+        (&json!(["left", "hints"]), &json!(["left"]))
     );
-    assert_eq!(
-        ws.meeting_err("set", json!({"id": id, "aids": ["everything"]}))
-            .await,
-        -32602
-    );
+    let m = ws.meeting("set", json!({"id": id, "told": "yes"})).await;
+    assert_eq!(m["show"], json!(["left", "hints"]));
     let m = ws
         .meeting("set", json!({"id": id, "play": "practice"}))
         .await;
     assert_eq!(
-        (&m["play"], &m["aids"]),
-        (&json!("practice"), &json!([])),
-        "practice takes the aids away"
+        (&m["play"], &m["show"], &m["told"]),
+        (&json!("practice"), &json!(["left", "hints"]), &Value::Null),
+        "nobody is told of a practice"
     );
-    assert_eq!(
-        ws.meeting_err("set", json!({"id": id, "aids": ["place"]}))
-            .await,
-        -32602
-    );
+    // Made real again, by either method, that group is off.
+    let m = ws.meeting("set", json!({"id": id, "play": "real"})).await;
+    assert_eq!((&m["aids"], &m["told"]), (&json!(["left"]), &Value::Null));
+    ws.meeting("set", json!({"id": id, "play": "practice"}))
+        .await;
     // The microphone: off by default, one meeting at a time, never in a real coding test.
     assert_eq!(m["mic"], false);
     let m = ws.meeting("set", json!({"id": chat, "mic": true})).await;
@@ -4576,25 +4600,26 @@ async fn the_meeting_rules_are_kept_by_the_server() {
         -32602
     );
     // The same by `meeting_save`; and a refused call changes nothing.
-    ws.meeting("set", json!({"id": id, "assist": true})).await;
+    ws.meeting("set", json!({"id": id, "aids": ["left", "hints"]}))
+        .await;
     let m = ws.meeting("save", json!({"id": id, "play": "real"})).await;
-    assert_eq!(m["assist"], false);
+    assert_eq!(m["aids"], json!(["left"]));
     assert_eq!(
-        ws.meeting_err("set", json!({"id": id, "aids": ["place"], "cur": 9}))
+        ws.meeting_err("set", json!({"id": id, "aids": ["cards"], "cur": 9}))
             .await,
         -32602
     );
     assert_eq!(
         ws.meeting("get", json!({"id": id})).await["aids"],
-        json!([])
+        json!(["left"])
     );
-    // No rung while assist is off, nor before the start even with it on.
+    // No rung while the hints are off, nor before the start even with it on.
     assert_eq!(
         ws.meeting_err("ladder", json!({"id": id, "rung": 1})).await,
         -32602
     );
-    ws.meeting("set", json!({"id": id, "play": "practice", "assist": true}))
-        .await;
+    let on = json!({"id": id, "play": "practice", "aids": ["cards", "hints"]});
+    ws.meeting("set", on).await;
     assert_eq!(
         ws.meeting_err("ladder", json!({"id": id, "rung": 1})).await,
         -32602,
@@ -4621,8 +4646,8 @@ async fn the_meeting_rules_are_kept_by_the_server() {
         .meeting("set", json!({"id": id, "play": "practice"}))
         .await;
     assert_eq!(
-        (&m["play"], &m["assist"]),
-        (&json!("practice"), &json!(true))
+        (&m["play"], &m["show"]),
+        (&json!("practice"), &json!(["cards", "hints"]))
     );
     let real = ws
         .meeting(
@@ -4635,36 +4660,35 @@ async fn the_meeting_rules_are_kept_by_the_server() {
     assert_eq!(
         ws.meeting_err(
             "set",
-            json!({"id": real, "play": "practice", "assist": true})
+            json!({"id": real, "play": "practice", "aids": ["hints"]})
         )
         .await,
         -32602,
         "real stays real"
     );
     let m = ws
-        .meeting("set", json!({"id": real, "aids": ["breaks"]}))
+        .meeting(
+            "set",
+            json!({"id": real, "aids": ["order", "hints"], "told": "yes"}),
+        )
         .await;
     assert_eq!(
         (&m["play"], &m["aids"]),
-        (&json!("real"), &json!(["breaks"]))
+        (&json!("real"), &json!(["order", "hints"]))
     );
-    // The end turns both switches off, closes the ladder and freezes `set`.
-    let ended = ws.meeting("end", json!({"id": id})).await;
-    assert_eq!(
-        (&ended["assist"], &ended["aids"]),
-        (&json!(false), &json!([]))
-    );
+    // The end forgets the yes, closes the ladder and freezes `set`.
+    ws.meeting("end", json!({"id": id})).await;
     let ended = ws.meeting("end", json!({"id": real})).await;
     assert_eq!(
-        (&ended["assist"], &ended["aids"]),
-        (&json!(false), &json!([]))
+        (&ended["told"], &ended["aids"]),
+        (&Value::Null, &json!(["order"]))
     );
     assert_eq!(
         ws.meeting_err("ladder", json!({"id": id, "rung": 1})).await,
         -32602
     );
     for p in [
-        json!({"id": id, "assist": true}),
+        json!({"id": id, "aids": ["left"]}),
         json!({"id": real, "aids": []}),
         json!({"id": id, "cur": 0}),
     ] {
@@ -4678,6 +4702,15 @@ async fn the_meeting_rules_are_kept_by_the_server() {
         .await;
     assert_eq!(m["play"], Value::Null);
     gw.shutdown().await;
+}
+
+/// Turns on exactly `aids` in a real test, with the yes they need, if there are any.
+async fn allow(ws: &mut Ws, id: &Value, aids: &Value) -> Value {
+    let mut p = json!({"id": id, "aids": aids});
+    if aids != &json!([]) {
+        p["told"] = json!("yes");
+    }
+    ws.meeting("set", p).await
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -4705,14 +4738,17 @@ async fn a_real_coding_meeting_sends_only_what_was_approved() {
     );
     // Each aid brings its own part and no other.
     let on = ws
-        .meeting("set", json!({"id": id, "aids": ["reading"]}))
+        .meeting("set", json!({"id": id, "aids": ["reading"], "told": "yes"}))
         .await;
     assert!(
         on["problem"]["text"].is_string() && on["problem"]["example"].is_array(),
         "{on}"
     );
     let on = ws
-        .meeting("set", json!({"id": id, "aids": ["breaks", "reqs"]}))
+        .meeting(
+            "set",
+            json!({"id": id, "aids": ["breaks", "reqs"], "told": "yes"}),
+        )
         .await;
     assert!(
         on["problem"]["reqs"].is_array()
@@ -4725,9 +4761,22 @@ async fn a_real_coding_meeting_sends_only_what_was_approved() {
         off["problem"]["text"].is_null() && off["problem"]["reqs"].is_null(),
         "{off}"
     );
+    let two = json!({"title": "2", "kind": "coding", "play": "real", "cards": [{"text": "Mine"}]});
+    let id2 = ws.meeting("save", two).await["id"].clone();
+    ws.meeting("start", json!({"id": id2})).await;
     let ended = ws.meeting("end", json!({"id": id})).await;
     assert!(ended["problem"]["text"].is_null(), "{ended}");
     assert_eq!(ended["problem"]["n_reqs"], 5, "{ended}");
+    // Ticked but not said yes to, nothing goes out either.
+    let m = ws
+        .meeting("set", json!({"id": id2, "aids": ["steps", "left"]}))
+        .await;
+    assert_eq!(
+        (&m["show"], &m["minutes"], &m["cards"]),
+        (&json!([]), &Value::Null, &json!([])),
+        "{m}"
+    );
+    ws.meeting("delete", json!({"id": id2})).await;
     // The owner's own steps and checks, live: only the ones ticked.
     let cards = json!([{"text": "Read it twice"}, {"text": "Empty input", "tag": "check"}]);
     let own = json!({"title": "o", "kind": "coding", "play": "real", "cards": cards});
@@ -4746,7 +4795,7 @@ async fn a_real_coding_meeting_sends_only_what_was_approved() {
         (json!(["checks"]), vec!["Empty input"]),
         (json!(["place", "breaks", "reqs", "reading"]), vec![]),
     ] {
-        let m = ws.meeting("set", json!({"id": id, "aids": aids})).await;
+        let m = allow(&mut ws, &id, &aids).await;
         assert_eq!(texts(&m), want);
     }
     // The rest of what an unticked aid has: the marks, the stages, the checks made, the lines.
@@ -4767,7 +4816,7 @@ async fn a_real_coding_meeting_sends_only_what_was_approved() {
         (json!(["reqs"]), 0, 0, 1, true, false),
         (json!(["reading"]), 0, 0, 0, false, true),
     ] {
-        ws.meeting("set", json!({"id": id, "aids": aids})).await;
+        allow(&mut ws, &id, &aids).await;
         let m = ws.meeting("get", json!({"id": id})).await;
         let n = |key: &str| m[key].as_array().unwrap().len();
         assert_eq!(
@@ -4807,6 +4856,73 @@ async fn a_real_coding_meeting_sends_only_what_was_approved() {
         )
         .await;
     assert!(p["problem"]["text"].is_string() && p["problem"]["reqs"].is_array());
+    gw.shutdown().await;
+}
+
+/// Every switch of an interview by itself, in a practice and in a real one: what is off never goes
+/// out, whichever it is.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_interview_sends_only_what_is_on() {
+    let (gw, mut ws) = meeting_ws("meeting-switches").await;
+    let steps = json!([{"lines": ["STORY line"], "keys": "KEYS one"}, {}, {"lines": ["did it"]}]);
+    let cards = json!([
+        {"text": "x", "name": "NAME", "steps": steps},
+        {"text": "WHYUS a small team", "tag": "they_ask"},
+        {"text": "MYQ first days", "tag": "my_q"},
+        {"text": "BLANK a moment", "tag": "if_blank"}]);
+    for play in ["practice", "real"] {
+        let m =
+            json!({"title": "s", "kind": "interview", "play": play, "minutes": 47, "cards": cards});
+        let m = ws.meeting("save", m).await;
+        assert_eq!(m["cards"][0]["steps"][0]["keys"], "KEYS one", "{m}");
+        assert_eq!(
+            m["cards"][0]["steps"][1]["lines"],
+            json!([]),
+            "empty stays empty"
+        );
+        let id = m["id"].clone();
+        ws.meeting("start", json!({"id": id})).await;
+        ws.meeting("note", json!({"id": id, "text": "ASKED it"}))
+            .await;
+        for aid in [
+            "", "left", "notice", "talk", "order", "cards", "qs", "blank", "pick", "hints",
+        ] {
+            let aids: Vec<&str> = [aid].into_iter().filter(|a| !a.is_empty()).collect();
+            let told = play == "real" && ["pick", "hints"].contains(&aid);
+            let m = ws.meeting("set", json!({"id": id, "aids": aids})).await;
+            assert_eq!(m["show"], json!(if told { vec![] } else { aids }), "{m}");
+            let all = ws.meeting("get", json!({"id": id})).await.to_string();
+            for (word, of) in [
+                ("STORY", "cards"),
+                ("KEYS", "cards"),
+                ("NAME", "cards"),
+                ("WHYUS", "cards"),
+                ("ASKED", "cards"),
+                ("MYQ", "qs"),
+                ("BLANK", "blank"),
+            ] {
+                assert_eq!(
+                    all.contains(word),
+                    aid == of,
+                    "{word} with {aid} in {play}: {all}"
+                );
+            }
+            let timed = ["left", "notice"].contains(&aid);
+            assert_eq!(all.contains("\"minutes\":47"), timed, "{aid}: {all}");
+        }
+        // Each card keeps its place among them all.
+        let m = ws.meeting("set", json!({"id": id, "aids": ["qs"]})).await;
+        assert_eq!(m["cards"][0]["i"], 2);
+        let over = ws.meeting("end", json!({"id": id})).await;
+        assert_eq!(
+            over["cards"].as_array().unwrap().len(),
+            4,
+            "nothing is lost"
+        );
+    }
+    let long = json!([{"lines": ["1", "2", "3", "4"]}]);
+    let bad = json!({"title": "l", "kind": "interview", "cards": [{"text": "x", "steps": long}]});
+    assert_eq!(ws.meeting_err("save", bad).await, -32602);
     gw.shutdown().await;
 }
 
@@ -4855,7 +4971,8 @@ async fn a_meeting_ladder_gives_each_rung_and_records_the_highest() {
         )
         .await;
     let id = iv["id"].clone();
-    ws.meeting("set", json!({"id": id, "assist": true})).await;
+    ws.meeting("set", json!({"id": id, "aids": ["cards", "hints"]}))
+        .await;
     ws.meeting("start", json!({"id": id})).await;
     let one = ws.meeting("ladder", json!({"id": id, "rung": 1})).await;
     assert_eq!(
@@ -4900,7 +5017,8 @@ async fn a_meeting_ladder_gives_each_rung_and_records_the_highest() {
         .meeting("save", json!({"title": "코딩", "kind": "coding"}))
         .await;
     let cid = code["id"].clone();
-    ws.meeting("set", json!({"id": cid, "assist": true})).await;
+    ws.meeting("set", json!({"id": cid, "aids": ["reqs", "plan"]}))
+        .await;
     ws.meeting("start", json!({"id": cid})).await;
     assert_eq!(
         ws.meeting_err("ladder", json!({"id": cid, "rung": 1}))
@@ -5139,7 +5257,7 @@ async fn meeting_text_never_reaches_the_session_or_the_logs() {
         "cards": [{"text": "이야기QX7", "kw": "이야기QX7"}]}),
         )
         .await;
-    ws.meeting("set", json!({"id": iv["id"], "assist": true}))
+    ws.meeting("set", json!({"id": iv["id"], "aids": ["cards", "hints"]}))
         .await;
     ws.meeting("start", json!({"id": iv["id"]})).await;
     ws.meeting("ladder", json!({"id": iv["id"], "rung": 3}))
@@ -5352,7 +5470,9 @@ async fn a_coding_meeting_takes_its_own_requirement_lines() {
         live["problem"],
         json!({"id": null, "title": null, "level": null, "minutes": null, "n_reqs": 3})
     );
-    let on = ws.meeting("set", json!({"id": id, "aids": ["reqs"]})).await;
+    let on = ws
+        .meeting("set", json!({"id": id, "aids": ["reqs"], "told": "yes"}))
+        .await;
     let want = json!(["Read the input list", "Return the pair", "Keep order"]);
     assert_eq!((&on["reqs_custom"], &on["problem"]["reqs"]), (&want, &want));
     assert!(on["problem"]["text"].is_null() && on["problem"]["title"].is_null());
@@ -5408,7 +5528,8 @@ async fn a_meeting_resumes_within_thirty_minutes_of_its_end() {
         -32602,
         "not ended"
     );
-    ws.meeting("set", json!({"id": id, "assist": true})).await;
+    ws.meeting("set", json!({"id": id, "aids": ["left", "hints"]}))
+        .await;
     ws.meeting("start", json!({"id": id})).await;
     ws.meeting("note", json!({"id": id, "text": "first"})).await;
     ws.meeting("end", json!({"id": id})).await;
@@ -5416,14 +5537,9 @@ async fn a_meeting_resumes_within_thirty_minutes_of_its_end() {
     ws.meeting("wrap", edits).await;
     let back = ws.meeting("resume", json!({"id": id})).await;
     assert_eq!(
-        (
-            &back["phase"],
-            &back["ended"],
-            &back["assist"],
-            &back["aids"]
-        ),
-        (&json!("live"), &Value::Null, &json!(false), &json!([])),
-        "the switches stay off: {back}"
+        (&back["phase"], &back["ended"], &back["show"]),
+        (&json!("live"), &Value::Null, &json!(["left", "hints"])),
+        "a practice goes on as it was: {back}"
     );
     assert_eq!(back["notes"].as_array().unwrap().len(), 1);
     assert_eq!(
@@ -5482,7 +5598,9 @@ async fn a_real_coding_meetings_own_lines_survive_a_reopened_prep() {
     assert_eq!(saved["reqs_custom"], lines);
     let live = ws.meeting("start", json!({"id": id})).await;
     assert!(live["reqs_custom"].is_null(), "hidden once live: {live}");
-    let on = ws.meeting("set", json!({"id": id, "aids": ["reqs"]})).await;
+    let on = ws
+        .meeting("set", json!({"id": id, "aids": ["reqs"], "told": "yes"}))
+        .await;
     assert_eq!(
         (&on["reqs_custom"], &on["problem"]["reqs"]),
         (&lines, &lines)
@@ -5526,7 +5644,8 @@ async fn a_resumed_meeting_keeps_its_clock_play_and_labels() {
         )
         .await;
     let id = m["id"].clone();
-    ws.meeting("set", json!({"id": id, "assist": true})).await;
+    ws.meeting("set", json!({"id": id, "aids": ["left", "hints"]}))
+        .await;
     ws.meeting("start", json!({"id": id})).await;
     ws.meeting("set", json!({"id": id, "call_start": true}))
         .await;
@@ -5555,11 +5674,6 @@ async fn a_resumed_meeting_keeps_its_clock_play_and_labels() {
     );
     assert_eq!(back["play"], "practice", "play unchanged");
     assert_eq!(back["kind"], "interview");
-    assert_eq!(
-        ws.meeting_err("ladder", json!({"id": id, "rung": 1})).await,
-        -32602,
-        "assist is off after a resume"
-    );
     // Another meeting's note cannot be relabelled from this one.
     let other = ws
         .meeting("save", json!({"title": "Other", "kind": "chat"}))
