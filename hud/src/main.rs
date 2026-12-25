@@ -408,7 +408,12 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// Tells the web app's window whether the HUD is hidden, as it changes and as a page loads there.
 fn tell_hidden(app: &AppHandle) {
     let hidden = *lock(&app.state::<State>().hidden);
-    send(app, APP, "zephyr:hud", &serde_json::json!({"hidden": hidden}));
+    send(
+        app,
+        APP,
+        "zephyr:hud",
+        &serde_json::json!({"hidden": hidden}),
+    );
 }
 
 /// The keys 1 to 9, taken as the HUD's list comes up and given back as it goes.
