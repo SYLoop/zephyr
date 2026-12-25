@@ -86,7 +86,7 @@ async function hudPass(browser, server, out) {
       return { text: node.innerText.replace(/\s+/g, " ").trim(), cls: node.className.replace(/zh-\w+ ?/, "").trim(), w: r.width, h: r.height, x: r.x, y: r.y };
     };
     const cue = document.querySelector(".zh-pill .cue");
-    if (cue && cue.scrollWidth > cue.clientWidth + 1) window.clipped = cue.textContent;
+    if (cue && document.fonts.status === "loaded" && document.fonts.check('600 20px "Pretendard Variable"') && cue.scrollWidth > cue.clientWidth + 1) window.clipped = cue.textContent;
     return { pill: seen("pill"), line: seen("line"), card: seen("card"), told: window.told };
   });
   const send = (key, down) => page.evaluate((detail) => window.dispatchEvent(new CustomEvent("zephyr:key", { detail })), { key, down });
