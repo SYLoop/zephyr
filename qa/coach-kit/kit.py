@@ -145,7 +145,7 @@ def pieces(x, most=15.0):
 
 
 def live(rec, x, real=False, tick=None):
-    """The coach's loop: the open phrase (last 8 s) is read again every 0.5 s. Yields (when it was known, seconds of sound read, seconds of work, words).
+    """The coach's loop: the open phrase (last 8 s) is read again every 0.5 s. Yields (when it was known, seconds of sound read, seconds of work, words, whether the phrase is over).
     When `real` is off, the clock is the sound's own plus the time the work really took."""
     v, n, on, last, busy, t0 = vad(), 512, None, 0, 0.0, time.monotonic(); i = 0
     while (i + 1) * n <= len(x):
@@ -158,7 +158,7 @@ def live(rec, x, real=False, tick=None):
         now = (time.monotonic() - t0) if real else max(t, busy)
         end = min(len(x), int(now * R)) if s else int(t * R); a = max(on, end / R - 8); c = time.perf_counter()
         w = [(q, a + b, a + e) for q, b, e in words(rec, x[int(a * R):end])]; c = time.perf_counter() - c
-        busy = now + c; last = max(t, now); yield busy, end / R - a, c, w
+        busy = now + c; last = max(t, now); yield busy, end / R - a, c, w, not s
         if not s: on = None
         if tick: tick()
 
@@ -220,13 +220,13 @@ def quant(v): v = sorted(v); return dict(n=len(v), half=round(v[len(v) // 2], 2)
 
 
 def heard(rec, x):
-    """Every filler the live loop wrote: [where it starts in the sound, first known, known when a second reading had it too]."""
+    """Every filler the live loop wrote: [where it starts in the sound, first known, known for sure: a second reading had it too, or the phrase was over]."""
     H = []
-    for now, _, _, w in live(rec, x):
+    for now, _, _, w, over in live(rec, x):
         for q, b, _ in w:
             if not filler(q): continue
             h = next((h for h in H if abs(h[0] - b) < .6), None)
-            if h is None: H.append([b, now, None])
+            if h is None: H.append([b, now, now if over else None])
             elif h[2] is None and now > h[1]: h[2] = now
     return H
 
@@ -282,6 +282,7 @@ def at(al, i, end=False):
 
 
 def free():
+    """Errors at the checked places over all words. Mistakes that all three share are not seen, so this is a floor; it compares the models rightly."""
     p, q = TXT / "spots.json", TXT / "answers.json"
     if not (p.exists() and q.exists()): return None
     d, a = json.loads(p.read_text()), json.loads(q.read_text()); all_ = [s for s in d["spots"] if "um" not in s]; done = [s for s in all_ if a.get(s["id"]) is not None]
@@ -356,10 +357,10 @@ def meet_one(v, minutes, quiet):
     def tick():
         if time.monotonic() - w0[0] < 10: return
         w0[0] = time.monotonic(); watch.append(dict(t=round(w0[0] - t0), footprint=round(footprint(), 2), swap=swap_mb(), pressure=int(sysctl("kern.memorystatus_vm_pressure_level") or 1), heat=heat(), load=round(idle(), 2)))
-        if len(watch) % 12 == 0: print(f"  {watch[-1]['t'] // 60} min, last reads {quant([c for _, _, c, _ in log[-100:]])}", flush=True)
-    for e in live(rec, x, real=True, tick=tick): log.append(e)
-    n = time.monotonic() - t0; third = [c for t, _, c, _ in log if t > n * 2 / 3]
-    r = dict(runtime=v, minutes=round(n / 60, 1), reads=len(log), read=quant([c for _, _, c, _ in log]), read_last_third=quant(third), busy=round(100 * sum(c for _, _, c, _ in log) / n, 1), cpu=round(100 * (time.process_time() - c0) / n, 1), before=before, swap_grew=round(max([w["swap"] for w in watch] or [0]) - before["swap"]), footprint=max([w["footprint"] for w in watch] or [round(footprint(), 2)]), pressure=max([w["pressure"] for w in watch] or [1]), heat=max([w["heat"] for w in watch] or [0]), watch=watch)
+        if len(watch) % 12 == 0: print(f"  {watch[-1]['t'] // 60} min, last reads {quant([c for _, c in log[-100:]])}", flush=True)
+    for e in live(rec, x, real=True, tick=tick): log.append((e[0], e[2]))
+    n = time.monotonic() - t0; third = [c for t, c in log if t > n * 2 / 3]
+    r = dict(runtime=v, minutes=round(n / 60, 1), reads=len(log), read=quant([c for _, c in log]), read_last_third=quant(third), busy=round(100 * sum(c for _, c in log) / n, 1), cpu=round(100 * (time.process_time() - c0) / n, 1), before=before, swap_grew=round(max([w["swap"] for w in watch] or [0]) - before["swap"]), footprint=max([w["footprint"] for w in watch] or [round(footprint(), 2)]), pressure=max([w["pressure"] for w in watch] or [1]), heat=max([w["heat"] for w in watch] or [0]), watch=watch)
     (OUT / "meet.json").write_text(json.dumps(r)); print(json.dumps({k: q for k, q in r.items() if k != "watch"}, indent=1)); print("MEET DONE. Ask SB: did the picture or the sound on the phone break up after the first two minutes? Write the answer with ./kit.sh note meet yes|no")
 
 
@@ -375,7 +376,7 @@ def report():
         s = sc[m]
         if not s: line(None, f"{n} 정확도", "-", ""); continue
         p, q = s["plain"], s["with names"]; line(p["wer"] <= PASS["wer"], f"{n} 틀린 단어, 문장 20개", f"{p['wer']} % ({p['range'][0]}-{p['range'][1]}), 이름 {p['terms']} -> 목록 켜면 {q['terms']}, {q['wer']} %", f"{PASS['wer']:g} % 이하")
-        if fr: line(fr[m] <= PASS["wer"], f"{n} 틀린 단어, 자유 답변", f"{fr[m]} % ({fr['checked']}/{fr['places']}곳 확인)", f"{PASS['wer']:g} % 이하")
+        if fr: line(fr[m] <= PASS["wer"], f"{n} 틀린 단어, 자유 답변", f"{fr[m]} % 넘게 (셋이 함께 틀린 곳은 안 세어짐, {fr['checked']}/{fr['places']}곳 확인)", f"{PASS['wer']:g} % 이하")
         line(p["found"] >= PASS["found"] and p["extra"] <= PASS["extra"], f"{n} 군말", f"30개 중 {p['found']}개, 잘못 찾음 {p['extra']}개", f"{PASS['found']}개 이상, 잘못 {PASS['extra']}개 이하")
         d = s["live"]["first"]; g = s["live"]["twice"]; line(d["n"] > 0 and d["nine_of_ten"] <= PASS["delay"], f"{n} 군말에서 글까지", f"보통 {d.get('half', '-')}초, 열에 아홉 {d.get('nine_of_ten', '-')}초 (두 번 확인하면 {g.get('nine_of_ten', '-')}초)", f"{PASS['delay']}초 안")
     if sc["v3"] and fr:
