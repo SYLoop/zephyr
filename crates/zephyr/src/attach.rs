@@ -712,7 +712,10 @@ impl Conn {
                         let reads = ["_list", "_get", "_problems"];
                         if !reads.iter().any(|r| m.ends_with(r)) {
                             let of = params["id"].as_i64().or(value["id"].as_i64());
-                            self.tell_meetings(json!({"id": of}));
+                            self.tell_meetings(match value["note"]["id"].as_i64() {
+                                Some(note) => json!({"id": of, "note": note}),
+                                None => json!({"id": of}),
+                            });
                         }
                         (vec![ok(id, value)], false)
                     }

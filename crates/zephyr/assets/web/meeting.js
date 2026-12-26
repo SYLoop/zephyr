@@ -850,9 +850,10 @@ window.ZephyrMeetings = (shell) => {
   // Said only once the HUD has it on screen: it answers in a moment (`changed`).
   const SHOWN = { found: "It is on the HUD now.", none: "The HUD has it, but no card fits.", line: "It is over your answer now.", hidden: "Saved, but the HUD is hidden. Press ⌥⇧H to see it." };
   function asked(id) {
-    const early = meet.answers && meet.answers[id];
-    if (early) return toast(SHOWN[early]);
     clearTimeout((meet.waits || {}).late);
+    meet.waits = null;
+    const how = meet.unseen ? "hidden" : meet.answers && meet.answers[id];
+    if (how) return toast(SHOWN[how]);
     toast("Saved.");
     meet.waits = { id, late: setTimeout(() => {
       meet.waits = null;
@@ -860,7 +861,7 @@ window.ZephyrMeetings = (shell) => {
     }, 6000) };
   }
 
-  // Another page did something: the HUD showed a question typed here, or a meeting changed.
+  // Another page did something: the HUD showed a question typed here, or one was typed elsewhere.
   function changed(what) {
     if (what.shown) {
       meet.answers = { [what.shown]: what.how };
@@ -869,7 +870,8 @@ window.ZephyrMeetings = (shell) => {
       meet.waits = null;
       return toast(SHOWN[what.how]);
     }
-    if (meet.screen === "live" && meet.m && what.id === meet.m.id) follow();
+    // The phone is a HUD itself. The window keeps to its own pace: every key on the HUD is a change.
+    if (meet.phone && what.note && meet.m && what.id === meet.m.id) follow();
   }
 
   async function saveReqs() {

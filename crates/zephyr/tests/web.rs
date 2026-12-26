@@ -4949,7 +4949,8 @@ async fn a_change_reaches_the_other_pages_at_once() {
     assert_eq!(hud.frame().await.unwrap(), changed(&id));
     let note = json!({"id": id, "text": "SECRET a conflict"});
     let note = window.meeting("note", note).await["note"]["id"].clone();
-    assert_eq!(hud.frame().await.unwrap(), changed(&id), "and not what");
+    let told = json!({"jsonrpc": "2.0", "method": "zephyr.meeting_changed", "params": {"id": id, "note": note}});
+    assert_eq!(hud.frame().await.unwrap(), told, "and not what");
     // The HUD answers, to the window alone.
     let shown = |how: &str| json!({"id": id, "note": note, "how": how});
     hud.meeting("shown", shown("found")).await;

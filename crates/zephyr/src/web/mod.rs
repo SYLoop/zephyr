@@ -1114,6 +1114,8 @@ mod tests {
                 "the app never calls {method}"
             );
         }
+        // The one name the daemon says and the app hears.
+        called.retain(|c| c != "zephyr.meeting_changed");
         for method in &called {
             assert!(
                 crate::attach::WEB_METHODS.contains(&method.as_str()),

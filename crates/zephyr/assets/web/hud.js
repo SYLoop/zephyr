@@ -1302,10 +1302,12 @@
     };
   }
 
-  // Another page changed a meeting: read at once, and what follows within a second together.
+  // Another page changed a meeting: read at once, and what follows within a second together; a question
+  // never waits.
   let busy = null;
   function changed(what) {
     if (what.shown || (ui.m && what.id && what.id !== ui.m.id)) return;
+    if (what.note) return void read();
     if (busy) return void (busy.again = true);
     const mine = (busy = { again: false });
     read();
