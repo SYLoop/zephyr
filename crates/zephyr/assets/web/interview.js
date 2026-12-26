@@ -54,6 +54,7 @@ window.ZephyrInterview = (host) => {
   // ---- moving ----
 
   function go(view) {
+    if (["found", "none", "type"].includes(view)) ui.coach = null;
     ui.at.view = view;
     ui.at.help = 0;
     ui.field = false;
@@ -172,6 +173,7 @@ window.ZephyrInterview = (host) => {
     }
     go("blank");
     at.help = k;
+    if (got) ui.coach = null; // never the two together
     ui.say = got ? { ai: (got.ai ? "AI hint " : "Hint ") + got.rung + " of 3", cue: got.kw || got.pre + got.post, rest: got.kw && (got.pre + got.post).trim() ? got.pre + got.kw + got.post : "" } : { cue: lines[k] };
     keep();
   }
@@ -294,10 +296,17 @@ window.ZephyrInterview = (host) => {
     if (["found", "none", "type"].includes(at.view) || (at.view === "blank" && ui.say && ui.say.ai)) return;
     const last = at.notes[at.notes.length - 1];
     if (last && now() - last.at < REST) return;
-    if (m.play === "real" && (at.notes.length >= CALL || (last && last.turn === at.turn))) return;
+    // Not being heard matters whichever answer it is; an "um" can wait for the next.
+    if (m.play === "real" && (at.notes.length >= CALL || (aid !== "loud" && last && last.turn === at.turn))) return;
     at.notes = at.notes.concat({ at: now(), turn: at.turn }).slice(-CALL);
     ui.coach = { text, kind: { um: "filler", face: "face" }[what] || "quiet", until: now() + NOTE };
     setTimeout(host.render, NOTE * 1000 + 50);
+    keep();
+  }
+
+  // The owner has paused for the other side: what comes next is another answer.
+  function turned() {
+    ui.at.turn += 1;
     keep();
   }
 
@@ -648,6 +657,6 @@ window.ZephyrInterview = (host) => {
     return { pill, line, card: rows && rows.length ? { title: line ? "" : c.top, rows } : null };
   }
 
-  return { note, mute, wants, coached, on, items, leftOut, place, tap, back, help, fold, asked, take, choose, numbers, tick, waits, quiet, list, resume, go, band, cardOf, restOf, soon, drawBand, drawCard, drawRest, plain, unasked, canType: (m) => o.types && on(m, "cards"),
+  return { note, turned, mute, wants, coached, on, items, leftOut, place, tap, back, help, fold, asked, take, choose, numbers, tick, waits, quiet, list, resume, go, band, cardOf, restOf, soon, drawBand, drawCard, drawRest, plain, unasked, canType: (m) => o.types && on(m, "cards"),
     type: () => { const at = ui.at; if (at.view === "say") bank(); at.back = at.view === "say" ? "say" : ""; go("type"); ui.typed = ""; ui.field = true; } };
 };

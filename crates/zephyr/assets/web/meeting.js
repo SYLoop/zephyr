@@ -1041,7 +1041,7 @@ window.ZephyrMeetings = (shell) => {
   const LEVEL = { up: "Better than usual", same: "As usual", down: "Below usual", faster: "Faster than usual", slower: "Slower than usual" };
   const clock = (s) => Math.floor(Math.round(s) / 60) + ":" + String(Math.round(s) % 60).padStart(2, "0");
   const FACT = {
-    fillers: { name: "Filler words", less: true, one: (x) => String(Math.round(x)), now: (x) => (x > 0 && x < 0.5 ? "under 1" : Math.round(x)) + " in 100 words" },
+    fillers: { name: "Filler words", less: true, one: (x) => String(Math.round(x)), now: (x) => (x > 0 && x < 0.5 ? "under 1" : "about " + Math.round(x)) + " in 100 words" },
     longest: { name: "Longest answer", less: true, one: clock, now: (x) => Math.floor(x / 60) + " min " + (Math.round(x) % 60) + " s" },
     results: { name: "Answers with a result", one: (x) => Math.round(x * 100) + "%", now: (x, v) => v.results + " of " + v.answers },
     pace: { name: "Pace", one: (x) => String(Math.round(x)), now: (x) => Math.round(x) + " words a minute" },

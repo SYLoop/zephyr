@@ -19,6 +19,8 @@ use tauri::{AppHandle, Manager};
 const LONG: f32 = 120.0;
 /// A pause this long is a break: the other side's turn.
 const PAUSE: f32 = 4.0;
+/// Shorter talk than this was a word, not a turn.
+const SAID: f32 = 3.0;
 /// Louder than the room by this much, and than `FAINT`, is the owner's voice.
 const ABOVE: f32 = 12.0;
 const FAINT: f32 = -52.0;
@@ -35,6 +37,8 @@ pub struct Talk {
     turn: f32,
     quiet: f32,
     said: bool,
+    /// The turn ended just now: the other side's begins.
+    pub over: bool,
 }
 
 impl Talk {
@@ -57,6 +61,7 @@ impl Talk {
         } else {
             self.quiet += secs;
         }
+        self.over = self.quiet >= PAUSE && self.turn >= PAUSE + SAID;
         if self.quiet >= PAUSE {
             self.turn = 0.0;
             self.said = false;
@@ -325,6 +330,9 @@ fn follow(app: &AppHandle) {
                 if talk.hear(level, secs) {
                     tell(json!({"long": true}));
                 }
+                if talk.over {
+                    tell(json!({"turn": true}));
+                }
                 if let Some(note) = loud.hear(level, secs) {
                     tell(json!({"note": note}));
                 }
@@ -391,6 +399,24 @@ mod tests {
         assert_eq!(talk(&mut t, 60.0), 0);
         hush(&mut t, ROOM_DB, 2.0);
         assert_eq!(talk(&mut t, 65.0), 1);
+    }
+
+    #[test]
+    fn a_turn_is_over_once_after_a_pause() {
+        let mut t = Talk::default();
+        let over = |t: &mut Talk, level: f32, secs: f32| {
+            (0..(secs * 10.0) as usize)
+                .filter(|i| {
+                    t.hear(if i % 8 == 7 { ROOM_DB } else { level }, 0.1);
+                    t.over
+                })
+                .count()
+        };
+        assert_eq!(over(&mut t, ROOM_DB, 10.0), 0, "nobody spoke");
+        assert_eq!(over(&mut t, -28.0, 20.0), 0);
+        assert_eq!(over(&mut t, ROOM_DB, 30.0), 1);
+        assert_eq!(over(&mut t, -28.0, 1.0), 0);
+        assert_eq!(over(&mut t, ROOM_DB, 10.0), 0, "a yes is no turn");
     }
 
     #[test]

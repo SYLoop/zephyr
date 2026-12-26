@@ -706,7 +706,28 @@ async function hudPass(browser, server, out) {
       await wait(25);
       for (let k = 0; k < 6; k++) await tap();
     }
+    // (Not being heard is told whichever answer it is: the check of its limits is in qa/coach.)
     eq("one an answer, three a call", all, ["“um”", null, "“um”", null, "“um”", null, null, null, null, null, null, null]);
+  });
+  await on("coach-turns", IVS, { aids: [...ALL, ...COACH] }, async () => {
+    const all = [await noted("um")];
+    await wait(25);
+    all.push(await noted("um"));
+    await voice({ turn: true });
+    all.push(await noted("um"));
+    await wait(25);
+    all.push(await noted("um"), await noted("nothing"));
+    eq("an answer ends with the owner's pause; not being heard does not wait for it", all, ["“um”", null, "“um”", null, "Not heard"]);
+  });
+  await on("coach-hint", Object.assign({}, IVS, { play: "practice" }), { aids: [...ALL, ...COACH, "hints"] }, async () => {
+    await tap();
+    await press("1");
+    eq("a note", await noted("um"), "“um”");
+    await press("help");
+    const v = await press("help");
+    eq("a hint takes its place", [/int 1 of 3/.test(v.now), v.chip, await page.locator("[data-hint]").count()], [true, null, 1]);
+    await wait(25);
+    eq("and none comes while it is up", await noted("um"), null);
   });
   await on("coach-off", IVS, null, async () => {
     const w = wants(await look());

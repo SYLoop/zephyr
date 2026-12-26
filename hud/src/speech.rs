@@ -44,6 +44,11 @@ pub struct Facts {
     pub longest: f32,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub texts: Vec<String>,
+    /// For the checks alone, and sent nowhere: how long each answer was, and the longest pause in one.
+    #[serde(skip)]
+    pub lengths: Vec<f32>,
+    #[serde(skip)]
+    pub pause: f32,
 }
 
 #[derive(Default)]
@@ -84,6 +89,9 @@ impl Session {
         if self.turn.as_ref().is_some_and(|t| from - t.to >= TURN) {
             self.close();
         }
+        if let Some(t) = &self.turn {
+            self.facts.pause = self.facts.pause.max(from - t.to);
+        }
         let turn = self.turn.get_or_insert(Turn {
             from,
             ..Default::default()
@@ -102,6 +110,7 @@ impl Session {
             return;
         }
         self.facts.answers += 1;
+        self.facts.lengths.push(long);
         self.facts.longest = self.facts.longest.max(long);
         let kept: usize = self.facts.texts.iter().map(String::len).sum();
         if self.texts && kept + turn.text.len() <= TEXT_MAX {
@@ -647,6 +656,8 @@ mod tests {
         // No words leave without the switch.
         let said = serde_json::to_string(&f).unwrap();
         assert!(!said.contains("charges") && !said.contains("texts"));
+        assert_eq!((f.lengths.clone(), f.pause), (vec![29.0, 45.0], 2.0));
+        assert!(!said.contains("lengths") && !said.contains("pause"));
     }
 
     #[test]
@@ -767,8 +778,19 @@ mod tests {
             assert_eq!(wave.sample_rate(), RATE as i32);
             let name = file.file_stem().unwrap().to_str().unwrap().to_string();
             println!("{}", json!({"sound": name}));
+            // The camera is one yes or no every two seconds (`face.rs`); here `truth.json` beside the
+            // sounds says when the face is away.
+            let truth = std::fs::read(file.with_file_name("truth.json")).unwrap_or_default();
+            let truth: serde_json::Value = serde_json::from_slice(&truth).unwrap_or_default();
+            let away = |t: f32| {
+                let all = truth[&name]["away"].as_array().into_iter().flatten();
+                let mut all = all.map(|a| (a[0].as_f64(), a[1].as_f64()));
+                all.any(|(a, b)| a <= Some(t.into()) && Some(t.into()) < b)
+            };
+            let (mut frame, mut looked) = (crate::face::Frame::default(), 0.0f32);
             let mut ear = new().unwrap();
             let mut loud = crate::voice::Loud::default();
+            let mut talk = crate::voice::Talk::default();
             // `clock`: when the reader is free again, in seconds of the sound.
             let (mut clock, mut busy, mut slow) = (0.0f32, 0.0f32, 0.0f32);
             let (all, step) = (wave.samples(), RATE / 10);
@@ -784,9 +806,20 @@ mod tests {
                 for part in sound.chunks(step) {
                     let power = part.iter().map(|x| x * x).sum::<f32>() / part.len() as f32;
                     let level = (10.0 * (power + 1e-10).log10()).max(-100.0);
-                    if let Some(note) = loud.hear(level, part.len() as f32 / RATE as f32) {
+                    let secs = part.len() as f32 / RATE as f32;
+                    talk.hear(level, secs);
+                    if talk.over {
+                        println!("{}", json!({"t": now, "turn": true}));
+                    }
+                    if let Some(note) = loud.hear(level, secs) {
                         println!("{}", json!({"t": now, "note": note}));
                     }
+                }
+                while looked <= now {
+                    if frame.see(i32::from(!away(looked))) {
+                        println!("{}", json!({"t": looked, "note": "face"}));
+                    }
+                    looked += 2.0;
                 }
                 let began = Instant::now();
                 let ums = ear.hear(sound);
@@ -797,8 +830,10 @@ mod tests {
                     println!("{}", json!({"t": clock, "note": "um"}));
                 }
             }
-            println!("{}", json!({"facts": ear.done()}));
+            let facts = ear.done();
             let long = all.len() as f32 / RATE as f32;
+            let check = json!({"lengths": facts.lengths, "pause": facts.pause, "seconds": long});
+            println!("{}", json!({"facts": facts, "check": check}));
             println!(
                 "speech: {name}: {:.0}% of the time reading, {slow:.2} s the longest, {} MB",
                 100.0 * busy / long,

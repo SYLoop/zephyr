@@ -442,7 +442,7 @@ async function windowPass(newPage, out) {
       }), id);
       await page.locator(".coach", { hasText: "Filler words" }).waitFor({ timeout: 8000 });
       const seen = (await page.locator(".coach").innerText()).replace(/\s+/g, " ");
-      if (!/3 in 100 words/.test(seen) || !/2 min 40 s/.test(seen) || !/One thing to practise Stop after the result/.test(seen) || /score|grade [A-F]|\/ ?100/i.test(seen)) failures.push(`${scheme}: the coach says "${seen}"`);
+      if (!/about 3 in 100 words/.test(seen) || !/2 min 40 s/.test(seen) || !/One thing to practise Stop after the result/.test(seen) || /score|grade [A-F]|\/ ?100/i.test(seen)) failures.push(`${scheme}: the coach says "${seen}"`);
       await shot("coach");
       await click(page, "save");
       await page.locator("#meeting h1", { hasText: "Northwind" }).waitFor();

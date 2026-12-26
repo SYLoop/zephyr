@@ -783,9 +783,10 @@
     // What the desktop app hears, without a sound or a word: whether it listens, why not, and that
     // the owner has talked for two minutes without a break.
     const WHY = { speakers: "Mic off · it needs earphones", denied: "Mic off · allow it in System Settings", none: "Mic off · no microphone", camera: "Camera off · allow it in System Settings", model: "Filler words need their download" };
-    function voice({ on, why, long, note, facts }) {
+    function voice({ on, why, long, note, turn, facts }) {
       const m = ui.m;
       if (facts) return brought(facts);
+      if (m && turn && isTalk(m)) talk.turned();
       if (m && note && isTalk(m)) talk.note(m, note);
       if (on !== undefined) ui.mic = !!on; // as the app says, so the label is on for as long as it listens
       if (m && why && WHY[why]) say(WHY[why]);

@@ -151,12 +151,13 @@ real call until you switch it on; never in a real coding test.
 | **Too quiet or not heard** | *Too quiet*, *Not heard* | three seconds of speech far below your own usual, or below -44 dB; or no sound at all from the microphone for 10 seconds |
 | **Face out of frame** | *Out of frame* | no face in the picture for about six seconds |
 
-In a real call it speaks at most once an answer and three times a call. It never comes with a hint or while
+In a real call it speaks at most once an answer (one ends when you pause for four seconds) and three times a
+call; that you are not heard is said whichever answer it is. It never comes with a hint or while
 you look for a story, and Option+Shift+C turns it off. It does not say *slower* or *look up*: the studies for
 those are weak.
 
-**After it**, in the Zephyr window: three facts, one good moment and one thing to practise. Filler words in
-100 words, your longest answer, and your pace, or with **AI checks my answer** on, how many answers said how
+**After it**, in the Zephyr window: three facts, one good moment and one thing to practise. About how many
+filler words in 100 (the model misses an *uh* now and then), your longest answer, and your pace, or with **AI checks my answer** on, how many answers said how
 they ended. After five practices each is next to the middle half of your own last ten: *Better than usual*,
 *As usual* or *Below usual*; the pace is only faster or slower. There is no total, and nothing about nerves,
 feelings, accent or looks.
