@@ -3,7 +3,6 @@
   "kind": "chat",
   "play": null,
   "aids": [],
-  "assist": false,
   "lang": "en",
   "minutes": 5,
   "setup": "Audio plumbing fixture only (qa/audio): three interviewer lines around a long silence where the seeker blanks out. Not an app scenario.",

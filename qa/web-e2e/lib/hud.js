@@ -1,5 +1,5 @@
 // The desktop HUD's page (/hud.html) against the real server: the three shapes, the keys as the
-// HUD's core sends them, the clock's notices, and the rules of a real session. A stand-in for the
+// HUD's core sends them, the clock's notices, and that nothing switched off ever shows. A stand-in for the
 // core keeps what the page tells it. Screens of each state go to `out` when it is given.
 const fs = require("fs");
 const path = require("path");
@@ -87,14 +87,20 @@ async function hudPass(browser, server, out) {
     };
     const cue = document.querySelector(".zh-pill .cue");
     if (cue && document.fonts.status === "loaded" && document.fonts.check('600 20px "Pretendard Variable"') && cue.scrollWidth > cue.clientWidth + 1) window.clipped = cue.textContent;
-    return { pill: seen("pill"), line: seen("line"), card: seen("card"), told: window.told };
+    // An interview's own shapes (interview.js): the band's words are drawn, so they are read one by one.
+    const part = (sel) => { const n = document.querySelector(sel); return n && n.innerText.replace(/\s+/g, " ").trim(); };
+    const band = document.querySelector(".zi-band") && [...document.querySelectorAll(".zi-band text")].map((n) => n.textContent).join(" ");
+    const notice = !!document.querySelector(".zi-band .plate.say"); // the band is the notice
+    const now = document.querySelector(".zi-band .step.now");
+    return { pill: seen("pill"), line: seen("line"), card: seen("card"), told: window.told, band: notice ? null : band, chip: notice ? band : part(".zi-chip"), on: now && now.textContent, now: part(".zi-card"), rest: part(".zi-rest") };
   });
   const send = (key, down) => page.evaluate((detail) => window.dispatchEvent(new CustomEvent("zephyr:key", { detail })), { key, down });
   // Every request the page made is answered, and what the answers led to is too.
+  let fast = false; // many keys in a row: one quiet look is enough
   const settle = async () => {
-    for (let quiet = 0, i = 0; quiet < 3; i++) {
-      if (i > 400) throw new Error("a request was never answered");
-      await page.waitForTimeout(25);
+    for (let quiet = 0, i = 0; quiet < (fast ? 1 : 3); i++) {
+      if (i > 800) throw new Error("a request was never answered");
+      await page.waitForTimeout(fast ? 5 : 25);
       quiet = (await page.evaluate(() => window.unanswered.size)) ? 0 : quiet + 1;
     }
   };
@@ -113,7 +119,7 @@ async function hudPass(browser, server, out) {
   };
 
   // A meeting of its own on a page of its own; it ends (and its page closes) with the check.
-  async function on(label, save, set, check, start = true) {
+  async function on(label, save, set, check, start = true, shows = true) {
     name = label;
     const m = await rpc("save", Object.assign({ title: "HUD " + label, minutes: 30 }, save));
     if (set) await rpc("set", Object.assign({ id: m.id }, set));
@@ -145,7 +151,8 @@ async function hudPass(browser, server, out) {
       };
     });
     await page.goto(server.origin + "/hud.html");
-    await page.locator(".zh-pill").first().waitFor({ state: "visible", timeout: 10000 }).catch(() => failures.push(label + ": no pill"));
+    if (shows) await page.locator(".zh-pill, .zi-band").first().waitFor({ state: "visible", timeout: 10000 }).catch(() => failures.push(label + ": no pill"));
+    else await page.waitForTimeout(1500);
     // A page that never answers fails here, by name, not the whole job by its time limit.
     let bell;
     const late = new Promise((_, no) => { bell = setTimeout(() => no(new Error("it took over 90 s")), 90000); });
@@ -155,6 +162,7 @@ async function hudPass(browser, server, out) {
       await Promise.race([run, late]);
       const all = await look();
       for (const part of [all.pill, all.line, all.card]) if (part && HANGUL.test(part.text)) eq("no Korean", part.text, "English");
+      for (const text of [all.band, all.chip, all.now, all.rest]) if (HANGUL.test(text || "")) eq("no Korean", text, "English");
       eq("the pill's words are whole", await page.evaluate(() => window.clipped || null), null);
     } catch (e) {
       failures.push(`${label}: ${e.message.split("\n")[0]}`);
@@ -256,29 +264,56 @@ async function hudPass(browser, server, out) {
     eq("the wrap-up opens in the ordinary window", v.told.some((t) => t.open === "wrap" && t.id === m.id), true);
   });
 
+  // Hidden in one call, the next is in sight; so is the first one after a start of the app, whatever
+  // was pressed before it. The app is told, so that its window can say so.
+  await on("hidden", { kind: "interview", play: "practice", minutes: 45, cards: [{ text: "a / b / c", name: "Payment outage" }] }, null, async (m) => {
+    const last = (v) => v.told.filter((t) => t.hidden !== undefined).pop().hidden;
+    let v = await press("hide");
+    eq("hidden, and the app knows", [v.band, last(v)], ["45 min left", true]);
+    v = await wait(60);
+    eq("it stays hidden in its own call", [v.band, last(v)], ["44 min left", true]);
+    await rpc("end", { id: m.id });
+    v = await wait(11);
+    eq("over", v.band, null);
+    const begin = async (what) => {
+      const n = await rpc("save", { title: "next", kind: "interview", play: "practice", minutes: 45, cards: [{ text: "a / b / c", name: "Payment outage" }] });
+      await rpc("start", { id: n.id });
+      v = await wait(11);
+      eq(what, [/Situation/.test(v.band || ""), last(v)], [true, false]);
+      await rpc("end", { id: n.id });
+      await rpc("delete", { id: n.id });
+    };
+    await begin("the next one is in sight");
+    await page.reload();
+    await page.waitForTimeout(500);
+    await settle();
+    await press("hide");
+    await begin("the first after a start too");
+  });
+
   // How long the owner has talked: the app listens, the page only says so.
   const voice = (detail) => page.evaluate((d) => window.dispatchEvent(new CustomEvent("zephyr:voice", { detail: d })), detail);
-  await on("mic", { kind: "interview", play: "practice", minutes: 45, cards: [{ text: "Two teams / I split it", name: "Disagreement with" }] }, { mic: true, assist: true }, async (m) => {
+  await on("mic", { kind: "interview", play: "practice", minutes: 45, cards: [{ text: "Two teams / I split it", name: "Disagreement with" }] }, { mic: true, aids: ["left", "order", "cards", "hints"] }, async (m) => {
     let v = await look();
     eq("the app is asked to listen", v.told[v.told.length - 1].mic, true);
-    eq("no label before it does", /Mic/.test(v.pill.text), false);
+    eq("no label before it does", /Mic/.test(v.band), false);
     await voice({ on: false, why: "speakers" });
-    eq("why not", (await look()).pill.text, /^Practice · AI on Mic off · it needs earphones/);
+    eq("why not", (await look()).chip, "Mic off · it needs earphones");
     await voice({ on: true });
     await wait(21);
-    eq("the label while it listens", (await look()).pill.text, "Practice · AI on · Mic on Disagreement with 45 min");
+    eq("the label while it listens", (await look()).band, /^Practice · AI on · Mic on 45 min left/);
     await shot("on");
     await voice({ long: true });
     v = await look();
-    eq("two minutes", v.pill.text, "Practice · AI on · Mic on You've talked 2 min · ask one back");
+    eq("two minutes", v.chip, "You've talked 2 min · ask one back");
     await shot("long");
     v = await wait(21);
-    eq("for 20 seconds", /talked/.test(v.pill.text), false);
+    eq("for 20 seconds", v.chip, null);
     await rpc("set", { id: m.id, mic: false });
     v = await wait(11);
     eq("switched off elsewhere", v.told[v.told.length - 1].mic, false);
     await voice({ on: false });
-    eq("and the label goes", /Mic/.test((await look()).pill.text), false);
+    eq("and the label goes", /Mic/.test((await look()).band), false);
   });
   await on("mic-off", { kind: "chat", cards: DANA }, null, async () => {
     eq("off unless it is turned on", (await look()).told.some((t) => t.mic), false);
@@ -319,149 +354,306 @@ async function hudPass(browser, server, out) {
   await page.close();
   await rpc("delete", { id: quick.id });
 
+  // An interview (interview.js). Every card here is made up.
+  const START = "Situation Task Action Result Takeaway";
+  const step = (keys, ...lines) => ({ lines, keys });
   const IV = [
-    { text: "Double charges at checkout / Rolled back in 20 min, then found the bug / 3 days, 0 repeats", name: "Payment outage", fits: "failure, pressure" },
+    { text: "Payment outage", name: "Payment outage", fits: "failure, pressure", steps: [step("double charges", "Double charges at checkout", "900 orders in one hour"), step("", "Stop it before the weekend sale"), step("rolled back, order id", "Rolled back in 20 min", "Added a check on the order id"), step("0 repeats", "3 days, 0 repeats")] },
     { text: "Two teams, one day / I split it in two, after asking both leads / Both shipped", name: "Release split", fits: "conflict, planning" },
-    { text: "New hires took 10 days / One setup script / 10 days to 4", name: "Onboarding", fits: "improving things" },
-    { text: "Why us? Payments at scale", tag: "they_ask" }, { text: "What are the first 90 days like?", kw: "first 90 days", tag: "my_q" }];
-  await on("interview", { kind: "interview", play: "practice", person: "Northwind", minutes: 45, cards: IV }, null, async (m) => {
+    { text: "Why us? Payments at scale / I like short cycles", tag: "they_ask" },
+    { text: "What are the first 90 days like?", tag: "my_q" }, { text: "Let me pick a good example.", tag: "if_blank" }];
+  const IVS = { kind: "interview", play: "real", person: "Northwind", minutes: 45, cards: IV };
+  const ALL = ["left", "notice", "talk", "order", "cards", "qs", "blank"];
+
+  // With no model and no microphone: the owner's keys do it all.
+  await on("interview", IVS, null, async (m) => {
     let v = await look();
-    eq("pill", v.pill.text, "Practice Payment outage 45 min");
+    eq("the band alone", [v.band, v.now, v.rest, v.on], ["My cards 45 min left " + START, null, null, null]);
+    const box = await page.locator(".zi-band").boundingBox();
+    eq("under the camera, and narrow", [Math.round(box.x + box.width / 2), box.width < 860, box.y, box.height < 90], [720, true, 28, true]);
     v = await tap();
-    eq("the first part", v.line.text, "Payment outage · 1 of 3 Double charges at checkout");
-    // The question, typed over the HUD: Option+Shift+M held.
-    await send("mark", true);
-    await page.clock.runFor(400);
-    v = await look();
-    eq("the app is asked for the keyboard", v.told[v.told.length - 1].type, true);
-    await page.locator(".zh-field").fill("a failure / what I'd change");
-    await shot("type");
-    await page.locator(".zh-field").press("Enter");
-    await send("mark", false);
-    await settle();
-    v = await look();
-    eq("the question stays over the answer", [v.line.text, v.told[v.told.length - 1].type], ["They asked: a failure + what I'd change Double charges at checkout", false]);
-    eq("it is kept, and no mark is", (await rpc("get", { id: m.id })).notes.map((n) => n.text), ["a failure / what I'd change"]);
+    eq("the list", v.now, "Press ⌥⇧ and its number 1 Payment outage failure, pressure 2 Release split conflict, planning 3 Why us? short 4 What are the first 90 days like? ask them");
+    eq("its numbers work", v.told[v.told.length - 1].numbers, true);
+    await shot("list");
+    v = await press("1");
+    eq("the first step", [v.on, v.now], ["Situation", "Double charges at checkout 900 orders in one hour"]);
+    eq("the rest, a line each; what is not written says so", v.rest, "Task Stop it before the weekend sale Action rolled back · order id Result 0 repeats Takeaway not written yet");
+    eq("the numbers are the call's again", v.told[v.told.length - 1].numbers, false);
+    eq("the keywords stand out", await page.locator(".zi-card .say b").allInnerTexts(), ["Double charges"]);
+    eq("near the camera", await page.locator(".zi-rest").evaluate((n) => { const r = n.getBoundingClientRect(); return r.bottom < 345 && r.width <= 560; }), true);
+    await shot("situation");
     v = await tap();
-    eq("the next part", v.line.text, "They asked: a failure + what I'd change Rolled back in 20 min then found the bug");
+    eq("one on", [v.on, v.now], ["Task", "Stop it before the weekend sale"]);
+    v = await tap();
+    eq("and on", [v.on, v.now, v.rest], ["Action", "Rolled back in 20 min Added a check on the order id", "Result 0 repeats Takeaway not written yet"]);
+    await shot("action");
+    v = await press("back");
+    eq("a key goes back", v.on, "Task");
+    v = await press("pin");
+    eq("a key folds the rest", [v.rest, v.on], [null, "Task"]);
+    v = await tap();
+    eq("it stays folded", [v.rest, v.on], [null, "Action"]);
+    v = await press("pin");
+    eq("and unfolds", v.rest, /^Result/);
+    v = await wait(150);
+    eq("nothing moves, dims or folds by itself", [v.on, v.now, v.rest, v.chip], ["Action", "Rolled back in 20 min Added a check on the order id", "Result 0 repeats Takeaway not written yet", null]);
+    v = await press("help");
+    eq("a blank mind", [v.now, v.on], ["Let me pick a good example.", "Action"]);
+    await shot("blank");
+    for (let i = 0; i < 4; i++) v = await press("help");
+    eq("and never a hint", /hint|AI/i.test(v.band + v.now), false);
+    v = await tap();
+    eq("back where it was", [v.on, v.now], ["Action", "Rolled back in 20 min Added a check on the order id"]);
+    v = await hold();
+    eq("held: the list", v.now, /^Press .* 1 Payment outage/);
+    v = await release();
+    eq("let go: back", [v.on, v.now], ["Action", "Rolled back in 20 min Added a check on the order id"]);
+    v = await press("mark");
+    eq("marked", v.chip, "Marked");
+    eq("a mark is a note without words, on its story", (await rpc("get", { id: m.id })).notes.map((n) => [n.text, n.card]), [["", 0]]);
     await tap();
     v = await tap();
-    eq("the second half of the question", v.line.text, "They also asked What I'd change Say this part, then stop");
+    eq("an empty step is not made up", [v.on, v.now, v.rest], ["Takeaway", "Takeaway: not written yet Then stop", null]);
+    await shot("empty");
     v = await tap();
-    eq("done with it: the next story waits", [v.line, v.pill.text], [null, "Practice Release split 45 min"]);
-    v = await hold();
-    eq("every story and what it is good for", v.card.text, "1 Payment outage failure, pressure 2 Release split conflict, planning 3 Onboarding improving things 4 Why us? 5 First 90 days Press its number · ⌥⇧G keeps this open");
-    await shot("list");
+    eq("done", [v.on, v.now, await page.locator(".zi-band .dot.done").count()], [null, null, 5]);
+    v = await press("back");
+    eq("even from there", v.on, "Takeaway");
+    await tap();
+    v = await tap();
+    eq("told ones are grey, the next one waits", await page.locator(".zi-card li").evaluateAll((all) => all.map((n) => n.className.trim())), ["seen", "on", "", ""]);
+    v = await tap();
+    eq("a story from before there were steps", [v.now, v.rest], ["Two teams, one day", "Task not written yet Action I split it in two, after asking both leads Result Both shipped Takeaway not written yet"]);
+    eq("the phone follows", (await rpc("get", { id: m.id })).cur, 1);
+    await hold();
     v = await press("3");
-    eq("its number opens it", v.card.text, /3 Onboarding New hires took 10 days One setup script 10 days to 4 .*Let go: back to your line$/);
-    eq("numbers stand out", await page.locator(".zh-card .sub b").allInnerTexts(), ["10", "10", "4"]);
-    v = await release();
-    eq("letting go starts it", v.line.text, "Onboarding · 1 of 3 New hires took 10 days");
-    eq("the phone follows", (await rpc("get", { id: m.id })).cur, 2);
-    v = await hold();
-    v = await press("help");
-    eq("without a number: one down", /^.*4 Why us\?/.test(v.card.text) && (await page.locator(".zh-card li.on").innerText()).includes("Why us?"), true);
-    v = await release();
-    eq("the short answer", v.line.text, "If they ask Payments at scale");
-    await wait(125);
-    // Words typed on the phone before an answer: the story they fit is on.
-    await rpc("note", { id: m.id, text: "conflict with a team" });
-    await rpc("set", { id: m.id, cur: 1 });
+    await release();
+    v = await look();
+    eq("a short answer", [v.band, v.now, v.rest], ["My cards 42 min left Answer Reason", "Payments at scale Short question: 20 s, then stop", "Reason I like short cycles"]);
+    // Opened on the phone, it is open here.
+    await rpc("set", { id: m.id, cur: 0 });
     v = await wait(11);
+    eq("the story picked on the phone", v.now, "Double charges at checkout 900 orders in one hour");
+    // The page starts again in the middle of a story.
+    await tap();
+    await page.reload();
+    await page.locator(".zi-card").waitFor({ timeout: 5000 });
+    await settle();
+    eq("a restart keeps the place", (await look()).on, "Task");
+    v = await press("hide");
+    eq("hidden: the time stays", [v.band, v.now, v.rest], [v.band.match(/^\d+ min left$/) && v.band, null, null]);
+    v = await press("hide");
+    eq("and back", v.on, "Task");
+    v = await wait(35 * 60);
+    for (let i = 0; i < 40 && !v.chip; i++) v = await wait(10);
+    eq("the notice near the end", v.chip, "5 min left · ask them yours");
+    await shot("late");
     v = await tap();
-    eq("the question from the phone", v.line.text, "They asked: conflict with a team Two teams, one day");
-    v = await wait(92);
-    eq("90 seconds into an answer", v.pill.text, "Practice 90 s on this 41 min");
-    await shot("90s");
-    v = await wait(36 * 60);
-    eq("what to ask near the end", v.pill.text, /^Practice (5 min left · ask First 90 days|Release split \d+ min)$/);
-    v = await press("help");
-    eq("words, and no hint while they are off", v.line.text, /^Say this/);
-    for (let i = 0; i < 3; i++) v = await press("help");
-    eq("still none", v.line.text, /^Say this/);
+    eq("the next tap is my question", v.now, "Ask them What are the first 90 days like?");
+    v = await press("finish");
+    eq("asked before it ends", v.now, "End the interview? ⌥⇧0 again ends it · any other key: no");
+    v = await tap();
+    eq("any other key goes back, and does no more", [v.now, (await rpc("get", { id: m.id })).phase], ["Ask them What are the first 90 days like?", "live"]);
+    await press("finish");
+    v = await press("finish");
+    eq("twice ends it", [(await rpc("get", { id: m.id })).phase, v.band, v.now], ["wrap", null, null]);
+    eq("the wrap-up opens in the ordinary window", v.told.some((t) => t.open === "wrap" && t.id === m.id), true);
   });
 
-  // Started with no story written: the question still shows, from the window and from the HUD.
-  await on("interview-bare", { kind: "interview", play: "practice", minutes: 45 }, null, async (m) => {
-    let v = await tap();
-    eq("nothing yet", v.pill.text, "Practice No lines · write some in Zephyr 45 min");
+  // The question, typed over the HUD: Option+Shift+M held. Nothing listens and no model ranks them.
+  const typed = async (text, enter = true) => {
+    await send("mark", true);
+    await page.clock.runFor(400);
+    await page.locator(".zi-field").fill(text);
+    if (enter) await page.locator(".zi-field").press("Enter");
+    await send("mark", false);
+    await settle();
+    return look();
+  };
+  await on("interview-asked", IVS, null, async (m) => {
+    let v = await typed("a conflict", false);
+    eq("found while it is typed", [v.now, v.told[v.told.length - 1].type], ["What did they ask? 1 Release split conflict, planning", true]);
+    await shot("type");
+    v = await press("1");
+    eq("its number opens it", [v.on, v.now, v.told[v.told.length - 1].type], ["Situation", "Two teams, one day", false]);
+    v = await typed("under pressure");
+    eq("what fits", v.now, "They asked: under pressure Payment outage Tap to start it");
+    eq("the question is kept", (await rpc("get", { id: m.id })).notes.map((n) => n.text), ["under pressure"]);
+    await shot("found");
+    v = await tap();
+    eq("a tap starts it", v.now, "Double charges at checkout 900 orders in one hour");
+    v = await typed("favourite colour");
+    eq("nothing fits, and nothing is made up", v.now, "No card fits Let me pick a good example.");
+    v = await tap();
+    eq("and back", v.now, "Double charges at checkout 900 orders in one hour");
+    // Typed in the Zephyr window beside it.
     const beside = await newPage(browser, server);
     await beside.goto(server.origin + "/#meeting/" + m.id);
     await beside.reload();
-    await beside.locator('#meeting [data-k="asked"]').fill("a hard bug / how you found it");
+    await beside.locator('#meeting [data-k="asked"]').fill("a conflict");
     await beside.locator('#meeting [data-k="asked-go"]').click();
     await beside.locator("#zw-toast span").waitFor();
     await beside.context().close();
-    await wait(11);
     v = await wait(11);
-    eq("in the pill", v.pill.text, /^Practice A hard bug 4\d min$/);
-    v = await tap();
-    eq("on the line", v.line && v.line.text, "They asked A hard bug how you found it");
-    await shot("line");
-    v = await press("help");
-    eq("under the words to say", v.line.text, "Say this “Let me think for a second.” They asked: a hard bug + how you found it");
-    v = await hold();
-    eq("held", v.card.text, "They asked A hard bug How you found it");
-    await release();
-    await tap();
-    v = await tap();
-    eq("done with it", [v.line, /hard bug/.test(v.pill.text)], [null, false]);
-    await send("mark", true);
-    await page.clock.runFor(400);
-    await page.locator(".zh-field").fill("teamwork");
-    await page.locator(".zh-field").press("Enter");
-    await send("mark", false);
-    await settle();
-    v = await look();
-    eq("typed over the HUD", v.line && v.line.text, "They asked Teamwork");
+    eq("typed in the window", v.now, "They asked: a conflict Release split Tap to start it");
   });
 
-  // A real one: what nobody approved never shows, on any key.
-  await on("interview-real", { kind: "interview", play: "real", minutes: 45, cards: IV }, null, async (m) => {
-    let v = await look();
-    eq("pill", v.pill.text, "Notes Payment outage 45 min");
-    v = await tap();
-    eq("the story, and no count of its parts", v.line.text, "Payment outage Double charges at checkout");
-    await rpc("note", { id: m.id, text: "a failure" });
-    await wait(11);
-    v = await tap();
-    eq("no question over it", v.line.text, "Payment outage Rolled back in 20 min then found the bug");
-    v = await long("mark");
-    eq("nothing to type into", await page.locator(".zh-field").count(), 0);
-    for (let i = 0; i < 5; i++) v = await press("help");
-    eq("words to buy time and no hint", v.line.text, /^Say this/);
-    v = await wait(20 * 60 - 40);
-    eq("no break reminder", /break/.test(v.pill.text), false);
-    v = await hold();
-    eq("nothing greyed", await page.locator(".zh-card li.seen").count(), 0);
-  });
-  for (const [aid, want] of [["place", /^Payment outage · 1 of 3 Double/], ["question", /^They asked: a failure Double/], ["breaks", /^Payment outage Double/]]) {
-    await on("interview-" + aid, { kind: "interview", play: "real", minutes: 45, cards: IV }, { aids: [aid] }, async (m) => {
-      eq("pill", (await look()).pill.text, "Approved aids Payment outage 45 min");
+  // Common words name no story: a wrong one is worse than none.
+  const LIKE = [
+    { text: "x", name: "Payment outage", fits: "failure, pressure", steps: [step("", "The team lost checkout for an hour"), step(""), step("", "We rolled it back"), step("", "Nothing since")] },
+    { text: "x", name: "Release split", fits: "conflict", steps: [step("", "Two teams wanted the same day"), step(""), step("", "I moved one to Tuesday, with the team"), step("", "Both shipped")] },
+    { text: "Why us? A small team that ships every week", tag: "they_ask" }];
+  await on("interview-match", Object.assign({}, IVS, { cards: LIKE }), null, async () => {
+    for (const text of ["team", "a time you led a team", "tell me about your work with a team", "what do people say", "every day"]) {
+      const v = await typed(text);
+      eq(`"${text}"`, v.now, /^No card fits/);
       await tap();
-      await rpc("note", { id: m.id, text: "a failure" });
-      let v = await wait(11);
-      eq("this aid and no other", v.line.text, want);
-      v = await wait(20 * 60 - 5);
-      eq("a break", /20 min in · break\?/.test(v.pill.text), aid === "breaks");
-      if (aid === "breaks") await shot("break");
-    });
+    }
+    for (const [text, want] of [["a conflict in your team", "Release split"], ["pressure", "Payment outage"], ["under pressure with a team", "Payment outage"], ["checkout", "Payment outage"], ["the split release", "Release split"], ["conflicts", "Release split"]]) {
+      const v = await typed(text);
+      eq(`"${text}"`, v.now, "They asked: " + text + " " + want + " Tap to start it");
+      await press("back");
+    }
+  });
+
+  // More cards than there are keys: the questions to ask keep their places.
+  const MANY = [...["Payment outage", "Release split", "Onboarding", "Search rewrite", "Data loss"].map((name) => ({ text: "x", name, fits: name === "Data loss" ? "a mistake" : "" })), ...["Why us? One", "Why now? Two", "Why you? Three"].map((text) => ({ text, tag: "they_ask" })), ...["First 90 days?", "How do you release?", "What is hard here?"].map((text) => ({ text, tag: "my_q" }))];
+  await on("interview-many", Object.assign({}, IVS, { cards: MANY }), null, async () => {
+    let v = await tap();
+    eq("nine, with every question", v.now, "Press ⌥⇧ and its number 1 Payment outage 2 Release split 3 Onboarding 4 Search rewrite 5 Data loss a mistake 6 Why us? short 7 First 90 days? ask them 8 How do you release? ask them 9 What is hard here? ask them");
+    v = await press("9");
+    eq("the last question", v.now, "Ask them What is hard here?");
+    v = await typed("why now");
+    eq("one with no key is found by what was asked", v.now, /^They asked: why now Why now\?/);
+    v = await tap();
+    eq("and opens", v.now, /^Two/);
+  });
+
+  // The time on this answer, next to its plan.
+  await on("interview-talk", IVS, { aids: ALL }, async () => {
+    await tap();
+    await press("1");
+    let v = await wait(14);
+    eq("within its plan nothing is said", v.now, "Double charges at checkout 900 orders in one hour");
+    v = await wait(12);
+    eq("over it, the next step's words", [v.on, v.now, v.rest], ["Situation", "Go on to Task Stop it before the weekend sale 25 s here, planned 15", "Action rolled back · order id Result 0 repeats Takeaway not written yet"]);
+    await shot("over");
+    for (const secs of [10, 40, 12, 10]) { await tap(); await wait(secs); }
+    v = await tap();
+    eq("after it, how long each step took", v.now, /^Situation ran 2\d s, planned 15 .*Next time: go to Task by 15 s$/);
+    await shot("bars");
+  });
+
+  await on("interview-bare", { kind: "interview", play: "real", minutes: 45 }, null, async () => {
+    let v = await tap();
+    eq("nothing written: the order alone", [v.on, v.now, v.rest], ["Situation", null, null]);
+    v = await typed("teamwork");
+    eq("no card to find", v.now, "No card fits “Let me think of a specific example.”");
+  });
+
+  // Each switch by itself, in a practice and in a real one: what is off never shows, on any key.
+  const everyKey = async () => {
+    const seen = [];
+    const add = (v) => seen.push([v.band && "band: " + v.band, v.chip && "chip: " + v.chip, v.now, v.rest].filter(Boolean).join(" | "));
+    const all = async () => {
+      for (let i = 0; i < 8; i++) add(await tap());
+      for (const key of ["back", "back", "help", "help", "help", "pin", "pin", "hide", "hide", "finish", "help"]) add(await press(key));
+      add(await hold());
+      for (const n of ["1", "2", "4"]) add(await press(n));
+      add(await release());
+      await send("mark", true);
+      await page.clock.runFor(400);
+      if (await page.locator(".zi-field").count()) { await page.locator(".zi-field").fill("a conflict"); await page.locator(".zi-field").press("Enter"); }
+      await send("mark", false);
+      await settle();
+      add(await look());
+    };
+    add(await look());
+    fast = true;
+    try {
+      await all();
+      add(await wait(40));
+      add(await wait(85)); // past the notice at five minutes
+      await all();
+    } finally {
+      fast = false;
+    }
+    return seen.join("\n");
+  };
+  const SHOWS = { left: /band: [^|\n]*\d min/, notice: /chip: (\d min left|Time is up)/, talk: /planned|Go on to/, order: /Situation|Takeaway/, cards: /Payment outage|Double charges|Two teams|Why us/, qs: /90 days/, blank: /Let me/, pick: /AI picked/, hints: /[Hh]int \d of 3/ };
+  for (const play of ["practice", "real"]) {
+    for (const aid of ["", ...ALL, "pick", "hints"]) {
+      const first = ["pick", "hints"].includes(aid);
+      const set = Object.assign({ aids: aid ? [aid] : [] }, play === "real" && first ? { told: "yes" } : {});
+      await on(`only-${aid || "nothing"}-${play}`, Object.assign({}, IVS, { play, minutes: 7 }), set, async () => {
+        const all = await everyKey();
+        for (const [other, mark] of Object.entries(SHOWS)) {
+          // The time over its plan, a story picked and a hint need a story, which is another switch.
+          if (["talk", "pick", "hints"].includes(other) || other !== aid) eq(`${other} with only ${aid || "nothing"} on`, (all.match(mark) || [null])[0], null);
+          else eq(`${other} is on`, mark.test(all), true);
+        }
+        if (!aid) eq("nothing at all", all.replace(/band: Practice|[\n|]/g, ""), "");
+      }, true, play === "practice" || !["", "notice", "talk"].includes(aid));
+    }
   }
 
-  await on("interview-hints", { kind: "interview", play: "practice", cards: [{ text: IV[1].text, name: "Release split", kw: "I split it in two" }, { text: "Give me a moment to pick a good example.", tag: "if_blank" }] }, { assist: true }, async () => {
-    let v = await press("help");
-    eq("my own words first", v.line.text, "Say this Give me a moment to pick a good example. Then: Two teams, one day");
+  // What they are told of first: off until they said yes, whatever is pressed, and off again after a no.
+  const HINTS = { aids: [...ALL, "pick", "hints"] };
+  await on("told-not", IVS, HINTS, async (m) => {
+    eq("not asked yet: my cards alone", (await look()).band, /^My cards/);
+    const all = await everyKey();
+    eq("no hint, no pick", /\bAI\b|hint \d/i.test(all), false);
+    eq("and none was asked for", (await rpc("get", { id: m.id })).rungs, 0);
+  });
+  await on("told-ask", IVS, Object.assign({ told: "ask" }, HINTS), async (m) => {
+    let v = await look();
+    eq("it waits", v.band, /^AI waits 45 min left/);
+    eq("what to say", v.now, "Say this first “I use an on-screen assistant that shows my notes. It also uses AI to pick a story and give me hints. Is that okay with you?” 1 They said yes 2 No, turn AI off AI stays off until you press ⌥⇧1");
+    await shot("gate");
+    await tap();
+    await press("1");
+    for (let i = 0; i < 4; i++) v = await press("help");
+    eq("my cards work meanwhile, and no hint comes", [/hint/i.test(v.now), (await rpc("get", { id: m.id })).rungs], [false, 0]);
+    await tap();
+    for (let i = 0; i < 5; i++) await tap();
+    v = await tap();
+    eq("it asks again when nothing else is up", v.now, /^(Say this first|Press)/);
+  });
+  await on("told-no", IVS, Object.assign({ told: "ask" }, HINTS), async (m) => {
+    const v = await press("2");
+    eq("no: AI is off, my cards stay", [v.band, v.now], [/./.test(v.band) && "My cards 45 min left " + START, null]);
+    eq("the switches too", (await rpc("get", { id: m.id })).aids, ALL);
+  });
+  await on("told-yes", IVS, Object.assign({ told: "ask" }, HINTS), async () => {
+    let v = await press("1");
+    eq("yes: the label stays from here on", [v.band, v.now], ["AI on · they know 45 min left " + START, null]);
+    await tap();
+    v = await press("1");
+    eq("in a story too", v.band, /^AI on · they know/);
     v = await press("help");
-    eq("then a nudge", v.line.text, "Hint 1 of 3 Start with the result, in one sentence");
-    eq("the label stays", v.pill.text, /^Practice · AI on/);
+    eq("my own words first", v.now, "Let me pick a good example.");
+    v = await press("help");
+    eq("then a hint, and it says so", v.now, /^Hint 1 of 3 /);
     await press("help");
     v = await press("help");
-    eq("then the answer", v.line.text, /^Hint 3 of 3 Example answer/);
+    eq("then the answer", v.now, /^Hint 3 of 3 /);
+    await shot("hint");
     v = await tap();
-    eq("and back to the line", v.line.text, "Release split · 1 of 3 Two teams, one day");
+    eq("and back to the step", v.now, "Double charges at checkout 900 orders in one hour");
+  });
+  await on("told-off", IVS, Object.assign({ told: "yes" }, HINTS), async (m) => {
+    await tap();
+    await press("1");
+    await press("help");
+    let v = await press("help");
+    eq("a hint is up", v.now, /^Hint 1/);
+    await rpc("set", { id: m.id, aids: ALL });
+    v = await wait(11);
+    eq("switched off elsewhere, it goes", [/hint/i.test(v.now || ""), v.band], [false, /^My cards/.test(v.band) && v.band]);
   });
 
-  await on("code-practice", { kind: "coding", play: "practice", problem_id: "pair", minutes: 45 }, { assist: true }, async (m) => {
+  const CODE = ["left", "breaks", "place", "steps", "reqs", "reading", "checks", "plan"];
+  await on("code-practice", { kind: "coding", play: "practice", problem_id: "pair", minutes: 45 }, { aids: CODE }, async (m) => {
     let v = await tap();
     eq("reading", v.line.text, "Reading · tip Say it back in one sentence, out loud");
     eq("beside the code", v.line.x + v.line.w, 1424);
@@ -509,7 +701,7 @@ async function hudPass(browser, server, out) {
   });
 
   for (const problem_id of ["brackets", "window", "rooms"]) {
-    await on("code-" + problem_id, { kind: "coding", play: "practice", problem_id }, { assist: true }, async () => {
+    await on("code-" + problem_id, { kind: "coding", play: "practice", problem_id }, { aids: CODE }, async () => {
       for (let i = 1; i <= 5; i++) {
         const v = i < 5 ? await press("help") : await long("help");
         const cut = await page.evaluate(() => [...document.querySelectorAll(".zh-card pre, .zh-card, .zh-line")].some((n) => n.scrollWidth > n.clientWidth + 1 || n.getBoundingClientRect().bottom > innerHeight));
@@ -567,16 +759,44 @@ async function hudPass(browser, server, out) {
     return seen.join("\n");
   };
   await on("code-real", REAL, null, async () => {
+    eq("nothing at all", (await every()).replace(/\n/g, ""), "");
+    eq("its keys are not taken", (await look()).told.some((t) => t.live), false);
+  }, true, false);
+  await on("code-real-left", REAL, { aids: ["left"], told: "yes" }, async () => {
     const all = await every();
     eq("the time and nothing else", all.split("\n").every((t) => /^\d+ min$/.test(t)), true);
     eq("its keys are not taken", (await look()).told.some((t) => t.live), false);
     await shot("pill");
   });
+  // On, but nobody said yes: nothing. And asked on the HUD itself.
+  await on("code-real-not-asked", REAL, { aids: CODE }, async () => {
+    eq("nothing at all", (await every()).replace(/\n/g, ""), "");
+  }, true, false);
+  await on("code-real-ask", REAL, { aids: ["left", "steps"], told: "ask" }, async (m) => {
+    let v = await look();
+    eq("what to ask", v.line.text, "Ask the test supervisor Say this first “May I keep a small on-screen tool open that shows the time left and my own steps?” ⌥⇧1: they said yes · ⌥⇧2: no");
+    eq("no time and no step yet", v.pill.text, "Ask them first");
+    await shot("gate");
+    for (const key of ["help", "pin", "back"]) v = await press(key);
+    v = await tap();
+    eq("no key opens a step", /STEP/.test(JSON.stringify([v.pill, v.line, v.card])), false);
+    v = await press("1");
+    eq("yes", v.pill.text, "Approved aids Step 1 of 1 30 min");
+    eq("kept", (await rpc("get", { id: m.id })).told, "yes");
+  });
+  await on("code-real-refused", REAL, { aids: ["left", "steps"], told: "ask" }, async (m) => {
+    const v = await press("2");
+    eq("no: all of it is off", [v.pill, v.line, (await rpc("get", { id: m.id })).aids], [null, null, []]);
+  });
+  await on("code-real-plan", Object.assign({}, REAL, { cards: [] }), { aids: ["left", "plan"], told: "yes" }, async () => {
+    const v = await press("help");
+    eq("the AI label in a real one", v.pill.text, /^AI on · they know/);
+  });
   // Advice of the app's own belongs to "where I was": before the start and near the end too.
   const ADVICE = /Say it back|test it|First move|by hand|Pick one/;
   for (const aids of [["breaks", "reqs"], ["place"]]) {
     const has = aids.includes("place");
-    await on("code-real-before-" + aids[0], Object.assign({}, REAL, { minutes: 45, plan_at: Math.floor(Date.now() / 1000) + 600 }), { aids }, async () => {
+    await on("code-real-before-" + aids[0], Object.assign({}, REAL, { minutes: 45, plan_at: Math.floor(Date.now() / 1000) + 600 }), { aids: ["left", ...aids], told: "yes" }, async () => {
       let v = await tap();
       eq("before the start", ADVICE.test(v.line.text), has);
       if (!has) eq("what will show", v.line.text, "Starts in 10 min Will show: the time left breaks, requirements Tap when it starts");
@@ -588,17 +808,18 @@ async function hudPass(browser, server, out) {
   }
   // An aid with nothing written for it is named, not another.
   for (const [aids, want] of [[["breaks"], "Only breaks are on"], [["steps"], "Nothing written: my steps"], [["breaks", "reqs", "checks"], "Breaks on · empty: requirements +1"]]) {
-    await on("code-real-empty-" + aids.join("-"), { kind: "coding", play: "real", minutes: 45 }, { aids }, async () => {
+    await on("code-real-empty-" + aids.join("-"), { kind: "coding", play: "real", minutes: 45 }, { aids: ["left", ...aids], told: "yes" }, async () => {
       const v = await tap();
       eq("what is on", v.pill.text, "Approved aids " + want + " 45 min");
     });
   }
   const MARKS = { place: /Say it back|Pick one|Testing|by hand/, steps: /STEP|SAY/, reqs: /Requirements|Did you do this\?.*REQ/, reading: /Read it aloud|\[1, 1\] → 2/, checks: /LAST/, breaks: /break\?/ };
   for (const aid of Object.keys(MARKS)) {
-    await on("code-real-" + aid, REAL, { aids: [aid] }, async () => {
+    await on("code-real-" + aid, REAL, { aids: [aid], told: "yes" }, async () => {
       const all = await every();
       for (const [other, mark] of Object.entries(MARKS)) eq(`${other} with only ${aid} approved`, mark.test(all), other === aid);
       eq("no hint", /hint/i.test(all), false);
+      eq("no time", /\d min\b(?! (in|up|on))/.test(all), false);
       eq("the label", (await look()).pill.text, /^Approved aids/);
       const v = await tap();
       eq("a tap always answers", !!(v.line || v.card || /Only breaks are on|Nothing written|empty:/.test(v.pill.text)), true);
@@ -634,11 +855,15 @@ async function hudPass(browser, server, out) {
     eq("when it is time, the words to say come first", v.line.text, "Say this first “Hi Lee” thanks for making time Tap when it starts");
   }, false);
   await rpc("delete", { id: old.id });
-  await on("before-interview", { kind: "interview", play: "real", plan_at: later, cards: IV }, null, async () => {
-    let v = await tap();
-    eq("the stories by name", v.line.text, "Your stories Payment outage · Release split · Onboarding");
+  await on("before-interview", { kind: "interview", play: "real", plan_at: later, cards: IV }, null, async (m) => {
+    let v = await look();
+    eq("the start signal", v.band, "Starts in 10 min");
     v = await tap();
-    eq("and the plan for a blank mind", v.line.text, "If you go blank “Let me think for a second.” Tap when it starts");
+    eq("what is ready", v.now, "Ready Payment outage failure, pressure Release split conflict, planning Why us? short What are the first 90 days like? ask them Tap again when it starts");
+    eq("not started yet", (await rpc("get", { id: m.id })).phase, "prep");
+    await shot("ready");
+    v = await tap();
+    eq("then the clock", [v.band, (await rpc("get", { id: m.id })).phase], ["My cards 30 min left " + START, "live"]);
   }, false);
 
   await on("code-read", { kind: "coding", play: "practice", problem_id: "pair", minutes: 45, cards: [{ text: "First I check the types, because …", tag: "say" }] }, null, async (m) => {
@@ -670,13 +895,18 @@ async function hudPass(browser, server, out) {
 
   fs.writeFileSync(path.join(server.dir, "want-hints"), "");
   for (let i = 0; i < 100 && !fs.existsSync(path.join(server.dir, "hints")); i++) await new Promise((ok) => setTimeout(ok, 100));
-  await on("ai-interview", { kind: "interview", play: "practice", cards: [{ text: "Two teams wanted one day / I split the release in two", kw: "one day" }] }, { assist: true }, async () => {
+  await on("ai-interview", Object.assign({}, IVS, { play: "practice" }), HINTS, async () => {
+    let v = await typed("something about teams");
+    eq("the story it picked, and it says who did", v.now, /^AI picked it They asked: something about teams Release split/);
+    eq("in a practice too", v.band, /^Practice · AI on/);
+    await shot("pick");
+    await tap();
     await press("help");
-    const v = await press("help");
-    eq("from the card, and it says who made it", v.line.text, "AI hint 1 of 3 Two teams → split the release");
+    v = await press("help");
+    eq("from the card, and it says who made it", v.now, /^AI hint 1 of 3 /);
     await shot("hint");
   });
-  await on("ai-code", { kind: "coding", play: "practice", reqs_custom: ["Count the ones"] }, { assist: true }, async (m) => {
+  await on("ai-code", { kind: "coding", play: "practice", reqs_custom: ["Count the ones"] }, { aids: CODE }, async (m) => {
     let v = await press("help");
     eq("a nudge for my own problem", v.line.text, "AI hint 1 of 5 Count a short list by hand");
     v = await press("help");
@@ -704,10 +934,9 @@ async function hudPass(browser, server, out) {
     eq("the error in plain words", v.line && v.line.text, "AI · your error IndexError: the loop goes one too far");
     await shot("error");
   });
-  await on("ai-never-real", { kind: "interview", play: "real", cards: [{ text: "Two teams / I split the release" }] }, null, async () => {
-    let v = null;
-    for (let i = 0; i < 4; i++) v = await press("help");
-    eq("words to buy time and no more", v.line.text, /^Say this/);
+  await on("ai-never-untold", IVS, HINTS, async () => {
+    const all = await everyKey();
+    eq("nothing of a model's before their yes", /\bAI\b|hint \d/i.test(all), false);
   });
 
   // ---- after: the ordinary window ----
@@ -748,6 +977,9 @@ async function hudPass(browser, server, out) {
   eq("the story marked, and no other", await past.locator('[data-k^="again-"]').allInnerTexts(), ["Release split"]);
   await key("again-0").click();
   await key("save").click();
+  await key("new-chat").waitFor();
+  await key("open-" + talk.id).or(key("all")).first().waitFor();
+  if (await key("all").count()) await key("all").click(); // the list shows the newest few
   await key("open-" + talk.id).waitFor();
   got = await rpc("get", { id: talk.id });
   eq("one to practice again", [got.wrap.actions.map((a) => a.text), got.wrap.done], [["Practice the Release split story again"], true]);

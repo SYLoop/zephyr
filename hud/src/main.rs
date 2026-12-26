@@ -32,12 +32,15 @@ const BAR: f64 = 24.0;
 
 /// The HUD's keys: what the page calls them, `hud.json`'s name for each and the default. Option
 /// with Space alone is taken by launchers and assistants (Muse on the owner's Mac).
-const KEYS: [(&str, &str, &str); 5] = [
+const KEYS: [(&str, &str, &str); 7] = [
     ("space", "stuck_key", "Alt+Shift+Space"),
     ("hide", "toggle_key", "Alt+Shift+KeyH"),
     ("help", "help_key", "Alt+Shift+Slash"),
     ("mark", "mark_key", "Alt+Shift+KeyM"),
     ("pin", "pin_key", "Alt+Shift+KeyG"),
+    ("back", "back_key", "Alt+Shift+KeyB"),
+    // Asks first; the same key again ends it.
+    ("finish", "end_key", "Alt+Shift+Digit0"),
 ];
 /// The first two always work; the rest are the owner's editor's again when no meeting is live, and
 /// in a real test without approved aids.
@@ -45,11 +48,12 @@ const ALWAYS: usize = 2;
 /// The keys 1 to 9 with Option and Shift: taken only while the HUD shows its list, to pick from it.
 const NUMBERS: std::ops::RangeInclusive<u8> = 1..=9;
 /// What the menu does to the HUD, as the page calls it, while a meeting is live.
-const MENU: [(&str, &str); 5] = [
+const MENU: [(&str, &str); 6] = [
     ("space", "Next line"),
+    ("back", "One back"),
     ("help", "Words to say"),
     ("mark", "Mark this moment"),
-    ("pin", "Keep the list open"),
+    ("pin", "Keep the list open, or fold the rest"),
     ("end", "End the call"),
 ];
 
@@ -97,6 +101,8 @@ struct Say {
     /// Whether it is typed into: the question, in two or three words.
     #[serde(rename = "type")]
     typing: Option<bool>,
+    /// Whether the owner hid it: the web app's window says so.
+    hidden: Option<bool>,
     /// Whether the live meeting's microphone switch is on (`voice.rs`).
     mic: Option<bool>,
 }
@@ -107,6 +113,7 @@ struct State {
     live: Mutex<bool>,
     numbers: Mutex<bool>,
     typing: Mutex<bool>,
+    hidden: Mutex<bool>,
     mic: Mutex<bool>,
     /// The menu's items that need a live meeting.
     menu: Mutex<Vec<MenuItem<tauri::Wry>>>,
@@ -390,11 +397,23 @@ fn heard(app: &AppHandle, server: &Url, say: Say) {
     turn(say.live, &state.live, meeting_keys);
     turn(say.numbers, &state.numbers, number_keys);
     turn(say.typing, &state.typing, type_into);
+    turn(say.hidden, &state.hidden, |app, _| tell_hidden(app));
     turn(say.mic, &state.mic, voice::listen);
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Tells the web app's window whether the HUD is hidden, as it changes and as a page loads there.
+fn tell_hidden(app: &AppHandle) {
+    let hidden = *lock(&app.state::<State>().hidden);
+    send(
+        app,
+        APP,
+        "zephyr:hud",
+        &serde_json::json!({"hidden": hidden}),
+    );
 }
 
 /// The keys 1 to 9, taken as the HUD's list comes up and given back as it goes.
@@ -653,6 +672,11 @@ fn open_app(app: &AppHandle, server: Option<&Url>, meeting: Option<i64>) {
         .min_inner_size(400.0, 400.0)
         .initialization_script(script)
         .on_navigation(rule)
+        .on_page_load(|w, load| {
+            if load.event() == tauri::webview::PageLoadEvent::Finished {
+                tell_hidden(w.app_handle());
+            }
+        })
         .build();
     match made {
         Ok(w) => {

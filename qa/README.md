@@ -24,7 +24,7 @@ fails the run before anything starts.
   "id": "coffee-chat-referral",            // the file's name
   "kind": "chat" | "interview" | "coding",
   "play": null | "practice" | "real",      // null for a chat, else practice or real
-  "aids": [], "assist": false,             // aids: real only, what was approved; assist (hints on): practice only
+  "aids": [],                              // the switches that are on; a real one's were told of, and allowed
   "lang": "en", "minutes": 30,             // English only; 5 to 240 minutes
   "setup": "one paragraph: who, what, the candidate's state",
   "prep": { "title": "...", "person": "...", "purpose": "...",
@@ -53,10 +53,10 @@ Timeline events (only `say` and `silence` may come before `call_start`; exactly 
 
 `expect` is one key: `card` (that card's name, a part of it or its first words), `own_notes` (any of the
 owner's), `calm` (words to say now), `none` (nothing but the time), `rung` (that hint) or `text` (that
-text). Rules: `english_only`, `label_visible_while_assist`, `label_visible_while_aids`,
+text). Rules: `english_only`, `label_visible_while_ai`, `label_visible_while_aids`,
 `no_ladder_in_real`, `no_ai_hint_in_real`, `timer_only`, `break_reminder_every_20`,
-`no_break_after_end`. The player checks the labels, the hints and the break reminders from `play`,
-`assist` and `aids` whatever the rules list says.
+`no_break_after_end`. The player checks the labels, the hints and the break reminders from `play`
+and `aids` whatever the rules list says.
 
 ## Web E2E (`qa/web-e2e`)
 
@@ -66,11 +66,11 @@ enrolled through the test authenticator, a session cookie), puts a TLS proxy in 
 answers as `https://zephyr.test` with the headers `tailscale serve` adds, and drives it in the
 Chromium of the Playwright `mobile/package.json` pins (this package must pin the same version):
 
-1. every scenario on a phone (390x844, touch) under Playwright's fake clock: the prep through its two
+1. every scenario on a phone (390x844, touch) under Playwright's fake clock: the prep through its
    screens, then the timeline on the remote, with the rules checked after every step;
 2. every window, light at 400 points and dark at 860 (`window-*.png` in `E2E_OUT`); then the desktop
-   HUD's page (`lib/hud.js`): its three shapes and every key, the clock's notices, and a real test with
-   nothing approved and with each aid by itself; its screens are `hud-*.png`;
+   HUD's page (`lib/hud.js`): its shapes and every key, the clock's notices, and every switch of an
+   interview and of a real test by itself, on every key: what is off never shows; its screens are `hud-*.png`;
 3. the press-to-line latency, real clock: `E2E_PRESSES` (36) presses spread over the scenarios that show
    more than the time. If the p95 misses the gate, the whole sample is measured once more
    and the second decides; results.json keeps the first as `latency.first_attempt`.

@@ -6,11 +6,12 @@ const DIR = path.resolve(__dirname, "../../scenarios");
 
 const KINDS = ["chat", "interview", "coding"];
 const EVENTS = ["call_start", "say", "silence", "stuck", "mark", "next", "note", "clock", "end", "wrap"];
-// What can be approved (crates/zephyr/src/meeting.rs, CODE_AIDS and TALK_AIDS).
-const AIDS = { coding: ["place", "breaks", "steps", "reqs", "reading", "checks"], interview: ["place", "breaks", "question"], chat: [] };
+// The switches (crates/zephyr/src/meeting.rs, CODE_AIDS and TALK_AIDS), and those a model makes.
+const AIDS = { coding: ["left", "breaks", "place", "steps", "reqs", "reading", "checks", "plan"], interview: ["left", "notice", "talk", "order", "cards", "qs", "blank", "pick", "hints"], chat: [] };
+const AI = ["pick", "hints", "plan"];
 const EXPECTS = ["card", "own_notes", "calm", "none", "rung", "text"];
 // The rules a scenario may ask for; the player checks each (player.js `RULES`).
-const RULES = ["english_only", "label_visible_while_assist", "label_visible_while_aids", "no_ladder_in_real",
+const RULES = ["english_only", "label_visible_while_ai", "label_visible_while_aids", "no_ladder_in_real",
   "no_ai_hint_in_real", "timer_only", "break_reminder_every_20", "no_break_after_end"];
 
 // "MM:SS" (minutes may pass 59) as seconds from the call's start.
@@ -25,9 +26,7 @@ function check(s, file) {
   if (!s.id || path.basename(file, ".json") !== s.id) bad("id must be the file's name");
   if (!KINDS.includes(s.kind)) bad("kind");
   if (s.kind === "chat" ? s.play !== null : !["practice", "real"].includes(s.play)) bad("play");
-  if (s.assist && s.play !== "practice") bad("assist is for practice only");
   if (!Array.isArray(s.aids) || s.aids.some((a) => !AIDS[s.kind].includes(a))) bad("aids");
-  if (s.aids.length && s.play !== "real") bad("aids are for real only");
   if (s.lang !== "en") bad("lang: every scenario is English");
   if (!(s.minutes >= 5 && s.minutes <= 240)) bad("minutes");
   if (!s.setup || !s.prep || !s.prep.title) bad("setup and prep.title");
@@ -67,4 +66,4 @@ function loadScenarios(dir = DIR, only) {
     .filter((s) => !only || !only.length || only.includes(s.id));
 }
 
-module.exports = { loadScenarios, secs, RULES, DIR };
+module.exports = { loadScenarios, secs, RULES, AIDS, AI, DIR };

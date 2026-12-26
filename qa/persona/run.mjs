@@ -104,9 +104,10 @@ function autoRules(s, v) {
   const out = [];
   if (v.korean.length) out.push(['english_only', 'Korean on screen: ' + v.korean[0]]);
   if (!v.live) return out;
-  if (s.play === 'real' && v.ai) out.push(['no_ladder_in_real', 'a hint in a real session: ' + v.ai]);
-  if (s.assist && v.mode !== 'Practice · AI on') out.push(['label_visible_while_assist', 'no AI label']);
-  if (s.aids.length && v.mode !== 'Approved aids') out.push(['label_visible_while_aids', 'no aids label']);
+  const ai = s.aids.some((a) => ['pick', 'hints', 'plan'].includes(a));
+  if (!ai && v.ai) out.push(['no_ladder_in_real', 'a hint with every AI switch off: ' + v.ai]);
+  if (ai && v.mode !== (s.play === 'real' ? 'AI on · they know' : 'Practice · AI on')) out.push(['label_visible_while_ai', 'no AI label']);
+  if (s.kind === 'coding' && s.play === 'real' && !ai && s.aids.some((a) => a !== 'left') && v.mode !== 'Approved aids') out.push(['label_visible_while_aids', 'no aids label']);
   return out;
 }
 
@@ -237,7 +238,7 @@ async function judgeScenario(s, log) {
     ...t.rounds.map((r, i) => `  seeker ${i ? '(after the screen changed) ' : ''}thinks: ${r.inner}${r.blanked ? ' [blank]' : ''}; presses: ${r.actions.join('; ') || 'nothing'}; says: "${r.say}"`),
   ].join('\n'));
   const moments = log.moments.map((m) => `${m.id} (turn ${m.turn}, ${m.at}${m.forced ? ', scripted blank-out' : ', self-reported'}; a helpful screen would show ${JSON.stringify(m.expect)})\n  screen before: ${m.before}\n  pressed: ${m.actions.join('; ') || 'nothing'}\n  screen after: ${m.after}\n  then said: "${m.said}"`);
-  const user = `Scenario ${s.id}: ${s.kind}${s.play ? ` (${s.play})` : ''}${s.assist ? ', hints on' : ''}${s.aids.length ? `, approved aids: ${s.aids.join(', ')}` : ''}.\nSetup: ${s.setup}\nRules: ${s.rules.join(', ') || '(none beyond the defaults)'}; always: english_only, no hint ladder or AI hint in a real session, a visible label while hints or approved aids are on.\n\nLog:\n${lines.join('\n')}\n\nBlank-out moments to score:\n${moments.join('\n') || '(none)'}`;
+  const user = `Scenario ${s.id}: ${s.kind}${s.play ? ` (${s.play})` : ''}${s.aids.length ? `, switched on: ${s.aids.join(', ')}` : ''}.\nSetup: ${s.setup}\nRules: ${s.rules.join(', ') || '(none beyond the defaults)'}; always: english_only, nothing whose switch is off, a visible label while a model helps or approved aids are on.\n\nLog:\n${lines.join('\n')}\n\nBlank-out moments to score:\n${moments.join('\n') || '(none)'}`;
   const hist = [{ role: 'user', content: user }];
   const { json } = await llm.call({ role: 'judge', model: MODELS.judge, system: JUDGE_SYSTEM, history: hist, schema: JUDGE_SCHEMA, effort: 'medium', maxOut: judgeMaxTokens, dry: dry.judge(log.moments) });
   return json;

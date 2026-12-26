@@ -3,12 +3,12 @@
   "kind": "coding",
   "play": "real",
   "aids": [
+    "left",
     "place",
     "breaks",
     "steps",
     "reqs"
   ],
-  "assist": false,
   "lang": "en",
   "minutes": 60,
   "setup": "A 60-minute proctored coding test with approved aids: the real problem's requirement lines pasted (no built-in problem), the owner's own notes, where-was-I and break reminders. From sim/transcript-coding-real-accom.md: a red sample test (7:00), hidden-test results (15:10), a dropped connection (24:00, not pressed), the final results (53:00) and the 3-minute banner (57:00); it is submitted two minutes over.",

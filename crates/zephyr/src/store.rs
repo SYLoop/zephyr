@@ -10,7 +10,7 @@ use crate::meeting::{Card as MeetingCard, Meeting, Note as MeetingNote};
 /// The columns `meeting_row` reads, in its order.
 const MEETING_COLS: &str = "id, title, kind, play, person, lang, purpose, phase, minutes, \
     created, started, ended, assist, accom, cur, problem, reqs_done, rungs, wrap, call_at, \
-    reqs_custom, wrap_note, plan_at, stages, hints, aids, mic";
+    reqs_custom, wrap_note, plan_at, stages, hints, aids, mic, told";
 
 /// A `meetings` row read with `MEETING_COLS`, its cards and notes not yet.
 fn meeting_row(r: &rusqlite::Row) -> rusqlite::Result<Meeting> {
@@ -33,9 +33,9 @@ fn meeting_row(r: &rusqlite::Row) -> rusqlite::Result<Meeting> {
         created: r.get(9)?,
         started: r.get(10)?,
         ended: r.get(11)?,
-        assist: r.get(12)?,
         aids: serde_json::from_str(&aids).unwrap_or_default(),
         mic: r.get(26)?,
+        told: r.get(27)?,
         cur: r.get(14)?,
         problem: r.get(15)?,
         cards: vec![],
@@ -52,7 +52,7 @@ fn meeting_row(r: &rusqlite::Row) -> rusqlite::Result<Meeting> {
     })
 }
 
-const SCHEMA_VERSION: i64 = 29;
+const SCHEMA_VERSION: i64 = 30;
 
 /// Queued and running tasks allowed at once (DESIGN §4.12); a start past this is refused.
 pub const MAX_OPEN_TASKS: i64 = 64;
@@ -1415,6 +1415,25 @@ impl Store {
             db.execute_batch(
                 "ALTER TABLE meetings ADD COLUMN mic INTEGER NOT NULL DEFAULT 0;
                  PRAGMA user_version = 29;",
+            )?;
+        }
+        if version < 30 {
+            // Every feature is a switch now, in a practice too (`meetings.aids`; `assist` and
+            // `accom` only say whether a model's or any are on), with what the other side said to
+            // the ones they are told about first, and a story's five steps. What is not over keeps
+            // what it had: the owner's own notes, and the hints where they were on.
+            db.execute_batch(
+                r#"ALTER TABLE meetings ADD COLUMN told TEXT; -- yes|ask
+                 ALTER TABLE meeting_cards ADD COLUMN steps TEXT NOT NULL DEFAULT '[]';
+                 UPDATE meetings SET told = 'yes'
+                   WHERE kind = 'coding' AND play = 'real' AND aids <> '[]' AND phase <> 'wrap';
+                 UPDATE meetings SET aids = '["left","notice","order","cards","qs","blank"'
+                     || CASE WHEN assist THEN ',"hints"]' ELSE ']' END
+                   WHERE kind = 'interview' AND phase <> 'wrap';
+                 UPDATE meetings SET aids = '["left","breaks","place","steps","reqs","reading","checks"'
+                     || CASE WHEN assist THEN ',"plan"]' ELSE ']' END
+                   WHERE kind = 'coding' AND play = 'practice' AND phase <> 'wrap';
+                 PRAGMA user_version = 30;"#,
             )?;
         }
         // The messages, posts and payments a run let go, by digest alone, so a second one the
@@ -3309,11 +3328,13 @@ impl Store {
             return Ok(None);
         };
         let mut stmt = self.db.prepare(
-            "SELECT id, text, who, done, kw, todo, tag, name, fits FROM meeting_cards WHERE meeting = ?1
+            "SELECT id, text, who, done, kw, todo, tag, name, fits, steps FROM meeting_cards WHERE meeting = ?1
              ORDER BY pos, id",
         )?;
         let cards = stmt.query_map(params![id], |r| {
+            let steps: String = r.get(9)?;
             Ok(MeetingCard {
+                steps: serde_json::from_str(&steps).unwrap_or_default(),
                 id: r.get(0)?,
                 text: r.get(1)?,
                 who: r.get(2)?,
@@ -3383,7 +3404,7 @@ impl Store {
             m.created,
             m.started,
             m.ended,
-            m.assist,
+            (m.aids.iter()).any(|a| ["hints", "pick", "plan"].contains(&a.as_str())),
             !m.aids.is_empty(),
             m.cur,
             m.problem,
@@ -3398,16 +3419,17 @@ impl Store {
             hints,
             aids,
             m.mic,
+            m.told,
             m.id
         ];
         if m.id == 0 {
             tx.execute(
                 "INSERT INTO meetings(title, kind, play, person, lang, purpose, phase, minutes,
                     created, started, ended, assist, accom, cur, problem, reqs_done, rungs, wrap,
-                    call_at, reqs_custom, wrap_note, plan_at, stages, hints, aids, mic)
+                    call_at, reqs_custom, wrap_note, plan_at, stages, hints, aids, mic, told)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-                    ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26)",
-                &values[..26],
+                    ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)",
+                &values[..27],
             )?;
             m.id = tx.last_insert_rowid();
         } else {
@@ -3417,8 +3439,8 @@ impl Store {
                     ended = ?11, assist = ?12, accom = ?13, cur = ?14, problem = ?15,
                     reqs_done = ?16, rungs = ?17, wrap = ?18, call_at = ?19, reqs_custom = ?20,
                     wrap_note = ?21, plan_at = ?22, stages = ?23, hints = ?24,
-                    aids = ?25, mic = ?26
-                 WHERE id = ?27",
+                    aids = ?25, mic = ?26, told = ?27
+                 WHERE id = ?28",
                 values,
             )?;
         }
@@ -3432,24 +3454,25 @@ impl Store {
             tx.execute("DELETE FROM meeting_cards WHERE id = ?1", params![id])?;
         }
         for (pos, c) in m.cards.iter_mut().enumerate() {
+            let steps = serde_json::to_string(&c.steps).unwrap_or_else(|_| "[]".into());
             if c.id > 0 {
                 tx.execute(
                     "UPDATE meeting_cards SET pos = ?1, text = ?2, who = ?3, done = ?4, kw = ?5,
-                        todo = ?6, tag = ?7, name = ?8, fits = ?9
-                     WHERE id = ?10 AND meeting = ?11",
+                        todo = ?6, tag = ?7, name = ?8, fits = ?9, steps = ?10
+                     WHERE id = ?11 AND meeting = ?12",
                     params![
                         pos as i64, c.text, c.who, c.done, c.kw, c.todo, c.tag, c.name, c.fits,
-                        c.id, m.id
+                        steps, c.id, m.id
                     ],
                 )?;
             } else {
                 tx.execute(
                     "INSERT INTO meeting_cards(meeting, pos, text, who, done, kw, todo, tag,
-                        name, fits)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                        name, fits, steps)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
                     params![
                         m.id, pos as i64, c.text, c.who, c.done, c.kw, c.todo, c.tag, c.name,
-                        c.fits
+                        c.fits, steps
                     ],
                 )?;
                 c.id = tx.last_insert_rowid();
@@ -5821,6 +5844,8 @@ mod tests {
             "ALTER TABLE meetings DROP COLUMN stages; ALTER TABLE meetings DROP COLUMN hints;";
         const V28: &str = "ALTER TABLE meetings DROP COLUMN aids; ALTER TABLE meeting_cards DROP COLUMN name; ALTER TABLE meeting_cards DROP COLUMN fits;";
         const V29: &str = "ALTER TABLE meetings DROP COLUMN mic;";
+        const V30: &str =
+            "ALTER TABLE meetings DROP COLUMN told; ALTER TABLE meeting_cards DROP COLUMN steps;";
         const V24: &str =
             "DROP TABLE meetings; DROP TABLE meeting_cards; DROP TABLE meeting_notes;";
         const V23: &str =
@@ -5866,6 +5891,7 @@ mod tests {
             (26, ""),
             (27, ""),
             (28, ""),
+            (29, ""),
         ] {
             let dir = crate::test_dir(&format!("store-v{version}"));
             let path = dir.join("state.db");
@@ -5882,7 +5908,8 @@ mod tests {
             let v22 = if version < 22 { V22 } else { "" };
             let v23 = if version < 23 { V23 } else { "" };
             // Before v24 the meeting tables are not there at all, so v25's columns go with them.
-            let v29 = if version < 24 { "" } else { V29 };
+            let v30 = if version < 24 { "" } else { V30 };
+            let v29 = if (24..29).contains(&version) { V29 } else { "" };
             let v28 = if (24..28).contains(&version) { V28 } else { "" };
             let (v27, v26, v25, v24) = match version {
                 ..24 => ("", "", "", V24),
@@ -5892,7 +5919,7 @@ mod tests {
                 _ => ("", "", "", ""),
             };
             db.execute_batch(&format!(
-                "{LET_THROUGH} {v29} {v28} {v27} {v26} {v25} {v24} {v23} {v22} {v21} {v20} {v19} {v18} {v17} {v16} {v15} {v14} {undo} PRAGMA user_version = {version};"
+                "{LET_THROUGH} {v30} {v29} {v28} {v27} {v26} {v25} {v24} {v23} {v22} {v21} {v20} {v19} {v18} {v17} {v16} {v15} {v14} {undo} PRAGMA user_version = {version};"
             ))
             .unwrap();
             drop(db);

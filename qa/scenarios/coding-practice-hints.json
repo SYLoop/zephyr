@@ -2,8 +2,16 @@
   "id": "coding-practice-hints",
   "kind": "coding",
   "play": "practice",
-  "aids": [],
-  "assist": true,
+  "aids": [
+    "left",
+    "breaks",
+    "place",
+    "steps",
+    "reqs",
+    "reading",
+    "checks",
+    "plan"
+  ],
   "lang": "en",
   "minutes": 45,
   "setup": "A 45-minute solo practice of the built-in 'Two places that add up' problem with hints on: the ladder opens one step at a time, nudge, hint, then the answer code.",
@@ -72,6 +80,6 @@
   ],
   "rules": [
     "english_only",
-    "label_visible_while_assist"
+    "label_visible_while_ai"
   ]
 }

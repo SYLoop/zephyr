@@ -26,14 +26,22 @@ setInterval(async () => {
   zephyrHud.tell({ live: true, numbers: mode === "on", type: mode === "on" });
 }, 500);
 </script>"""
-# The overlay itself, on a call and with approved aids: the pill at its two usual widths.
-WIDE = b"""<!doctype html><meta charset=utf-8><link rel=stylesheet href="/hud.css"><body class=over><div id=box></div><script src="/hud.js"></script><script>
-const card = { id: 1, text: "Payment outage", kw: "", tag: null, name: "Payment outage", fits: "" };
-const meeting = { id: 1, kind: KIND, play: PLAY, aids: AIDS, minutes: 45, started: Date.now() / 1000, call_at: null, person: "", purpose: "", cur: 0, cards: [card], notes: [], reqs_done: [] };
+# In place of the ordinary window's page: it tells here whether it heard that the HUD is hidden.
+WINDOW = b"""<!doctype html><title>Zephyr</title>Sign in<script>
+addEventListener("zephyr:hud", (e) => { new Image().src = "/said?" + encodeURIComponent("hidden " + e.detail.hidden + " " + Math.random()); });
+</script>"""
+# The overlay itself, on a call: the pill at its usual width; and in an interview: the band, the card
+# for the first step and the rest of the answer.
+WIDE = b"""<!doctype html><meta charset=utf-8><link rel=stylesheet href="/hud.css"><body class=over><div id=box></div><script src="/features.js"></script><script src="/interview.js"></script><script src="/hud.js"></script><script>
+const step = (line) => ({ lines: [line], keys: "" });
+const card = { id: 1, text: "Payment outage", kw: "", tag: null, name: "Payment outage", fits: "", steps: ["Double charges at checkout", "Stop it before the sale", "Rolled back in 20 min", "0 repeats in 3 months"].map(step) };
+const meeting = { id: 1, kind: KIND, play: PLAY, aids: AIDS, show: AIDS, minutes: 45, started: Date.now() / 1000, call_at: null, person: "", purpose: "", cur: 0, cards: [card], notes: [], reqs_done: [] };
 const hud = ZephyrHud(document.getElementById("box"), { meeting });
 hud.screen(window.zephyrScreen);
+if (KIND === "interview") hud.story(0, 0);
 </script>"""
-PILLS = {360: (b'"chat"', b"null", b"[]"), 440: (b'"interview"', b'"real"', b'["breaks"]')}
+BAND = 689  # points, as interview.js draws it
+PILLS = {360: (b'"chat"', b"null", b"[]"), BAND: (b'"interview"', b'"real"', b'["left", "order", "cards"]')}
 mode, said = None, []
 
 
@@ -52,10 +60,10 @@ class Web(http.server.BaseHTTPRequestHandler):
             code, kind, body = 200, "text/html", wide(mode)
         elif mode in ("on", "off") and name in ("hud.html", "mode"):
             code, kind, body = 200, "text/html", TYPED if name == "hud.html" else mode.encode()
-        elif name in ("hud.html", "hud.js", "hud.css"):
+        elif name in ("hud.html", "hud.js", "interview.js", "features.js", "hud.css"):
             code, kind, body = 200, TYPES[page.suffix], page.read_bytes()
         elif name == "":
-            code, kind, body = 200, "text/html", b"<!doctype html><title>Zephyr</title>Sign in"
+            code, kind, body = 200, "text/html", WINDOW
         else:
             code, kind, body = (401 if name == "api/push/key" else 404), "text/plain", b""
         self.send_response(code)
@@ -147,6 +155,13 @@ try:
     tall = before[1] / SCALE
     print(f"window: {w}x{h} at {x},{y} on {points:g}x{tall:g}")
     expect(x >= 0 and x + w <= points and y >= bar and y + h <= tall, "a part of the Zephyr window is off the screen")
+    # It hears that the HUD is hidden, and that it is back.
+    heard = lambda: [what.split()[1] for what in said if what.startswith("hidden ")][-1:]
+    hide_or_show()
+    away = heard()
+    hide_or_show()
+    print(f"the window heard that the HUD is hidden: {away}, then {heard()}")
+    expect(away == ["true"] and heard() == ["false"], "the window was not told that the HUD is hidden")
     # Closed, so that what is left where the pill was can only be the HUD's.
     subprocess.run(["osascript", "-e", 'tell application "System Events" to tell process "zephyr-hud" to click button 1 of window "Zephyr"'], check=True, stdout=subprocess.DEVNULL)
     time.sleep(2)
@@ -157,7 +172,7 @@ try:
     print(f"hidden: {left:.1%} left")
     expect(left < 0.02, "something of the HUD is left when it is hidden")
 
-    # The pill at its two usual widths: its first and last words are inside, and nothing past its ends.
+    # The pill and the interview's band: the first and last words are inside, and nothing past the ends.
     for mode in PILLS:
         app.terminate()
         app.wait()
@@ -166,12 +181,20 @@ try:
         seen = look(f"pill-{mode}")
         middle, half = points / 2, mode / 2
         part = lambda x0, x1, y0=bar + 6, y1=bar + 32: changed(before, seen, (middle + x0) / points, (middle + x1) / points, y0, y1)
-        first, final = part(-half + 12, -half + 60), part(half - 70, half - 12)
+        inside = 34 if mode == BAND else 12
+        first, final = part(-half + inside, -half + inside + 48), part(half - inside - 58, half - inside)
         past = max(part(-half - 60, -half - 26), part(half + 26, half + 60))
-        covered = part(-half, half, 1, bar - 2)
+        # No further than the app's own icon in the menu bar, which was not there before.
+        covered = part(-min(half, 200), min(half, 200), 1, bar - 2)
         print(f"pill {mode}: first words {first:.0%}, minutes {final:.0%}, past its ends {past:.1%}, menu bar covered {covered:.1%}")
         expect(first > 0.05 and final > 0.05, f"the {mode} wide pill is not whole")
         expect(past < 0.02 and covered < 0.01, f"the {mode} wide pill covers more than its place")
+        if mode == BAND:
+            steps, card, rest = part(-half + 34, half - 34, bar + 40, bar + 62), part(-230, 60, bar + 114, bar + 140), part(-240, 0, bar + 170, bar + 270)
+            under = part(-240, 240, bar + 300, bar + 420)
+            print(f"interview: steps {steps:.0%}, card {card:.0%}, the rest of the answer {rest:.0%}, below them {under:.1%}")
+            expect(min(steps, card, rest) > 0.03, "a part of the interview's screen is missing")
+            expect(under < 0.02, "the interview's screen reaches further down than it should")
     mode = None
     app.terminate()
     app.wait()

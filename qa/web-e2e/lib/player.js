@@ -5,7 +5,7 @@
 // (the help ratio); the rules are asserted after every step (a failure). Also: the windows in light
 // and dark, a list that loads late, and the press-to-line latency.
 const path = require("path");
-const { secs } = require("./scenarios");
+const { secs, AIDS, AI } = require("./scenarios");
 
 const HANGUL = /[ᄀ-ᇿ㄰-㆏가-힯]/;
 const BREAK_SECS = 20 * 60;
@@ -107,10 +107,7 @@ async function prepMeeting(page, s) {
     await page.locator(k("problem") + " option").nth(1).waitFor({ state: "attached" });
     if (s.play === "practice") await page.locator(k("problem")).selectOption(p.problem_id || "");
   }
-  if (s.play === "real") {
-    await click(page, "play-real");
-    for (const aid of s.aids) await page.locator(k("aid-" + aid)).check();
-  }
+  if (s.kind === "coding" && s.play === "real") await click(page, "play-real");
   await page.locator(k("minutes")).fill(String(s.minutes));
   await click(page, "next");
   const of = (tag) => cards.filter((c) => (tag === "promise" ? c.todo : c.tag === tag && !c.todo)).map((c) => c.text).join("\n");
@@ -132,7 +129,7 @@ async function prepMeeting(page, s) {
       if (i > 0) await click(page, "more");
       const { name, parts } = storyOf(c);
       await page.locator(k(`story-${i + 1}-name`)).fill(name);
-      for (const [n, t] of parts.entries()) await page.locator(k(`story-${i + 1}-${n + 1}`)).fill(t);
+      for (const [n, t] of parts.entries()) await page.locator(k(`story-${i + 1}-${[1, 3, 4][n]}`)).fill(t);
     }
     await extra("my_q", of("my_q"));
     await extra("they_ask", of("they_ask"));
@@ -140,7 +137,19 @@ async function prepMeeting(page, s) {
     if (p.reqs_custom && p.reqs_custom.length) await page.locator(k("reqs")).fill(p.reqs_custom.join("\n"));
     if (cards.length) await page.locator(k("steps")).fill(cards.map((c) => c.text).join("\n"));
   }
-  await click(page, "start");
+  if (s.kind !== "chat") {
+    // What will show: each switch as the scenario has it, then what they said to it.
+    await click(page, "setup");
+    for (const aid of AIDS[s.kind]) {
+      const on = (await page.locator(k("sw-" + aid)).getAttribute("aria-checked")) === "true";
+      if (on !== s.aids.includes(aid)) await click(page, "sw-" + aid);
+    }
+    if (s.play === "real") {
+      await click(page, "use");
+      if (s.kind === "coding" ? s.aids.length : s.aids.some((a) => AI.includes(a))) await click(page, "told-yes");
+    } else if (s.kind === "interview") await click(page, "practice");
+  }
+  if (!(s.kind === "interview" && s.play === "practice")) await click(page, "start");
   await page.locator("#meeting .zp").waitFor({ timeout: 10000 });
 }
 
@@ -152,7 +161,8 @@ async function playScenario(page, s, opts = {}) {
   const helps = [];
   let shots = 0;
   const cards = new Map((s.prep.cards || []).map((c) => [c.key, c]));
-  const only = s.kind === "coding" && s.play === "real" && !s.aids.length;
+  const only = s.kind === "coding" && s.play === "real" && s.aids.every((a) => a === "left");
+  const ai = s.aids.some((a) => AI.includes(a));
   let at = "prep";
   const fail = async (why) => {
     failures.push(`${s.id} ${at}: ${why}`);
@@ -165,11 +175,11 @@ async function playScenario(page, s, opts = {}) {
     if (v.korean.length) await fail("Korean on screen: " + v.korean[0]);
     if (!v.live) return;
     if (!v.whole) await fail("something of the remote is cut off");
-    if (s.assist && v.mode !== "Practice · AI on") await fail(`the AI label is not on screen: "${v.mode}"`);
-    if (s.aids.length && v.mode !== "Approved aids") await fail(`the aids label is not on screen: "${v.mode}"`);
-    if (s.play === "real" && v.ai) await fail("a hint in a real session: " + v.ai);
+    if (ai && v.mode !== (s.play === "real" ? "AI on · they know" : "Practice · AI on")) await fail(`the AI label is not on screen: "${v.mode}"`);
+    if (s.kind === "coding" && s.play === "real" && !ai && !only && v.mode !== "Approved aids") await fail(`the aids label is not on screen: "${v.mode}"`);
+    if (!ai && v.ai) await fail("a hint with every AI switch off: " + v.ai);
     if (only && (v.buttons.length || !/^\+?\d+ min left$/.test(v.said))) await fail(`a real test with nothing approved shows more than the time: ${JSON.stringify([v.said, v.buttons])}`);
-    if (!s.aids.includes("breaks") && s.play === "real" && /break\?/.test(v.clock)) await fail("a break reminder nobody approved");
+    if (!s.aids.includes("breaks") && /break\?/.test(v.clock)) await fail("a break reminder nobody approved");
   };
 
   const errors = () => page.errors.splice(0).forEach((e) => failures.push(`${s.id} ${at}: ${e}`));
@@ -184,7 +194,7 @@ async function playScenario(page, s, opts = {}) {
         await page.clock.runFor(3000);
         clock += 3;
         const v = await look(page);
-        const due = clock < s.minutes * 60 && (s.play === "real" ? s.aids.includes("breaks") : s.kind === "coding");
+        const due = clock < s.minutes * 60 && s.aids.includes("breaks");
         if (v.live && due !== /break\?/.test(v.clock)) await fail(`${due ? "no" : "a"} break reminder at ${Math.floor(clock / 60)} min: "${v.clock}"`);
       }
     }
@@ -224,7 +234,7 @@ async function playScenario(page, s, opts = {}) {
           await rules(v);
           seen.push(v.said);
           if (x.rung) ok = new RegExp(`int ${x.rung} of \\d`).test(v.ai);
-          else if (x.calm) ok = !!v.said && (s.kind === "coding" || /^Say this|^To end|AI hint/.test(v.said));
+          else if (x.calm) ok = !!v.said && (s.kind === "coding" || /^Say this|^To end|Let me|Could you|hint/i.test(v.said));
           else {
             const want = x.card ? wordsOf(s, cards.get(x.card)) : x.own_notes ? own : [x.text];
             ok = has(v, want);
@@ -242,7 +252,13 @@ async function playScenario(page, s, opts = {}) {
       } else if (e.type === "end") {
         await click(page, "end");
         await click(page, "end-yes");
-        await page.locator(k("later")).waitFor({ timeout: 10000 });
+        // An hour played in seconds asks the server more than a minute's worth: the socket may be
+        // closed just now. The window says so, and the same button works once it is back.
+        for (let i = 0; i < 6 && !(await page.locator(k("later")).waitFor({ timeout: 4000 }).then(() => true, () => false)); i++) {
+          await page.clock.runFor(20000);
+          if (await page.locator(k("end-yes")).count()) await click(page, "end-yes");
+        }
+        await page.locator(k("later")).waitFor({ timeout: 4000 });
       } else if (e.type === "wrap") await wrapUp(page, s, fail);
       await page.waitForTimeout(30);
       await rules(await look(page));
@@ -320,30 +336,113 @@ async function windowPass(newPage, out) {
       await click(page, "later");
       await click(page, "new-interview");
       await fill("person", "Northwind");
-      await click(page, "play-real");
-      // Ticking moves nothing: the next click lands where it was aimed.
-      const place = () => page.locator(k("aid-question")).boundingBox();
-      const before = await place();
-      await page.locator(k("aid-breaks")).check();
-      if (JSON.stringify(await place()) !== JSON.stringify(before)) failures.push(`${scheme}: the list moved under the pointer`);
-      await shot("aids");
+      await shot("which-interview");
       await click(page, "next");
       await fill("story-1-name", "Payment outage");
-      await fill("story-1-1", "Double charges at checkout");
-      await fill("story-1-2", "Rolled back in 20 min");
+      await fill("story-1-1", "Double charges at checkout\n900 orders in one hour");
+      await fill("story-1-1-keys", "double charges");
+      await fill("story-1-2", "Stop it before the weekend sale");
+      await fill("story-1-3", "Rolled back in 20 min");
+      const said = await page.locator(".preview .zi-card").innerText();
+      if (said.trim() !== "Rolled back in 20 min") failures.push(`${scheme}: the preview shows "${said}", not the step being written`);
       await shot("stories");
+      await click(page, "more");
+      await fill("story-2-name", "Release split");
+      await shot("two-stories");
+      await click(page, "setup");
+      // What will show: the preview and its words follow the switches; nothing starts by itself.
+      const state = () => page.locator(".su .state").innerText();
+      const expect = async (what, got, want) => { if (JSON.stringify(got) !== JSON.stringify(want)) failures.push(`${scheme}: ${what}: ${JSON.stringify(got)}, want ${JSON.stringify(want)}`); };
+      const FIRST = "Time left, Notice at 5 minutes, Speaking order, Stories and keywords, My questions and Line for going blank.";
+      await expect("a real interview begins with the owner's own notes", await state(), FIRST);
+      await expect("what is not written is said", (await page.locator(".su aside > p.hole").innerText()).trim(), "“Payment outage” has no Result yet. Write it");
+      await shot("setup");
+      await click(page, "tpl-time");
+      await expect("a template", [await state(), await page.locator(".preview .zi-card").count(), (await page.locator(".preview .zi-band text").allTextContents()).join(" ")], ["Time left.", 0, "45 min left"]);
+      await click(page, "tpl-interview");
+      // Switching moves nothing under the pointer: the next click lands where it was aimed.
+      const place = async () => { const b = await page.locator(k("sw-hints")).boundingBox(); return Math.round(b.y - (await page.locator(k("sw-pick")).boundingBox()).y); };
+      const before = await place();
+      await click(page, "sw-pick");
+      if ((await place()) !== before) failures.push(`${scheme}: the list moved under the pointer`);
+      await click(page, "sw-hints");
+      await expect("what waits for their yes", await state(), FIRST + " Waits for their yes: AI picks the story and AI hints.");
+      await click(page, "use");
+      await expect("it asks before it is used", await page.locator(".su .ask h2").innerText(), "Did they say yes to these?");
+      await expect("what to say", await page.locator(k("words")).inputValue(), "I use an on-screen assistant that shows my notes. It also uses AI to pick a story and give me hints. Is that okay with you?");
+      await shot("ask");
+      await click(page, "told-ask");
+      await page.locator(".su .ok").waitFor();
+      await expect("still waiting", / Waits for their yes/.test(await state()), true);
+      await shot("ask-at-start");
+      await click(page, "ask");
+      await click(page, "told-no");
+      await expect("a no turns them off", await state(), FIRST);
+      // More cards than the HUD has keys for: which are left out is said here, by name.
+      await expect("all of them fit", await page.locator(".su .out").count(), 0);
+      await click(page, "back");
+      await fill("x-my_q", ["One?", "Two?", "Three?", "Four?", "Five?", "Six?", "Seven?", "Eight?"].join("\n"));
+      await click(page, "setup");
+      await expect("one does not", (await page.locator(".su .out").innerText()).trim(), "The HUD’s list has room for 9 cards, your questions first. Not in it: “Release split”. Typing what they asked still finds a story. Change them");
+      await shot("too-many");
+      await click(page, "fewer");
+      await fill("x-my_q", "");
+      await click(page, "setup");
+      await expect("they fit again", await page.locator(".su .out").count(), 0);
+      await click(page, "sw-hints");
+      await click(page, "use");
+      await click(page, "told-yes");
+      await page.locator(".su .ok").waitFor();
+      await expect("a yes", (await state()).includes("AI hints.") && !/Waits/.test(await state()), true);
+      await click(page, "sw-pick");
+      await expect("one more asks again", / Waits for their yes: AI picks the story and AI hints/.test(await state()), true);
+      await click(page, "usual");
+      await click(page, "tpl-usual");
+      await expect("my usual never brings the AI back", await state(), FIRST);
+      await click(page, "try");
+      await page.locator(k("key-space")).click();
+      await shot("try-interview");
+      await click(page, "back");
+      // A practice is a copy: the real one stays as it was prepared.
+      await click(page, "practice");
+      await page.locator(k("end")).waitFor();
+      await shot("practice");
+      // The desktop app says that the HUD is hidden: the window does not say it is over the call.
+      const hud = (hidden) => page.evaluate((h) => window.dispatchEvent(new CustomEvent("zephyr:hud", { detail: { hidden: h } })), hidden);
+      const line = () => page.locator("#meeting .where").innerText();
+      await fill("asked", "a con");
+      await hud(true);
+      await expect("hidden is said, with the way back", [/^The HUD is hidden\. Press ⌥⇧H/.test(await line()), await page.locator(k("asked")).inputValue()], [true, "a con"]);
+      await shot("hidden");
+      await click(page, "asked-go");
+      await page.locator("#zw-toast span", { hasText: "Saved, but the HUD is hidden" }).waitFor({ timeout: 5000 });
+      await hud(false);
+      await expect("in sight again", /^Your lines are on the HUD/.test(await line()), true);
+      await click(page, "end");
+      await click(page, "end-yes");
+      await click(page, "save");
+      await page.locator("#meeting h1", { hasText: "Northwind" }).waitFor();
+      await click(page, "new-interview");
+      await click(page, "next");
+      await click(page, "bring");
+      await page.waitForFunction(() => document.querySelector('[data-k="story-1-name"]').value === "Payment outage");
+      await shot("brought");
       await click(page, "later");
       await click(page, "new-coding");
-      await page.locator(k("mic")).waitFor();
       await click(page, "play-real");
-      if (await page.locator(k("mic")).count()) failures.push(`${scheme}: a real test offers the microphone`);
       await shot("which-test");
       await click(page, "next");
       await fill("steps", "Read it twice");
-      const warn = await page.locator("#meeting .state").innerText();
-      if (warn !== "Will show: the time left. Nothing else.") failures.push(`${scheme}: no word on the missing approval`);
-      if (await page.locator(".preview .zh-line, .preview .zh-card").count()) failures.push(`${scheme}: the preview shows a step nobody approved`);
-      await shot("steps");
+      await click(page, "setup");
+      await expect("a real test opens with everything off", [await state(), await page.locator('.su .sw[aria-checked="true"]').count()], ["Nothing yet.", 0]);
+      if (await page.locator(k("sw-mic")).count()) failures.push(`${scheme}: a real test offers the microphone`);
+      if (await page.locator(".preview .zh-pill, .preview .zh-line, .preview .zh-card").count()) failures.push(`${scheme}: the preview shows what nobody approved`);
+      await shot("test-setup");
+      await click(page, "sw-steps");
+      await click(page, "use");
+      await click(page, "told-yes");
+      await page.locator(".su .ok").waitFor();
+      await shot("test-ready");
       await click(page, "start");
       await page.locator(k("end")).waitFor();
       await shot("live");

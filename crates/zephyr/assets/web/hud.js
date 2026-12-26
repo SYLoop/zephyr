@@ -2,11 +2,12 @@
 // always says the mode, where you are and the time left; a tap of Option+Shift+Space shows the next
 // thing to say in a few big words; holding it shows the whole list. `ZephyrHud(box, options)` draws
 // it into `box`: the desktop HUD's page (/hud.html) runs it on the live meeting, and the web app
-// (meeting.js) uses the same one for its preview, for trying the keys and on the phone.
+// (meeting.js) uses the same one for its preview, for trying the keys and on the phone. An interview
+// has shapes of its own (interview.js); this file has the keys, the clock and the connection of all.
 //
-// The rules are the daemon's (DESIGN §4.27), and this keeps them on screen: hints only in practice
-// with hints on, and the pill says so all the while; in a real test only what the proctor approved,
-// each aid by itself, and with none of them the time left and nothing else. It speaks English.
+// The rules are the daemon's (DESIGN §4.27), and this keeps them on screen: only what is in the
+// meeting's `show`, each switch by itself, and with none of them nothing at all; where a model helps,
+// the label says so all the while. It speaks English.
 // Nothing moves, blinks or makes a sound, and only what the clock knows is said unasked, in the
 // pill, for 20 seconds.
 "use strict";
@@ -21,7 +22,6 @@
   const BREAK = 20 * 60;
   const SOON = 15 * 60; // how long before a planned start the pill says so
   const PICK = 3 * 60; // how long to choose a method
-  const ANSWER = 90; // an answer this long is long enough
   const ASKED = 10 * 60; // the question typed stays over the answer at most this long
   const POLL = 10; // seconds between reads of the meeting: another device may change it
 
@@ -35,9 +35,8 @@
     Test: ["Run the sample", "then one edge case"],
   };
   // What was approved, in the pill's few words.
-  const AID = { place: "where I was", breaks: "breaks", steps: "my steps", reqs: "requirements", reading: "reading help", checks: "last checks" };
+  const AID = { left: "the time left", place: "where I was", breaks: "breaks", steps: "my steps", reqs: "requirements", reading: "reading help", checks: "last checks", plan: "the AI plan" };
   const STAGE_NAME = { Read: "Reading", Test: "Testing" };
-  const STAR = ["Situation", "Task", "Action", "Result"];
   // Kept in sight while the code is written, where the talking stops first; the owner's own
   // sentence instead, if they wrote one.
   const ALOUD = "“I'm trying … because …”";
@@ -109,6 +108,8 @@
       must: false, // the next tap opens the one thing not asked yet
       field: false, // the question is being typed
       skipped: [], // requirements said "not yet" to in this go
+      ending: false, // an interview: asked whether it is over
+      typed: "", // what is being typed in an interview's field
       mic: false, // the app listens how long the owner talks
       noai: false, // the daemon has no model for hints: what needs one is skipped
       rungs: {}, // the ladder's answers read so far, by rung (and card)
@@ -125,6 +126,9 @@
       const m = ui.m;
       if (method === "zephyr.meeting_set") {
         if (p.cur !== undefined) m.cur = p.cur;
+        if (p.told) m.told = p.told;
+        if (p.aids) m.aids = p.aids;
+        if (p.told || p.aids) m.show = window.ZephyrFeatures.shows(m);
         if (p.req) m.reqs_done = (m.reqs_done || []).filter((i) => i !== p.req.index).concat(p.req.on ? [p.req.index] : []);
         return m;
       }
@@ -139,11 +143,14 @@
     const isCode = (m) => m.kind === "coding";
     const practice = (m) => m.play === "practice";
     const real = (m) => m.play === "real";
-    // Whether an aid may show: in a real session only one that was approved, by its name.
-    const may = (m, aid) => !real(m) || (m.aids || []).includes(aid);
-    // A real test with nothing approved: the time, and no key does anything.
-    const timeOnly = (m) => isCode(m) && real(m) && !(m.aids || []).length;
-    const ladder = (m) => practice(m) && m.assist && (!isCode(m) || !!(m.problem && (m.problem.id || (m.problem.reqs || []).length)));
+    const isTalk = (m) => m.kind === "interview";
+    // Whether something may show, by its switch's name; a chat has no switches.
+    const may = (m, aid) => m.kind === "chat" || (m.show || []).includes(aid);
+    // The owner still has to ask them: what waits for the yes is not here.
+    const waits = (m) => isCode(m) && real(m) && m.told === "ask" && window.ZephyrFeatures.toTell(m.kind, m.aids || []).length > 0;
+    // A test with no more than the time on: no key does anything.
+    const timeOnly = (m) => isCode(m) && !(m.show || []).some((a) => a !== "left") && !waits(m);
+    const ladder = (m) => isCode(m) && may(m, "plan") && !!(m.problem && (m.problem.id || (m.problem.reqs || []).length));
     const tagged = (m, name) => (m.cards || []).filter((c) => c.tag === name);
 
     // The problem's example, [given, gives]: a built-in one's, or the owner's line with an arrow.
@@ -173,8 +180,7 @@
 
     // What taps go through, in order; each item has a name for the pill and one or more beats.
     // A chat: the owner's lines, the goal, the words to end with, and what to answer if they ask.
-    // An interview: the stories, the short answers, the questions to ask. A test: its stages with
-    // the steps in the middle, as far as they were approved.
+    // A test: its stages with the steps in the middle, as far as they may show.
     function list(m) {
       if (isCode(m)) return track(m);
       const cards = (m.cards || []).map((c, i) => [c, i]);
@@ -188,22 +194,12 @@
         const [, q, a] = clean(c.text).match(/^(.{2,80}?\?)\s+(.+)$/) || [];
         return q ? { name: q, card: i, beats: [split(a, c.kw)], top: "If they ask" } : one([c, i], { top: "If they ask" });
       };
-      if (m.kind === "chat") {
-        const said = cards.filter(([c]) => !c.tag || c.tag === "my_q");
-        const lines = said.map((x) => one(x, { must: x[0].tag === "my_q", top: x[0].todo ? "You promised" : "" }));
-        const goal = clean(m.purpose).trim();
-        if (goal && !said.some(([c]) => c.text.trim().toLowerCase() === goal.toLowerCase())) lines.push({ name: goal, beats: [split(goal)], must: true, top: "Your goal" });
-        else if (lines.length && !lines.some((l) => l.must)) lines[lines.length - 1].must = true;
-        return lines.concat(by("close").map((x) => one(x, { top: "To end" })), by("they_ask").map((x) => Object.assign(asked(x), { aside: true })));
-      }
-      const stories = cards.filter(([c]) => !c.tag && !c.todo).map(([c, i]) => ({
-        name: upper(nameOf(c)), fits: clean(c.fits), card: i, story: true,
-        beats: parts(c.text).map((t) => {
-          const [a, ...rest] = t.split(/,\s+/);
-          return wordsOf(t).length > 5 && wordsOf(a).length <= 9 && rest.length ? { cue: a, rest: rest.join(", ") } : split(t);
-        }),
-      }));
-      return stories.concat(by("they_ask").map(asked), by("my_q").map((x, i) => one(x, { mine: true, must: i === 0, top: "To ask them" })));
+      const said = cards.filter(([c]) => !c.tag || c.tag === "my_q");
+      const lines = said.map((x) => one(x, { must: x[0].tag === "my_q", top: x[0].todo ? "You promised" : "" }));
+      const goal = clean(m.purpose).trim();
+      if (goal && !said.some(([c]) => c.text.trim().toLowerCase() === goal.toLowerCase())) lines.push({ name: goal, beats: [split(goal)], must: true, top: "Your goal" });
+      else if (lines.length && !lines.some((l) => l.must)) lines[lines.length - 1].must = true;
+      return lines.concat(by("close").map((x) => one(x, { top: "To end" })), by("they_ask").map((x) => Object.assign(asked(x), { aside: true })));
     }
 
     function track(m) {
@@ -238,7 +234,7 @@
     // The question being answered, in the owner's own two or three words: typed over the HUD, in the
     // Zephyr window or on the phone. " / " or " + " makes two parts.
     function question(m) {
-      if (isCode(m) || !may(m, "question")) return null;
+      if (isCode(m)) return null;
       // By its number, and by when it was first seen here: the server's clock may not be this one's.
       const at = ui.at;
       const typed = (m.notes || []).filter((n) => n.text.trim() && n.id > (at.answered || 0)).pop();
@@ -275,12 +271,13 @@
       } catch (_) {
         // none, or not ours
       }
-      if (at && at.id === m.id && at.s !== undefined) return at;
+      if (at && at.id === m.id && (isTalk(m) ? at.iv : at.s !== undefined)) return at;
+      if (isTalk(m)) return talk.place(m);
       // Opened while the call already runs: at the line, or the stage, that is on now.
       const all = ((ui.at = { rung: 0 }), list(m));
       const stage = ((m.stages || []).slice(-1)[0] || {}).stage;
       const s = Math.max(0, all.findIndex((x) => (isCode(m) ? x.stage === stage : x.card === m.cur)));
-      const before = m.kind === "chat" ? all.slice(0, s).map((_, i) => i) : [];
+      const before = isCode(m) ? [] : all.slice(0, s).map((_, i) => i);
       return { id: m.id, s, b: 0, since: now(), rung: 0, cur: m.cur, stage, seen: before, used: [] };
     }
 
@@ -304,7 +301,6 @@
       }
       at.s = to;
       at.b = 0;
-      at.check = false;
       at.help = 0;
       const item = here(m);
       if (!isCode(m) && item && item.card !== undefined && item.card !== m.cur) {
@@ -329,7 +325,7 @@
     }
 
     function leave() {
-      Object.assign(ui, { m: null, soon: null, open: "", what: "", say: null, held: null, kept: false, moved: false, notice: null, told: {}, pre: 0, must: false, field: false, skipped: [], rungs: {}, at: null });
+      Object.assign(ui, { m: null, soon: null, open: "", what: "", say: null, held: null, kept: false, moved: false, notice: null, told: {}, pre: 0, must: false, field: false, skipped: [], rungs: {}, ending: false, typed: "", must: false, at: null });
     }
 
     // The meeting as the daemon has it now.
@@ -340,9 +336,11 @@
       }
       if (!ui.m || ui.m.id !== m.id) {
         leave();
+        ui.hidden = false; // hidden in the last call, or with none on: a new one begins in sight
         ui.at = place(m);
       }
       ui.m = m;
+      if (isTalk(m)) return talk.take(m);
       // An error pasted in the Zephyr window: what it means comes up here once.
       if (m.error && m.error.at !== ui.at.error) {
         ui.at.error = m.error.at;
@@ -373,16 +371,18 @@
     function tick() {
       const m = ui.m;
       if (ui.notice && now() > ui.notice.until) ui.notice = null;
-      if (m) {
-        const rest = left(m);
+      if (m && isTalk(m)) talk.tick(m);
+      else if (m) {
+        const timed = !!m.minutes; // the daemon sends no length where the time may not show
+        const rest = timed ? left(m) : 1;
         const once = (name, when, text) => {
           if (!when || ui.told[name]) return;
           ui.told[name] = true;
           const said = text();
           if (said) say(said);
         };
-        once("over", rest <= 0, () => "Time is up");
-        once("late", rest > 0 && rest <= lateAt(m), () => {
+        once("over", timed && rest <= 0, () => "Time is up");
+        once("late", timed && rest > 0 && rest <= lateAt(m), () => {
           const start = minutes(rest) + " left";
           if (timeOnly(m)) return null; // the pill shows it already
           if (isCode(m)) return start + (may(m, "place") ? " · test it" : ""); // advice is a part of "where I was"
@@ -396,10 +396,8 @@
           const aids = isCode(m) && may(m, "place");
           once("plan", aids && item.stage === "Plan" && on >= PICK, () => "3 min up · pick one");
           once("step", aids && on >= LONG_STEP && item.stage !== "Test", () => minutes(on) + " on this" + (ladder(m) && ui.at.rung < 5 ? " · ⌥⇧/ helps" : ""));
-          const answer = m.kind === "interview" && ui.at.answer;
-          if (answer) once("answer" + answer, now() - answer >= ANSWER && now() - answer < 2 * ANSWER, () => "90 s on this");
           const n = Math.floor(spent(m) / BREAK);
-          const rests = real(m) ? may(m, "breaks") : isCode(m);
+          const rests = isCode(m) && may(m, "breaks");
           if (rests) once("break" + n, n > 0 && spent(m) % BREAK < 60, () => n * 20 + " min in · break?");
         }
       }
@@ -426,11 +424,8 @@
 
     const add = (set, i) => (set.includes(i) ? set : set.concat(i));
 
-    // An answer begins with the first line of its story: the 90 seconds count from there.
     function begin(m) {
       const at = ui.at;
-      const item = here(m);
-      if (m.kind === "interview" && item && item.story) at.answer = now();
       at.seen = add(at.seen, at.s);
       keep();
     }
@@ -441,44 +436,26 @@
       keep();
     }
 
-    // After an answer the next story not told yet waits, then the first question to ask them.
-    function next(m) {
-      const at = ui.at;
-      at.answer = 0;
-      answered(m);
-      const all = list(m);
-      let i = all.findIndex((x, k) => x.story && !at.used.includes(k));
-      if (i < 0) i = all.findIndex((x, k) => x.mine && !at.seen.includes(k));
-      if (i >= 0) go(m, i);
-      else at.check = false;
-      keep();
-    }
-
     // A tap: the line for now; while it is up, the next one; past the last it folds.
     async function tap() {
       const m = ui.m;
       if (!m) return start();
+      if (isTalk(m)) return talk.tap(m);
       if (timeOnly(m)) return;
       const at = ui.at;
       at.help = 0;
       if (ui.what === "req") return yes(m);
       const all = list(m);
       if (!all.length) return isCode(m) ? instead(m) : bare(m);
-      const talk = !isCode(m);
-      if (ui.kept && talk) {
+      const chat = !isCode(m);
+      if (ui.kept && chat) {
         if (ui.open !== "card" || ui.what !== "now") return show("card", "now");
         if (!ui.moved) {
-          if (m.kind === "chat" && at.seen.includes(at.s) && at.s < all.length - 1) go(m, at.s + 1);
-          ui.moved = m.kind === "interview";
+          if (at.seen.includes(at.s) && at.s < all.length - 1) go(m, at.s + 1);
           return begin(m);
         }
-        if (at.b < here(m).beats.length - 1) at.b += 1;
-        else {
-          at.used = add(at.used, at.s);
-          ui.moved = false;
-          next(m);
-        }
-        return keep();
+        ui.moved = false;
+        return begin(m);
       }
       // The first tap after "5 min left" opens the one thing not asked yet.
       if (ui.must) {
@@ -491,7 +468,7 @@
         }
       }
       const up = ui.open === "line" && ui.what === "now";
-      if (!talk) {
+      if (!chat) {
         if (up) {
           if (at.s >= all.length - 1) return close();
           go(m, at.s + 1);
@@ -500,23 +477,12 @@
       }
       const item = here(m);
       if (up) {
-        if (at.check) {
-          next(m);
-          return close();
-        }
         if (at.b < item.beats.length - 1) at.b += 1;
-        else if (item.story) {
-          at.used = add(at.used, at.s);
-          at.check = true;
-        } else if (m.kind === "interview") {
-          at.used = add(at.used, at.s);
-          next(m);
-          return close();
-        } else if (at.s < all.length - 1) go(m, at.s + 1);
+        else if (at.s < all.length - 1) go(m, at.s + 1);
         else return close();
         at.seen = add(at.seen, at.s);
         keep();
-      } else if (at.b === 0 && !at.check) begin(m);
+      } else if (at.b === 0) begin(m);
       show("line", "now");
     }
 
@@ -530,16 +496,16 @@
 
     // A test with no step to show: the list to check off, or a word on why nothing comes.
     function instead(m) {
+      if (waits(m)) return;
       if (cardOf(m)) return show("card", "now");
-      const empty = (m.aids || []).filter((a) => a !== "breaks").map((a) => AID[a]);
-      const breaks = (m.aids || []).includes("breaks");
+      const empty = (m.show || []).filter((a) => !["breaks", "left"].includes(a)).map((a) => AID[a]);
+      const breaks = may(m, "breaks");
       if (!empty.length) return say("Only breaks are on");
       say((breaks ? "Breaks on · empty: " : "Nothing written: ") + empty[0] + (empty.length > 1 ? " +" + (empty.length - 1) : ""));
     }
 
     // The lines before the start, in order: what it is for and what was left open last time, then
-    // the first words of a chat; an interview's stories and the line for a blank mind; the first
-    // move of a test.
+    // the first words of a chat; the first move of a test.
     function before(m) {
       const starts = m.plan_at > now() + 30 ? "Starts in " + minutes(m.plan_at - now()) : "Starts now";
       const tap = "Tap when it starts";
@@ -554,13 +520,9 @@
           ["Say this first", { cue: "“Hi" + (name ? " " + name : "") + "”", rest: "thanks for making time" }],
         ].map(([top, l], i, all) => Object.assign({ top, starts }, l, i === all.length - 1 ? { foot: tap } : {}));
       }
-      if (isCode(m)) return [timeOnly(m) ? { top: starts, cue: "Only the time left will show", rest: "", foot: tap } : !may(m, "place") ? { top: starts, cue: "Will show: the time left", rest: m.aids.map((a) => AID[a]).join(", "), foot: tap } : { top: "First move", cue: STAGES.Read[0], rest: STAGES.Read[1], foot: tap }];
-      const names = list(m).filter((x) => x.story).map((x) => x.name);
-      const blank = tagged(m, "if_blank")[0];
-      return [
-        ...(names.length ? [{ top: "Your stories", cue: names.slice(0, 4).join(" · "), rest: "" }] : []),
-        Object.assign({ top: "If you go blank", foot: tap }, blank ? split(blank.text, blank.kw) : { cue: THINK, rest: "" }),
-      ];
+      const what = (m.show || []).map((a) => AID[a]);
+      if (may(m, "place")) return [{ top: "First move", cue: STAGES.Read[0], rest: STAGES.Read[1], foot: tap }];
+      return [{ top: starts, cue: what.length ? "Will show: " + what[0] : waits(m) ? "Ask them first" : "Nothing will show", rest: what.slice(1).join(", "), foot: tap }];
     }
 
     // Before the call: a tap for each of those lines, and one more to start the clock. Once it is
@@ -573,7 +535,7 @@
         if (o.find) await o.find();
         return ui.m ? tap() : ui.soon ? start() : o.core({ open: "app" });
       }
-      const all = before(m);
+      const all = isTalk(m) ? [null] : before(m);
       const up = ui.open === "line" && ui.what === "pre";
       if (!up) ui.pre = m.plan_at <= now() + 30 ? all.length - 1 : 0;
       if (!up || ui.pre < all.length) {
@@ -590,11 +552,12 @@
       }
     }
 
-    // Option+Shift+/: words to say when the mind goes blank, and in practice the hints, one step
+    // Option+Shift+/: words to say when the mind goes blank, and with a model on the hints, one step
     // deeper each time. Only this key opens a hint, and only held does it open the answer.
     async function help(long) {
       const m = ui.m;
       if (!m) return start();
+      if (isTalk(m)) return talk.help(m);
       if (timeOnly(m)) return;
       if (ui.what === "req") return notYet(m);
       if (!isCode(m)) {
@@ -602,7 +565,8 @@
         return words(m);
       }
       if (!ladder(m)) {
-        if (practice(m)) return say(m.assist ? "Paste the problem in Zephyr first" : "Hints are off");
+        if (may(m, "plan")) return say("Paste the problem in Zephyr first");
+        if (practice(m)) return say("Hints are off");
         return list(m).length ? show("line", "now") : instead(m); // approved aids: where you were, never a hint
       }
       if (await syntax(m)) return;
@@ -628,8 +592,7 @@
       show("card", "rung", got.rung === 4 ? { ai, title: "Fill the blanks", code: got.code, foot: "Hold ⌥⇧/ to see the answer" } : { ai, title: "Answer", code: got.code });
     }
 
-    // On a call and in an interview: a sentence to say now, then what comes after it. Each press the
-    // next one; in a practice with hints on, the hints follow the first.
+    // On a call: a sentence to say now, then what comes after it. Each press the next one.
     async function words(m) {
       const at = ui.at;
       const item = here(m);
@@ -638,20 +601,11 @@
       const own = tagged(m, "if_blank")[0];
       const think = own ? split(own.text, own.kw).cue : THINK;
       const said = [{ top: "Say this", cue: think, rest: then }, { top: "Say this", cue: AGAIN, rest: then }];
-      if (m.kind === "chat") {
-        // The words to end with are the first to come in the last minutes.
-        const end = tagged(m, "close")[0];
-        if (end) said.splice(left(m) <= 5 * 60 ? 0 : 2, 0, Object.assign({ top: "To end" }, split(end.text, end.kw)));
-      }
+      // The words to end with are the first to come in the last minutes.
+      const end = tagged(m, "close")[0];
+      if (end) said.splice(left(m) <= 5 * 60 ? 0 : 2, 0, Object.assign({ top: "To end" }, split(end.text, end.kw)));
       const up = ui.open === "line" && ui.what === "say";
       const n = up ? (at.help || 0) + 1 : 1;
-      if (n > 1 && ladder(m) && item && item.story) {
-        m.cur = item.card;
-        const got = await rung(m, Math.min(3, n - 1));
-        if (!got) return;
-        at.help = Math.min(n, 4);
-        return show("line", "say", Object.assign({ ai: aiTag(got, 3) }, split([got.pre, got.kw, got.post].join(""))));
-      }
       at.help = n;
       show("line", "say", said[(n - 1) % said.length]);
     }
@@ -685,7 +639,7 @@
       render();
     }
 
-    // One rung of the ladder. The daemon refuses it outside practice with hints on, whatever is here.
+    // One rung of the ladder. The daemon refuses it where hints may not show, whatever is here.
     async function rung(m, n) {
       const key = isCode(m) ? n : m.cur + ":" + n;
       if (ui.rungs[key]) return ui.rungs[key];
@@ -706,39 +660,29 @@
     async function mark(text) {
       const m = ui.m;
       if (!m || timeOnly(m)) return;
-      if (isCode(m) && !may(m, "place")) return say("Marks are not approved");
+      if (isCode(m) && !may(m, "place")) return say("Marks are off");
+      if (isTalk(m) && !(m.show || []).length) return;
       ui.field = false;
       try {
         // On a call the mark remembers what was on: the wrap-up names it.
-        const item = isCode(m) ? null : here(m);
-        const card = item && item.card;
+        const item = isCode(m) || isTalk(m) ? null : here(m);
+        const card = isTalk(m) ? (ui.at.step >= 0 ? ui.at.card : null) : item && item.card;
         const { note } = await rpc("zephyr.meeting_note", Object.assign({ id: m.id, text: text || "" }, card === undefined || card === null ? {} : { card }));
         m.notes = (m.notes || []).concat(note);
         if (!text) return say("Marked");
-        if (m.kind === "interview") suggest(m, text);
+        if (isTalk(m)) {
+          ui.at.heard = Math.max(ui.at.heard, note.id);
+          await talk.asked(m, text);
+        }
       } catch (_) {
         say("Not saved · not connected");
       }
     }
 
-    // The question typed before an answer began: the story whose words and "good for" fit it best is
-    // the one on now. Nothing listens, and no model ranks them.
-    function suggest(m, text) {
-      const at = ui.at;
-      if (at.b > 0 || at.check || at.answer) return;
-      const asked = clean(text).toLowerCase().match(/[\p{L}\d]{4,}/gu) || [];
-      const score = (x) => {
-        const of = (x.fits + " " + m.cards[x.card].text + " " + x.name).toLowerCase();
-        return asked.filter((w) => of.includes(w) || of.includes(w.slice(0, 5))).length;
-      };
-      const all = list(m).map((x, i) => [x, i]).filter(([x]) => x.story);
-      const best = all.sort((a, b) => score(b[0]) - score(a[0]) || at.used.includes(a[1]) - at.used.includes(b[1]) || a[1] - b[1])[0];
-      if (best && score(best[0]) > 0) go(m, best[1]);
-    }
-
-    const canType = () => o.types && !!ui.m && !isCode(ui.m) && may(ui.m, "question");
+    const canType = () => o.types && !!ui.m && !isCode(ui.m) && (!isTalk(ui.m) || talk.canType(ui.m));
     function ask() {
       if (!canType()) return;
+      if (isTalk(ui.m)) return talk.type();
       if (ui.open !== "line") show("line", "now");
       ui.field = true;
     }
@@ -746,7 +690,8 @@
     // Option+Shift+G: on a call the list stays open; in a test the requirements come one at a time.
     function pin() {
       const m = ui.m;
-      if (!m || timeOnly(m)) return;
+      if (m && isTalk(m)) return talk.fold(m);
+      if (!m || timeOnly(m) || waits(m)) return;
       ui.moved = false;
       if (ui.kept || ui.what === "req") {
         ui.kept = false;
@@ -808,6 +753,8 @@
     }
     async function choose(n) {
       const m = ui.m;
+      if (m && isTalk(m)) return talk.choose(m, n);
+      if (m && waits(m) && !ui.open) return answer(m, n);
       if (!m || ui.open !== "card" || ui.what !== "now") return;
       if (isCode(m)) {
         const rows = (cardOf(m) || {}).ticks || [];
@@ -818,6 +765,17 @@
       go(m, n - 1);
       ui.moved = true;
       begin(m);
+    }
+
+    // What the supervisor of a real test said to the question on the HUD.
+    async function answer(m, n) {
+      if (n > 2) return;
+      const none = (m.aids || []).filter((a) => !window.ZephyrFeatures.tell(m.kind).includes(a));
+      try {
+        take(await rpc("zephyr.meeting_set", n === 1 ? { id: m.id, told: "yes" } : { id: m.id, aids: none }));
+      } catch (_) {
+        say("Not saved · nothing is on yet");
+      }
     }
 
     // What the desktop app hears, without a sound or a word: whether it listens, why not, and that
@@ -836,6 +794,13 @@
 
     function hold() {
       if (ui.held) return;
+      if (ui.m && isTalk(ui.m)) {
+        if (!talk.items(ui.m).length || ui.at.view === "list") return;
+        ui.held = { talk: true };
+        talk.list();
+        return render();
+      }
+      if (ui.m ? waits(ui.m) && !list(ui.m).length : false) return;
       if (ui.m ? timeOnly(ui.m) || (ui.kept && !isCode(ui.m)) : !ui.soon) return;
       if (ui.m && !list(ui.m).length && !unchecked(ui.m).all.length && !question(ui.m)) return;
       ui.held = { open: ui.open, what: ui.what, say: ui.say, since: ui.since, kept: ui.kept };
@@ -847,6 +812,10 @@
     function release() {
       const back = ui.held;
       ui.held = null;
+      if (back.talk) {
+        if (ui.m && ui.at.view === "list") talk.resume();
+        return;
+      }
       if (ui.moved && ui.m) {
         ui.moved = false;
         begin(ui.m);
@@ -860,7 +829,18 @@
     let helping = 0;
 
     // The keys as the desktop app sends them, `{key, down}`.
+    let eaten = "";
     async function key(name, pressed) {
+      // Asked whether the interview is over: any other key says no, and does nothing else.
+      if (ui.ending && name !== "finish" && pressed) {
+        ui.ending = false;
+        eaten = name;
+        return render();
+      }
+      if (eaten === name) {
+        if (!pressed) eaten = "";
+        return;
+      }
       if (name === "space") {
         if (pressed) {
           if (down) return; // the system repeats a held key
@@ -903,9 +883,31 @@
       } else if (!pressed) return;
       else if (name === "pin") pin();
       else if (name === "hide") ui.hidden = !ui.hidden;
+      else if (name === "back" && ui.m) back(ui.m);
+      else if (name === "finish" && ui.m) await finish(ui.m);
       else if (name === "end" && ui.m) await end();
       else if (/^[1-9]$/.test(name)) await choose(+name);
       render();
+    }
+
+    function back(m) {
+      if (isTalk(m)) return talk.back(m);
+      if (timeOnly(m) || !list(m).length) return;
+      if (ui.open === "line" && ui.what === "now") go(m, ui.at.s - 1);
+      show("line", "now");
+    }
+
+    // The key that ends it asks first; the same key again is the answer.
+    let asked = 0;
+    async function finish(m) {
+      if (isTalk(m)) {
+        ui.hidden = false;
+        if (!ui.ending) return (ui.ending = true);
+        return end();
+      }
+      if (now() - asked < NOTICE) return end();
+      asked = now();
+      say("⌥⇧0 again ends it");
     }
 
     async function end() {
@@ -924,7 +926,8 @@
     };
 
     function mode(m) {
-      const name = ui.offline ? "Offline" : practice(m) ? (m.assist ? "Practice · AI on" : "Practice") : (m.aids || []).length ? "Approved aids" : "Notes";
+      const ai = isCode(m) && may(m, "plan");
+      const name = ui.offline ? "Offline" : waits(m) ? "Ask them first" : practice(m) ? (ai ? "Practice · AI on" : "Practice") : ai ? "AI on · they know" : isCode(m) ? "Approved aids" : "Notes";
       return name + (ui.mic ? " · Mic on" : "");
     }
 
@@ -935,18 +938,21 @@
         if (ui.notice) return { cue: ui.notice.text, say: true };
         return ui.soon ? { cue: before(ui.soon)[0].starts || startsIn(ui.soon) } : null;
       }
-      const r = left(m);
-      const bar = Math.max(0, Math.min(100, Math.round((r / (m.minutes * 60)) * 100)));
-      const min = clockText(m);
       const only = timeOnly(m);
+      const timed = !!m.minutes && may(m, "left");
+      if (only && !timed) return null; // nothing is on: nothing shows
+      const r = timed ? left(m) : Infinity;
+      const bar = timed ? Math.max(0, Math.min(100, Math.round((r / (m.minutes * 60)) * 100))) : undefined;
+      const min = timed ? clockText(m) : "";
       if (only) return { only, min, bar, say: r <= lateAt(m), mode: ui.offline ? "Offline" : "" };
       const item = here(m);
       const cue = ui.notice ? ui.notice.text : item ? cut(item.name, 17) : question(m) ? cut(upper(question(m)[0]), 17) : "";
-      return { mode: mode(m), ai: practice(m), wide: practice(m) || (m.aids || []).length > 0, mic: ui.mic, cue, say: !!ui.notice, min: ui.notice && /min left|talked/.test(cue) ? "" : min, bar };
+      return { mode: mode(m), ai: isCode(m) && may(m, "plan"), wide: isCode(m), mic: ui.mic, cue, say: !!ui.notice, min: ui.notice && /min left|talked/.test(cue) ? "" : min, bar };
     }
     const startsIn = (m) => (m.plan_at > now() + 30 ? "Starts in " + minutes(m.plan_at - now()) : "Starts now");
 
     function lineOf(m) {
+      if (m && waits(m) && !ui.open) return { top: "Ask the test supervisor", cue: "Say this first", rest: "“" + window.ZephyrFeatures.sentence(m.kind, m.aids) + "”", foot: "⌥⇧1: they said yes · ⌥⇧2: no" };
       if (ui.what === "req") {
         const { all, next } = unchecked(m);
         if (!next) return null;
@@ -959,10 +965,6 @@
       const asked = m && question(m);
       if (!item && asked) return { top: "They asked", cue: upper(asked[0]), rest: asked.slice(1).join(" + ") };
       if (!item) return m && ui.field ? { top: "They ask", cue: "Type two or three words", rest: "" } : null;
-      if (at.check) {
-        if (asked && asked[1]) return { top: "They also asked", cue: upper(asked[1]), rest: "Say this part, then stop" };
-        return { top: item.name, cue: "Did that cover it?", rest: "Ask, then stop" };
-      }
       const n = item.beats.length;
       const b = Math.min(at.b, n - 1);
       const beat = item.beats[b];
@@ -977,7 +979,6 @@
         }
       } else if (asked) top = "They asked: " + asked.join(" + ");
       else if (item.top) top = item.top;
-      else if (m.kind === "interview") top = n > 1 && may(m, "place") ? item.name + " · " + (n === 4 ? STAR[b] + ", " : "") + (b + 1) + " of " + n : item.name;
       else top = at.s + 1 + " of " + all.filter((x) => !x.aside).length;
       return { top, ai, cue: beat.cue, rest: beat.rest };
     }
@@ -994,26 +995,13 @@
       if (!isCode(m)) {
         if (!item) return question(m) && { title: "They asked", rows: question(m).map((text) => ({ text: upper(text), state: "on" })) };
         const marks = (m.notes || []).filter((n) => !n.text.trim()).length;
-        const told = (i) => may(m, "place") && (m.kind === "chat" ? at.seen : at.used).includes(i);
-        const state = (i) => (i === at.s ? "on" : told(i) ? "seen" : "");
+        const state = (i) => (i === at.s ? "on" : at.seen.includes(i) ? "seen" : "");
         const asked = question(m);
         const title = asked ? "They asked: " + asked.join(" + ") : null;
-        if (m.kind === "chat") {
-          // A few rows at a time, the one on now in view, opened to the whole sentence.
-          const from = Math.max(0, Math.min(all.length - o.rows, at.s - 2));
-          const rows = all.slice(from, from + o.rows).map((x, k) => ({ n: from + k + 1, text: x.name, state: state(from + k), small: from + k === at.s ? x.beats[0].rest || (x.beats[0].cue === x.name ? "" : x.beats[0].cue) : "" }));
-          return { title, rows, foot: (marks ? "Marked " + marks + " · " : "") + (ui.kept ? G + " closes" : "⌥⇧/ moves down · " + G + " keeps this open") };
-        }
-        const telling = ui.moved || at.b > 0 || at.check;
-        const rows = [];
-        all.forEach((x, i) => {
-          const open = i === at.s && telling;
-          rows.push({ n: i + 1, text: x.name, state: state(i), fits: open ? "" : x.fits });
-          if (open && (x.beats.length > 1 || x.beats[0].cue !== x.name)) x.beats.forEach((b, k) => rows.push({ sub: true, text: b.cue + (b.rest ? ", " + b.rest : ""), at: k === at.b }));
-        });
-        const how = o.numbers ? "Press its number" : "⌥⇧/ moves down";
-        const foot = ui.kept ? (ui.moved ? "Tap: the next part · " + G + " closes" : how + ", then tap · " + G + " closes") : telling ? "Let go: back to your line" : how + " · " + G + " keeps this open";
-        return { title, rows, foot };
+        // A few rows at a time, the one on now in view, opened to the whole sentence.
+        const from = Math.max(0, Math.min(all.length - o.rows, at.s - 2));
+        const rows = all.slice(from, from + o.rows).map((x, k) => ({ n: from + k + 1, text: x.name, state: state(from + k), small: from + k === at.s ? x.beats[0].rest || (x.beats[0].cue === x.name ? "" : x.beats[0].cue) : "" }));
+        return { title, rows, foot: (marks ? "Marked " + marks + " · " : "") + (ui.kept ? G + " closes" : "⌥⇧/ moves down · " + G + " keeps this open") };
       }
       const st = item ? item.stage : "Read";
       const ex = example(m);
@@ -1049,7 +1037,6 @@
         ...(m.purpose ? [["Your goal", m.purpose]] : []),
         ...[...new Set(owed)].slice(0, 3).map((t) => ["You promised", t]),
         ...(m.owed ? [["They promised", m.owed]] : []),
-        ...(m.kind === "interview" ? list(m).filter((x) => x.story).map((x) => ["", x.name]) : []),
       ];
       return { title: (m.person || m.title) + " · " + startsIn(m).toLowerCase(), rows: rows.map(([small, text]) => ({ text, small, state: "" })) };
     }
@@ -1106,15 +1093,11 @@
     }
 
     function rowOf(r) {
-      const li = el("li", r.sub ? "sub" + (r.at ? " at" : "") : r.state || "");
+      const li = el("li", r.state || "");
       if (r.n !== undefined) li.append(el("span", "n", String(r.n)));
       const d = el("div");
-      if (r.sub) {
-        // A story's numbers stand out: nerves lose them first.
-        clean(r.text).split(/([$€£₩]?\d[\d.,]*(?:\s?%|[kKmMbBx]\b)?)/).forEach((t, i) => d.append(i % 2 ? el("b", "", t) : t));
-      } else d.append(clean(r.text));
+      d.append(clean(r.text));
       if (r.small) d.append(el("small", "", r.small));
-      if (r.fits) d.append(" ", el("span", "fits", r.fits));
       li.append(d);
       return li;
     }
@@ -1160,29 +1143,50 @@
       const old = !!ui.open && !ui.held && !ui.kept && !ui.field && now() - ui.since >= DIM;
       const split = screen && screen.notch && !screen.menu ? screen.notch : null;
       box.classList.toggle("coding", !!(m || ui.soon) && isCode(m || ui.soon));
+      const iv = !ui.out && !!(m || ui.soon) && isTalk(m || ui.soon);
+      box.classList.toggle("iv", iv);
+      if (iv) return renderTalk(m);
       if (screen) box.style.setProperty("--top", (screen.menu ? screen.bar + 2 : Math.max(1, Math.round((screen.bar - 32) / 2))) + "px");
       const pill = on ? pillOf() : null;
-      const line = on && ui.open === "line" ? lineOf(m) : null;
+      const line = on && (ui.open === "line" || (m && waits(m) && !ui.open)) ? lineOf(m) : null;
       const card = on && ui.open === "card" ? cardOf(m) : null;
-      // Drawn only when it changes: nothing flickers, a word being typed stays whole, and a screen
-      // reader hears a line once.
-      const put = (slot, state, nodes) => {
-        const next = JSON.stringify(state);
-        if (drawn[slot] === next) return;
-        drawn[slot] = next;
-        slots[slot].replaceChildren(...nodes());
-      };
       put("pill", [pill, split], () => drawPill(pill, split));
       put("line", [line, old, ui.field], () => drawLine(line, old, ui.field));
       put("card", [card, ui.kept], () => drawCard(card));
       const live = !!m && !timeOnly(m);
-      const told = { mic: live && !!m.mic, live, numbers: live && !!card && ui.what === "now", type: ui.field && !!line };
-      if (drawn.told !== JSON.stringify(told)) {
-        drawn.told = JSON.stringify(told);
-        o.core(told);
-      }
+      const told = { mic: live && !!m.mic, live, numbers: live && ((!!card && ui.what === "now") || (waits(m) && !ui.open)), type: ui.field && !!line, hidden: ui.hidden };
+      tell(told);
       if (o.drawn) o.drawn({ pill, line, card });
     }
+
+    // Drawn only when it changes: nothing flickers, a word being typed stays whole, and a screen
+    // reader hears a line once.
+    function put(slot, state, nodes) {
+      const next = JSON.stringify(state);
+      if (drawn[slot] === next) return;
+      drawn[slot] = next;
+      slots[slot].replaceChildren(...nodes());
+    }
+    function tell(told) {
+      if (drawn.told === JSON.stringify(told)) return;
+      drawn.told = JSON.stringify(told);
+      o.core(told);
+    }
+
+    // An interview's three shapes: the band, the card for now and the rest of the answer.
+    function renderTalk(m) {
+      if (screen) box.style.setProperty("--top", (screen.menu || screen.notch ? screen.bar + 4 : 6) + "px");
+      const [band, card, rest] = m ? [talk.band(m), talk.cardOf(m), talk.restOf(m)] : talk.soon(ui.soon, (ui.open === "line" && ui.what === "pre") || !!ui.held);
+      const tied = card && band && band.steps && band.steps.length && card.tie !== undefined ? card.tie : -1;
+      put("pill", ["iv", band, tied], () => talk.drawBand(band, tied));
+      put("line", ["iv", card], () => talk.drawCard(card));
+      put("card", ["iv", rest], () => talk.drawRest(rest));
+      const live = !!m;
+      tell({ mic: live && !!m.mic, live, numbers: live && !!card && !ui.ending && talk.numbers(m), type: ui.field && !!card, hidden: ui.hidden });
+      if (o.drawn) o.drawn(talk.plain(m, band, card, rest));
+    }
+
+    const talk = window.ZephyrInterview({ ui, o, rpc, el, clean, cut, parts, upper, nameOf, now, left, clock: clockText, say, keep, rung, render, take, mark, starts: startsIn });
 
     if (options.meeting) {
       ui.m = options.meeting;
@@ -1195,6 +1199,10 @@
       hold,
       release: () => { if (ui.held) release(); render(); },
       goto: (s) => { go(ui.m, s); render(); },
+      // The cards of an interview its list of nine has no room for.
+      leftOut: () => (ui.m && isTalk(ui.m) ? talk.leftOut(ui.m) : []),
+      // For the preview of an interview: its story `i`, open at a step, or the list of them all.
+      story: (i, step) => { Object.assign(ui.at, i === null ? { view: "list", step: -1 } : { view: "say", card: i, step, since: now(), took: [] }); render(); },
       screen: (told) => { screen = Object.assign({ bar: 24, notch: null, menu: true }, screen, told); render(); },
       needsSteps: () => ui.m && isCode(ui.m) && ladder(ui.m) && ui.at.rung >= 3,
     };
