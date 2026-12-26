@@ -69,14 +69,15 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
       # The real models read this Mac's own voice: that they work, how fast, and in how much memory.
-      # They come as the app fetches them, each file checked against its digest.
+      # They come as the app fetches them, each file checked against its digest. The test build does it:
+      # the reading itself is in the libraries, which are built for speed.
       - run: |
           sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize
           export ZEPHYR_SPEECH=~/speech ZEPHYR_SOUND=~/sound
           python3 macos/say.py ~/sound
-          cargo test --release --locked models_come -- --ignored --nocapture
+          cargo test --locked models_come -- --ignored --nocapture
           for model in v3 v2; do
-            ZEPHYR_MODEL=$model cargo test --release --locked listens_to_files -- --ignored --nocapture | tee ~/$model.txt
+            ZEPHYR_MODEL=$model cargo test --locked listens_to_files -- --ignored --nocapture | tee ~/$model.txt
           done
           python3 macos/say.py ~/sound ~/v3.txt
       # The CLI only bundles; its version is the tauri crate's.

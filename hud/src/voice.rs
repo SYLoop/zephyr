@@ -96,6 +96,8 @@ pub struct Loud {
     /// How loud the owner speaks when they are heard well.
     usual: Option<f32>,
     since: Option<f32>,
+    /// How long nobody spoke: what was said before a longer gap is not counted with what comes after.
+    gap: f32,
     silent: f32,
     said: bool,
 }
@@ -105,6 +107,10 @@ impl Loud {
     pub fn hear(&mut self, level: f32, secs: f32) -> Option<&'static str> {
         if let Some(t) = self.since.as_mut() {
             *t += secs;
+        }
+        self.gap += secs;
+        if self.gap > 2.0 {
+            (self.talk, self.sum) = (0.0, 0.0);
         }
         if level <= SILENT {
             self.silent += secs;
@@ -128,6 +134,7 @@ impl Loud {
         if level <= room + ABOVE {
             return None; // a gap between words, or nobody talks
         }
+        self.gap = 0.0;
         self.talk += secs;
         self.sum += level * secs;
         if self.talk < LOW_FOR {
@@ -451,6 +458,14 @@ mod tests {
         // Loud enough for another voice, but not for this one.
         assert!(speak(&mut l, -30.0, 60.0).is_empty());
         assert_eq!(speak(&mut l, -43.0, 10.0), ["quiet"]);
+        // Two quiet seconds, a long gap, then a good voice: that voice is not blamed for them.
+        let mut again = Loud::default();
+        assert!(speak(&mut again, -28.0, 60.0).is_empty());
+        assert!(speak(&mut again, -60.0, 2.0).is_empty());
+        for _ in 0..50 {
+            again.hear(-75.0, 0.1);
+        }
+        assert!(speak(&mut again, -28.0, 20.0).is_empty());
         // The room alone is nobody.
         let silence = |l: &mut Loud, level: f32, secs: f32| -> Vec<&str> {
             (0..(secs * 10.0) as usize)
