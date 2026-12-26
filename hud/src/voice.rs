@@ -131,7 +131,10 @@ impl Loud {
         let speech = self.sum / self.talk;
         let low = speech < LOW || self.usual.is_some_and(|u| speech < u - UNDER);
         if !low {
-            self.usual = Some(self.usual.map_or(speech, |u| 0.8 * u + 0.2 * speech));
+            // Up at once and down slowly, or getting quieter little by little would become usual.
+            self.usual = Some(self.usual.map_or(speech, |u| {
+                u + (speech - u) * if speech > u { 0.3 } else { 0.03 }
+            }));
         }
         (self.talk, self.sum) = (0.0, 0.0);
         let now = low && self.since.is_none_or(|t| t >= AGAIN);
