@@ -127,6 +127,11 @@ impl Ums {
     /// how many are to be said now.
     pub fn read(&mut self, at: &[f32], last: bool) -> usize {
         let mut now = 0;
+        // The last reading has them all: never more notes than it has.
+        let mut left = match last {
+            true => (at.len()).saturating_sub(self.seen.iter().filter(|s| s.2).count()),
+            false => at.len(),
+        };
         for &t in at {
             let i = match self.seen.iter().position(|s| (s.0 - t).abs() <= SAME) {
                 Some(i) => i,
@@ -138,8 +143,9 @@ impl Ums {
             let um = &mut self.seen[i];
             um.0 = t;
             um.1 += 1;
-            if !um.2 && (last || um.1 >= SURE) {
+            if !um.2 && left > 0 && (last || um.1 >= SURE) {
                 um.2 = true;
+                left -= 1;
                 now += 1;
             }
         }
@@ -176,7 +182,7 @@ pub fn count(text: &str) -> (usize, usize) {
             .collect();
         match word.as_str() {
             "" => {}
-            "um" | "umm" | "uh" | "uhh" | "uhm" | "erm" => all.1 += 1,
+            "ah" | "um" | "umm" | "uh" | "uhh" | "uhm" | "erm" => all.1 += 1,
             _ => all.0 += 1,
         }
     }
@@ -581,10 +587,19 @@ mod engine {
         fn finish(&mut self) -> usize {
             let mut ums = 0;
             while let Some(part) = self.voice.front() {
-                let (text, at) = self.read(part.samples());
+                // With the little before it, or its first word loses its beginning.
+                let start = (part.start().max(0) as usize).max(self.from);
+                let before = start.saturating_sub(self.from).min(BEFORE);
+                let first = start - self.from - before;
+                let end = (first + before + part.samples().len()).min(self.open.len());
+                let (text, at) = match self.open.get(first..end) {
+                    Some(sound) if !sound.is_empty() => self.read(sound),
+                    _ => self.read(part.samples()),
+                };
                 let from = part.start() as f32 / RATE as f32;
                 let to = from + part.samples().len() as f32 / RATE as f32;
-                let at: Vec<f32> = at.iter().map(|t| from + t).collect();
+                let read_from = (self.from + first) as f32 / RATE as f32;
+                let at: Vec<f32> = at.iter().map(|t| read_from + t).collect();
                 ums += self.ums.read(&at, true);
                 self.session.said(from, to, &text);
                 self.voice.pop();
@@ -613,6 +628,7 @@ mod tests {
         assert_eq!(count("Um, so we, uh, rolled it back."), (5, 2));
         assert_eq!(count("The umbrella is uh-huh fine... Uhm"), (5, 1));
         assert_eq!(count(" . , "), (0, 0));
+        assert_eq!(count("Ah, everyone could see"), (3, 1));
     }
 
     #[test]
@@ -677,6 +693,9 @@ mod tests {
             2,
             "the last reading is sure"
         );
+        // One whose place moved further than that is still the same one.
+        assert_eq!((u.read(&[30.0], false), u.read(&[30.1], false)), (0, 1));
+        assert_eq!(u.read(&[31.2], true), 0);
         // A mistake of one reading is never said.
         assert_eq!(u.read(&[20.0], false), 0);
         assert_eq!(u.read(&[], true), 0);

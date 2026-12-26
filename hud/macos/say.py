@@ -9,7 +9,7 @@ SCENES = {
     # Each: what is said, and whether it is an "um".
     "fillers": ("Samantha", ["Last spring we saw double charges at checkout.", "Um,", "we rolled the change back in twenty minutes.", None,
                              "The result was no repeats in three months.", "Um,", "and I learned to test what fails."]),
-    "clean": ("Daniel", ["The umbrella team shipped every week last summer.", None, "I hummed along, and the album of numbers was done."]),
+    "clean": ("Daniel", ["The umbrella team shipped every week last summer, and nobody had to ask what came next.", None, "I hummed along, and the album of numbers was done before the end of the month."]),
 }
 DIR = pathlib.Path(sys.argv[1])
 
