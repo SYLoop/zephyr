@@ -3,7 +3,7 @@
 An always-on personal agent runtime written in Rust that runs in a single Docker container on your own machine, reaches you over your chat channels, and puts approval gates in front of consequential actions. You own the agent. You own the data. You own the machine.
 
 [![CI](https://github.com/SYLoop/zephyr/actions/workflows/ci.yml/badge.svg)](https://github.com/SYLoop/zephyr/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/SYLoop/zephyr)](https://github.com/SYLoop/zephyr/releases)
 
 ![Zephyr at work: checking the morning mail, drafting replies, and waiting for an /ok before sending the summary](docs/assets/zephyr-demo.webp)
@@ -111,4 +111,18 @@ Report a vulnerability as [SECURITY.md](SECURITY.md) says, not in a public issue
 The Claude provider runs Anthropic's Claude Agent SDK with your own subscription token; check that
 unattended use fits Anthropic's terms ([more](docs/install.md#claude-subscription)).
 
-MIT licensed: see [LICENSE](LICENSE).
+## License
+
+Zephyr is licensed under the [GNU Affero General Public License v3.0](LICENSE)
+(AGPL-3.0-only). Versions up to commit `86f22fe` were released under the MIT
+license and remain available under those terms; this change applies from the
+commit that introduced it onward.
+
+If the AGPL does not fit your use — for example, offering Zephyr as a hosted
+service without publishing your modifications — a commercial license is
+available. Contact <dev@sbyoon.com>.
+
+The Zephyr name and logo are trademarks of Seongbin Yoon and are not licensed
+under the AGPL. Forks must use a different name.
+
+Contributions are accepted under the [Contributor License Agreement](CLA.md).

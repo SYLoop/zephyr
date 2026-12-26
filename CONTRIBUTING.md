@@ -2,6 +2,10 @@
 
 Thank you for your interest in contributing to Zephyr!
 
+By submitting a contribution you agree to the
+[Contributor License Agreement](CLA.md), which lets the project be offered
+under both the AGPL-3.0 and commercial license terms.
+
 Before making significant changes, read [DESIGN.md](DESIGN.md) (the architecture and behaviour spec) and the user-facing reference: [README.md](README.md) and the pages it links under [docs/](docs/).
 
 ## Where things are
