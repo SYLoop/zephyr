@@ -836,11 +836,40 @@ window.ZephyrMeetings = (shell) => {
       const { note } = await rpc("zephyr.meeting_note", { id: meet.m.id, text });
       meet.m.notes = (meet.m.notes || []).concat(note);
       input.value = "";
-      if (meet.hud) meet.hud.render();
-      toast(meet.unseen ? "Saved, but the HUD is hidden. Press ⌥⇧H to see it." : meet.m.kind === "chat" ? "It is over your answer now." : "It is on the HUD now.");
+      if (meet.hud) {
+        // The phone shows it itself.
+        meet.hud.take(meet.m);
+        meet.hud.render();
+      }
+      asked(note.id);
     } catch (error) {
       failed(error, "Not saved.");
     }
+  }
+
+  // Said only once the HUD has it on screen: it answers in a moment (`changed`).
+  const SHOWN = { found: "It is on the HUD now.", none: "The HUD has it, but no card fits.", line: "It is over your answer now.", hidden: "Saved, but the HUD is hidden. Press ⌥⇧H to see it." };
+  function asked(id) {
+    const early = meet.answers && meet.answers[id];
+    if (early) return toast(SHOWN[early]);
+    clearTimeout((meet.waits || {}).late);
+    toast("Saved.");
+    meet.waits = { id, late: setTimeout(() => {
+      meet.waits = null;
+      if (!meet.phone) toast("Saved, but the HUD has not shown it. Hold ⌥⇧M to type it there.");
+    }, 6000) };
+  }
+
+  // Another page did something: the HUD showed a question typed here, or a meeting changed.
+  function changed(what) {
+    if (what.shown) {
+      meet.answers = { [what.shown]: what.how };
+      if (!meet.waits || meet.waits.id !== what.shown || !SHOWN[what.how]) return;
+      clearTimeout(meet.waits.late);
+      meet.waits = null;
+      return toast(SHOWN[what.how]);
+    }
+    if (meet.screen === "live" && meet.m && what.id === meet.m.id) follow();
   }
 
   async function saveReqs() {
@@ -1188,6 +1217,7 @@ window.ZephyrMeetings = (shell) => {
   });
 
   return {
+    changed,
     // The screen was opened.
     show() {
       if (!meet.want) load(); // else the one the address names is on its way
@@ -1200,6 +1230,7 @@ window.ZephyrMeetings = (shell) => {
     },
     // Connected, again or for the first time.
     async online() {
+      rpc("zephyr.meeting_watch", {}).catch(() => null);
       if (meet.home) {
         meet.home = false;
         return shell.showScreen("meeting");

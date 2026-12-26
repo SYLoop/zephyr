@@ -4932,6 +4932,50 @@ async fn an_interview_sends_only_what_is_on() {
     gw.shutdown().await;
 }
 
+/// The pages of one owner hear of each other's changes at once: which meeting, never a word of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_reaches_the_other_pages_at_once() {
+    let (gw, mut window) = meeting_ws("meeting-watch").await;
+    let mut hud = gw.ws(&gw.cookie("hud")).await;
+    let mut old = gw.ws(&gw.cookie("phone2")).await;
+    for ws in [&mut window, &mut hud] {
+        ws.meeting("watch", json!({})).await;
+    }
+    let m = json!({"title": "t", "kind": "interview", "cards": [{"text": "x"}]});
+    let id = window.meeting("save", m).await["id"].clone();
+    let changed = |id: &Value| json!({"jsonrpc": "2.0", "method": "zephyr.meeting_changed", "params": {"id": id}});
+    assert_eq!(hud.frame().await.unwrap(), changed(&id));
+    window.meeting("start", json!({"id": id})).await;
+    assert_eq!(hud.frame().await.unwrap(), changed(&id));
+    let note = json!({"id": id, "text": "SECRET a conflict"});
+    let note = window.meeting("note", note).await["note"]["id"].clone();
+    assert_eq!(hud.frame().await.unwrap(), changed(&id), "and not what");
+    // The HUD answers, to the window alone.
+    let shown = |how: &str| json!({"id": id, "note": note, "how": how});
+    hud.meeting("shown", shown("found")).await;
+    let told = window.frame().await.unwrap();
+    assert_eq!(
+        (&told["params"]["shown"], &told["params"]["how"]),
+        (&note, &json!("found"))
+    );
+    for bad in [shown("SECRET"), json!({"id": id, "how": "found"})] {
+        assert_eq!(hud.meeting_err("shown", bad).await, -32602);
+    }
+    // Reading is no change, a page that did not ask hears nothing, and nobody hears itself.
+    window.meeting("get", json!({"id": id})).await;
+    window.meeting("list", json!({})).await;
+    assert_eq!(
+        window.meeting_err("set", json!({"id": id, "cur": 9})).await,
+        -32602
+    );
+    hud.meeting("get", json!({"id": id})).await;
+    old.meeting("get", json!({"id": id})).await;
+    for ws in [&window, &hud, &old] {
+        assert!(ws.events.is_empty(), "{:?}", ws.events);
+    }
+    gw.shutdown().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_real_interview_with_no_cards_takes_one_while_live() {
     let (gw, mut ws) = meeting_ws("meeting-add-live").await;

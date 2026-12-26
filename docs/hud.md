@@ -67,7 +67,8 @@ goes straight to the words to say.
 
 **On the phone** the live meeting is a remote with the same lines: *Next line*, *Words to say*, *Everything*,
 *Mark*, and *Back* in an interview. The desktop's Zephyr window has, during a call, only what needs
-typing: the question, the requirements, an error; and the switches and the end.
+typing: the question, the requirements, an error; and the switches and the end. A question typed there is on
+the HUD within a second, over whatever is up, and the window says so once it is.
 
 **Hints from a model** (Claude Haiku), only with their switch on. The HUD keeps saying
 *Practice · AI on*, or in a real one *AI on · they know*, and each one is marked **AI hint** (a built-in problem's own are *Hint*):

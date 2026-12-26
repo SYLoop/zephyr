@@ -498,6 +498,68 @@ async function hudPass(browser, server, out) {
     eq("typed in the window", v.now, "They asked: a conflict Release split Tap to start it");
   });
 
+  // A question typed in the window beside it is on the HUD at once, whatever is up there, and the window
+  // says so only then.
+  await on("window-question", IVS, null, async (m) => {
+    const beside = await newPage(browser, server);
+    await beside.goto(server.origin + "/#meeting/" + m.id);
+    await beside.reload();
+    const field = beside.locator('#meeting [data-k="asked"]');
+    await field.waitFor();
+    const said = [];
+    const ask = async (text) => {
+      const from = Date.now();
+      await field.fill(text);
+      await beside.locator('#meeting [data-k="asked-go"]').click();
+      await page.locator(".zi-card", { hasText: /They asked|No card fits/ }).waitFor({ timeout: 3000 }).catch(() => null);
+      const took = Date.now() - from;
+      const v = await look();
+      await beside.waitForFunction(() => !/^Saved\.?$/.test((document.getElementById("zw-toast") || {}).innerText.trim()), null, { timeout: 3000 }).catch(() => null);
+      said.push(took);
+      return [v.now, (await beside.locator("#zw-toast").innerText()).trim()];
+    };
+    const FOUND = ["They asked: a conflict Release split Tap to start it", "It is on the HUD now."];
+    const up = { nothing: [], "the list": ["space"], "a step": ["space", "1"], "a later step": ["space", "1", "space", "space"], "the last step": ["space", "1", "space", "space", "space", "space"], "after an answer": ["space", "1", "space", "space", "space", "space", "space"], "a question to ask": ["space", "4"], "the line for a blank mind": ["space", "1", "help"], "the end asked about": ["space", "1", "finish"] };
+    for (const [what, keys] of Object.entries(up)) {
+      for (const key of keys) { if (key === "space") await tap(); else await press(key); }
+      eq("over " + what, await ask("a conflict"), FOUND);
+      // Back to nothing, for the next.
+      await wait(2);
+      await page.evaluate(() => localStorage.clear());
+      await page.reload();
+      await page.locator(".zi-band").waitFor();
+      await settle();
+    }
+    eq("one after another", [await ask("a conflict"), (await wait(2)) && (await ask("under pressure"))[0]], [FOUND, "They asked: under pressure Payment outage Tap to start it"]);
+    await wait(2);
+    eq("nothing fits", (await ask("favourite colour"))[1], "The HUD has it, but no card fits.");
+    await wait(2);
+    await press("hide");
+    eq("hidden: it says that", (await ask("a conflict"))[1], "Saved, but the HUD is hidden. Press ⌥⇧H to see it.");
+    eq("each within a second", said.slice(0, -1).filter((t) => t > 1000), []);
+    const times = said.slice(0, -1).sort((x, y) => x - y);
+    console.log(`  a question from the window on the HUD: ${times[times.length >> 1]} ms, the slowest of ${times.length} ${times[times.length - 1]} ms`);
+    if (out) await beside.screenshot({ path: path.join(out, "hud-window-question.png") });
+    // With no HUD there, the window does not claim one.
+    await page.goto("about:blank");
+    await field.fill("a conflict");
+    await beside.locator('#meeting [data-k="asked-go"]').click();
+    await beside.locator("#zw-toast span", { hasText: "the HUD has not shown it" }).waitFor({ timeout: 9000 }).catch(() => failures.push("window-question: it claims a HUD that is not there"));
+    eq("no page error beside", beside.errors, []);
+    await beside.context().close();
+    await page.goto(server.origin + "/hud.html");
+  });
+  await on("window-question-chat", { kind: "chat", person: "Dana", cards: DANA }, null, async (m) => {
+    const other = await newPage(browser, server);
+    await other.goto(server.origin + "/#meeting/" + m.id);
+    await other.reload();
+    await other.locator('#meeting [data-k="asked"]').fill("your team");
+    await other.locator('#meeting [data-k="asked-go"]').click();
+    await page.locator(".zh-line .top", { hasText: "They asked: your team" }).waitFor({ timeout: 3000 }).catch(() => failures.push("window-question-chat: not over the line at once"));
+    await other.locator("#zw-toast span", { hasText: "It is over your answer now." }).waitFor({ timeout: 3000 }).catch(() => failures.push("window-question-chat: the window does not say so"));
+    await other.context().close();
+  });
+
   // Common words name no story: a wrong one is worse than none.
   const LIKE = [
     { text: "x", name: "Payment outage", fits: "failure, pressure", steps: [step("", "The team lost checkout for an hour"), step(""), step("", "We rolled it back"), step("", "Nothing since")] },

@@ -262,7 +262,13 @@ window.ZephyrInterview = (host) => {
     const at = ui.at;
     const got = (m.notes || []).filter((n) => n.id > at.heard && n.text.trim()).pop();
     at.heard = Math.max(at.heard, heard(m));
-    if (got) asked(m, got.text).then(host.render);
+    if (!got) return;
+    ui.ending = false; // typing it is an answer to "End the interview?" as well
+    asked(m, got.text).then(() => {
+      host.render();
+      const how = ui.hidden ? "hidden" : ["found", "none"].includes(at.view) ? at.view : "";
+      if (how && ui.at === at) host.shown(m, got.id, how);
+    });
   }
 
   // Told for a story the daemon no longer sends, or a switch that went off: nothing of it stays.
