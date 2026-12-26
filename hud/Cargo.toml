@@ -46,3 +46,8 @@ sherpa-onnx = { version = "=2.0.4", optional = true }
 [profile.release]
 strip = true
 lto = true
+
+# The macros that run while building stay whole: macOS 27 refuses to load stripped ones, and rustc then
+# says "can't find crate" (rust-lang/rust#157750). The app itself is stripped as before.
+[profile.release.build-override]
+strip = false
