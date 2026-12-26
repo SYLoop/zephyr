@@ -1,5 +1,5 @@
-# Tries the coach's measuring kit (qa/coach-kit) on GitHub's Mac with made-up voices, before anything runs on the owner's Mac.
-# Only on its own branch and by hand; no secrets.
+# Tries the coach's measuring kit (qa/coach-kit) on GitHub's Mac with made-up voices, before anything runs on the owner's Mac,
+# and makes the app's own listening for it (artifact `coach-listen`). Only on its own branch and by hand; no secrets.
 name: coach-kit
 on:
   push:
@@ -8,11 +8,43 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read # its own artifact
 concurrency:
   group: coach-kit
   cancel-in-progress: true
+env:
+  # The coach's build that is measured: the commit whose app goes to the owner's Mac.
+  COACH: 599ee14fcbda64dcd932c03f95e5a103b4568f28
+  CARGO_TERM_COLOR: never
 jobs:
+  listen:
+    runs-on: xcode-27
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: git worktree add --detach "$RUNNER_TEMP/coach" "$COACH"
+      - uses: dtolnay/rust-toolchain@035fceb3c12fb0c6a9461b52775e16473133e591 # 1.95
+      - name: the app's listening, built as the app is
+        run: |
+          python3 qa/coach-kit/app.py "$RUNNER_TEMP/coach/hud"
+          cd "$RUNNER_TEMP/coach/hud"
+          macos/speech-libs.sh
+          cargo test --release --locked --no-run --message-format=json > "$RUNNER_TEMP/built"
+          mkdir "$RUNNER_TEMP/out"
+          cp "$(jq -r 'select(.profile.test == true and .executable != null).executable' "$RUNNER_TEMP/built")" "$RUNNER_TEMP/out/listen"
+          git rev-parse HEAD > "$RUNNER_TEMP/out/commit"
+          cd "$RUNNER_TEMP/out" && shasum -a 256 listen
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coach-listen
+          path: ${{ runner.temp }}/out
+          retention-days: 90
+          if-no-files-found: error
   mac:
+    needs: listen
     strategy:
       fail-fast: false
       matrix:
@@ -26,6 +58,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # As START.md says, but for the sum: this run has just made it.
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" -n coach-listen -D .work/app
+          chmod +x .work/app/listen
       - run: time ./kit.sh setup
       - name: made-up voices
         run: |
@@ -38,10 +76,12 @@ jobs:
       - run: .work/venv/bin/python -I try/mac.py && .work/venv/bin/python -I try/check.py
       - run: time ./kit.sh speed
       - run: time ./kit.sh score
-      - run: time ./kit.sh meet 2 0.2
+      - run: time ./kit.sh meet 3 0.2
       - run: |
           .work/venv/bin/python -I try/pick.py
           ./kit.sh report
       - if: always()
         run: cat results/*.json
+      - if: failure()
+        run: tail -5 .work/text/app-*.txt | cut -c1-300
       - run: ./kit.sh clean; ls -la

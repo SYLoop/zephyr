@@ -3,7 +3,7 @@
 For one Claude Code session on that Mac. Every step needs the owner's yes to "measuring on the Mac"; without it, stop here.
 The owner is at the Mac for steps 2, 5 and 7 (about 25 minutes in all); the rest runs alone. Speak Korean to the owner.
 
-What it touches: only this folder. Python, packages and models go into `.work/` (about 4 GB, from GitHub, PyPI and
+What it touches: only this folder. Python, packages and models go into `.work/` (about 5 GB, from GitHub, PyPI and
 Hugging Face, each checked against a fixed sum). It installs nothing elsewhere, changes no setting, and sends nothing out.
 Two permissions come up: Chrome's microphone and camera for `127.0.0.1`, and the camera for Terminal. Recordings and texts stay
 in `.work/`; `results/` holds numbers only. If a line starts with STOP, stop and report it; do not work around it.
@@ -15,11 +15,21 @@ mkdir -p ~/zephyr-coach-kit && cd ~/zephyr-coach-kit
 curl -fsSL https://codeload.github.com/SYLoop/zephyr/tar.gz/c1b06e15b0ad01b4d2d3e9e620348a48f9894fc4 | tar -xz --strip-components 3 '*/qa/coach-kit/*'
 ```
 
+Then the app's own listening, `listen`: the coach's code of the build to be installed, made into a program that hears sound files
+(`app.py` says how it differs). It is the artifact `coach-listen` of GitHub Actions run RUN; put it into `.work/app/` and check it:
+
+```sh
+gh run download RUN -R SYLoop/zephyr -n coach-listen -D .work/app   # without gh here: another session copies the file, as for the app
+cd .work/app && echo "SUM  listen" | shasum -a 256 -c && chmod +x listen && cat commit && cd ../..
+```
+
+`commit` must be the commit of the app that is to be installed. If it is another one, stop: the figures would describe another app.
+
 | | Run | Who | About |
 |---|---|---|---|
 | 1 | `./kit.sh setup` | alone | 5 min, 2.6 GB to download |
 | 2 | `./kit.sh read` | **the owner** reads 20 sentences and answers 5 questions in Chrome, with the earphones used for calls | 12 min |
-| 3 | `./kit.sh speed` | alone, no other heavy work | 3 min |
+| 3 | `./kit.sh speed` | alone, no other heavy work; before `score` | 3 min |
 | 4 | `./kit.sh score` | alone | 12 min |
 | 5 | `./kit.sh check` | **the owner** listens to the places where the models differ and picks what was said | 5 min |
 | 6 | `./kit.sh meet` | a Meet call is open (below); then runs alone | 22 min |

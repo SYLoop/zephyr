@@ -11,6 +11,6 @@ for a, t in A.items():
     al = kit.ops(base, ref)
     for s in D["spots"]:
         if s["file"] != a: continue
-        if "um" in s: P[s["id"]] = "um" if any(abs(b - s["um"]) < .7 for _, b, _ in K[a]["f"]) else ""; continue
+        if "um" in s: P[s["id"]] = "um" if any(abs(b - s["um"]) < (1.5 if s["cue"] else .7) for _, b, _ in K[a]["f"]) else ""; continue
         _, k, i = s["id"].split("-"); i = off[int(k)] + int(i); j = i + len(s["says"]["v3"].split()); P[s["id"]] = " ".join(ref[kit.at(al, i):kit.at(al, j, True)])
 (kit.TXT / "answers.json").write_text(json.dumps(P)); print("by the check page:", kit.free()); print("true:", {m: round(100 * e / n, 1) for m, (e, n) in true.items()})
