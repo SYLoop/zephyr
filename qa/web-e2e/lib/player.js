@@ -408,6 +408,11 @@ async function windowPass(newPage, out) {
       await click(page, "usual");
       await click(page, "tpl-usual");
       await expect("my usual never brings the AI back", await state(), FIRST);
+      await click(page, "sw-um");
+      await click(page, "sw-face");
+      await click(page, "usual");
+      await click(page, "tpl-usual");
+      await expect("nor the coach", await state(), FIRST);
       await click(page, "try");
       await page.locator(k("key-space")).click();
       await shot("try-interview");

@@ -744,10 +744,12 @@ async function hudPass(browser, server, out) {
   // The coach: what the app noticed, in a word or two for three seconds; at the end its numbers.
   const COACH = ["um", "loud", "face"];
   const noted = async (note) => { await voice({ note }); return (await look()).chip; };
+  // Whether a note comes within `most` seconds.
+  const until = async (text, most) => { for (let i = 0; i < most; i++) if ((await wait(1)).chip === text) return true; return false; };
   const wants = (v) => { const t = v.told.filter((x) => x.coach).pop(); return Object.assign({ mic: t.mic }, t.coach); };
   await on("coach", Object.assign({}, IVS, { play: "practice" }), { aids: [...ALL, ...COACH] }, async (m) => {
     let v = await look();
-    eq("what the app is to hear", wants(v), { mic: true, um: true, words: true, texts: false, face: true, alone: true, names: ["Northwind", "Payment outage", "Release split"] });
+    eq("what the app is to hear", wants(v), { mic: true, um: true, words: true, texts: false, face: true, rest: false, alone: true, names: ["Northwind", "Payment outage", "Release split"] });
     eq("an um", await noted("um"), "“um”");
     eq("whose word it is, for the checks", await page.locator('[data-coach="filler"]').count(), 1);
     await shot("um");
@@ -815,6 +817,71 @@ async function hudPass(browser, server, out) {
     eq("a hint takes its place", [/int 1 of 3/.test(v.now), v.chip, await page.locator("[data-hint]").count()], [true, null, 1]);
     await wait(25);
     eq("and none comes while it is up", await noted("um"), null);
+    eq("nor that nothing is heard", await noted("nothing"), null);
+    await press("back");
+    eq("until it is gone", await until("Not heard", 3), true);
+  });
+  // Not heard and out of the picture last: they wait for their turn, and only for as long as they are so.
+  await on("coach-waits", Object.assign({}, IVS, { play: "practice" }), { aids: [...ALL, ...COACH] }, async () => {
+    eq("a note", await noted("um"), "“um”");
+    eq("not over another one", await noted("nothing"), "“um”");
+    eq("not heard comes as soon as it is gone", await until("Not heard", 5), true);
+    await wait(5);
+    eq("the face waits for the rest between two", await noted("face"), null);
+    eq("and comes then", await until("Out of frame", 20), true);
+    await wait(5);
+    await noted("face");
+    await voice({ gone: "face" });
+    eq("not when the owner is back", await until("Out of frame", 25), false);
+  });
+  await on("coach-deaf", IVS, { aids: [...ALL, ...COACH] }, async () => {
+    for (let i = 0; i < 3; i++) {
+      eq("um " + (i + 1), await noted("um"), "“um”");
+      await wait(25);
+      await voice({ turn: true });
+    }
+    eq("three a call", await noted("um"), null);
+    eq("not being heard is none of them", await noted("nothing"), "Not heard");
+    await wait(25);
+    eq("said once", await noted("nothing"), null);
+  });
+  // The key closes the microphone and the camera, and what was counted waits for the end.
+  await on("coach-key", IVS, { aids: [...ALL, ...COACH, "content"], told: "yes" }, async (m) => {
+    const hears = (v) => { const w = wants(v); return [w.mic, w.face, w.rest, w.words]; };
+    eq("on", hears(await look()), [true, true, false, true]);
+    let v = await press("coach");
+    eq("off", [v.chip, hears(v)], ["Coach off", [false, false, true, true]]);
+    eq("on again", hears(await press("coach")), [true, true, false, true]);
+    await press("coach");
+    await rpc("set", { id: m.id, mic: true });
+    eq("the two minutes have their own switch", hears(await wait(11)), [true, false, true, true]);
+  });
+  // A practice in preparation, used for the real call: the coach is off in it.
+  await on("coach-use", IVS, null, async () => {
+    const m = await rpc("save", Object.assign({ title: "Prep" }, IVS, { play: "practice" }));
+    eq("on in a practice", COACH.every((a) => m.aids.includes(a)), true);
+    const own = await newPage(browser, server);
+    await own.goto(server.origin + "/#meeting/" + m.id);
+    await own.reload();
+    await own.locator('#meeting [data-k="setup"]').click();
+    await own.locator('#meeting [data-k="use"]').click();
+    await own.locator(".su .ok").waitFor({ timeout: 5000 }).catch(() => failures.push("coach-use: not saved"));
+    const got = await rpc("get", { id: m.id });
+    eq("off in a real call", [got.play, COACH.filter((a) => got.aids.includes(a))], ["real", []]);
+    await own.context().close();
+    await rpc("delete", { id: m.id });
+  });
+  // Turned off before the end, no word of an answer leaves the Mac, not even to the server.
+  const sent = () => page.evaluate(() => window.sentOut.filter((t) => t.includes("meeting_coach")).map((t) => JSON.parse(t).params.texts || null));
+  for (const [name, aids, want] of [["coach-words-off", COACH, [null]], ["coach-words-on", [...COACH, "content"], [["ONE", "TWO"]]]]) await on(name, Object.assign({}, IVS, { play: "practice" }), { aids: [...ALL, ...COACH, "content"] }, async (m) => {
+    await page.evaluate(() => { window.sentOut = []; const send = WebSocket.prototype.send; WebSocket.prototype.send = function (t) { window.sentOut.push(String(t)); return send.call(this, t); }; });
+    await rpc("set", { id: m.id, aids: [...ALL, ...aids] });
+    eq("the app is told", wants(await wait(11)).texts, aids.includes("content"));
+    await rpc("end", { id: m.id });
+    await wait(11);
+    await voice({ facts: { words: 970, fillers: 30, talk: 420, answers: 2, longest: 160, texts: ["ONE", "TWO"] } });
+    await settle();
+    eq("what is sent", await sent(), want);
   });
   await on("coach-off", IVS, null, async () => {
     const w = wants(await look());

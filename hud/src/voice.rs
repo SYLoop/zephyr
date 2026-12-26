@@ -10,7 +10,7 @@ use crate::speech::{self, Facts};
 use crate::{lock, send, Coach, State, HUD};
 use serde_json::json;
 use std::collections::VecDeque;
-use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
@@ -99,7 +99,8 @@ pub struct Loud {
     /// How long nobody spoke: what was said before a longer gap is not counted with what comes after.
     gap: f32,
     silent: f32,
-    said: bool,
+    /// That nothing is heard was said, and is still so.
+    pub said: bool,
 }
 
 impl Loud {
@@ -115,10 +116,10 @@ impl Loud {
         if level <= SILENT {
             self.silent += secs;
             let now = self.silent >= SILENT_FOR && !self.said;
-            self.said |= now; // once a call: some microphones send nothing between words
+            self.said |= now;
             return now.then_some("nothing");
         }
-        self.silent = 0.0;
+        (self.silent, self.said) = (0.0, false);
         if self.room.is_empty() || self.second >= 1.0 {
             self.room.push_back(level);
             self.second = 0.0;
@@ -242,66 +243,154 @@ pub fn listen(app: &AppHandle, on: bool) {
 /// One thread at a time has the microphone.
 static ONE: Mutex<()> = Mutex::new(());
 
+/// What the thread that reads the words is given, in the order it happened.
+#[derive(Debug, PartialEq)]
+enum Heard {
+    Sound(Vec<f32>),
+    /// The switches: an "um" is told as it is said, and the text is kept until the end.
+    Set {
+        um: bool,
+        texts: bool,
+    },
+    /// It stopped listening for a while.
+    Rest,
+}
+
+/// What the reader is told of the switches: `was` is what it was told before.
+fn orders(was: &mut Coach, now: &Coach) -> Vec<Heard> {
+    let mut all = vec![];
+    if now.rest && !was.rest {
+        all.push(Heard::Rest);
+    }
+    if (now.um, now.texts) != (was.um, was.texts) {
+        all.push(Heard::Set {
+            um: now.um,
+            texts: now.texts,
+        });
+    }
+    *was = now.clone();
+    all
+}
+
 /// The coach's words, read on a thread of their own: a reading takes longer than a tenth of a second.
 struct Reading {
-    sound: Sender<Vec<f32>>,
+    to: Sender<Heard>,
     done: std::thread::JoinHandle<Option<Facts>>,
 }
 
 /// Starts reading, if the model is on this Mac.
 fn read(app: &AppHandle, coach: &Coach) -> Option<Reading> {
     let (dir, model) = speech::ready(app)?;
-    let (sound, from) = channel::<Vec<f32>>();
+    let (to, from) = channel::<Heard>();
     let (app, coach) = (app.clone(), coach.clone());
     let done = std::thread::spawn(move || {
         let mut ear = speech::Ear::new(&dir, model, coach.um, coach.texts, coach.names)?;
-        while let Ok(mut sound) = from.recv() {
-            // What came while it was reading, all at once.
-            while let Ok(more) = from.try_recv() {
-                sound.extend(more);
+        let mut next = from.recv().ok();
+        while let Some(heard) = next.take() {
+            match heard {
+                Heard::Sound(mut sound) => {
+                    // What came while it was reading, all at once, up to the next turn of a switch.
+                    loop {
+                        match from.try_recv() {
+                            Ok(Heard::Sound(more)) => sound.extend(more),
+                            other => {
+                                next = other.ok();
+                                break;
+                            }
+                        }
+                    }
+                    for _ in 0..ear.hear(&sound) {
+                        send(&app, HUD, "zephyr:voice", &json!({"note": "um"}));
+                    }
+                }
+                Heard::Set { um, texts } => ear.set(um, texts),
+                Heard::Rest => ear.rest(),
             }
-            for _ in 0..ear.hear(&sound) {
-                send(&app, HUD, "zephyr:voice", &json!({"note": "um"}));
-            }
+            next = next.or_else(|| from.recv().ok());
         }
         Some(ear.done())
     });
-    Some(Reading { sound, done })
+    Some(Reading { to, done })
+}
+
+#[derive(Debug, PartialEq)]
+enum Next {
+    Listen,
+    /// The key turned the coach off: the microphone is closed, and what was counted waits for the end.
+    Wait,
+    End,
+}
+
+fn next(live: bool, mic: bool, reading: bool) -> Next {
+    match (live, mic) {
+        (true, true) => Next::Listen,
+        (true, false) if reading => Next::Wait,
+        _ => Next::End,
+    }
 }
 
 fn follow(app: &AppHandle) {
     let _one = lock(&ONE);
-    let wanted = || *lock(&app.state::<State>().mic);
-    let coach = || lock(&app.state::<State>().coach).clone();
+    let state = app.state::<State>();
+    // The other way round than they are set (`main.rs`): at the end of a meeting its switches go off
+    // too, which is not the owner turning them.
+    let now = || {
+        let coach = lock(&state.coach).clone();
+        let mic = *lock(&state.mic);
+        (coach, mic, *lock(&state.live))
+    };
     let tell = |what: serde_json::Value| send(app, HUD, "zephyr:voice", &what);
     let mut talk = Talk::default();
     let mut loud = Loud::default();
     let mut reading: Option<Reading> = None;
+    let mut told_reader = Coach::default();
     let mut missed = false;
     let mut from: Option<Receiver<Sound>> = None;
+    // Whether the microphone was started for its sound too, and how long nothing came from it.
+    let mut words = false;
+    let mut still = 0.0;
     let mut asked = false;
     let mut told: Option<&str> = None;
     let mut looked: Option<Instant> = None;
-    while wanted() {
+    loop {
+        let (mut coach, mic, live) = now();
+        let next = next(live, mic, reading.is_some());
+        if next == Next::End {
+            break;
+        }
+        coach.rest |= next == Next::Wait;
+        if !coach.words {
+            // Turned off in the call: what was read so far is dropped unseen.
+            reading = None;
+        } else if let Some(r) = &reading {
+            for order in orders(&mut told_reader, &coach) {
+                let _ = r.to.send(order);
+            }
+        } else if !missed && !coach.rest {
+            reading = read(app, &coach);
+            told_reader = coach.clone();
+            missed = reading.is_none();
+            if missed {
+                tell(json!({"why": "model"}));
+            }
+        }
+        if next == Next::Wait {
+            if from.take().is_some() {
+                hush();
+                tell(json!({"on": false}));
+            }
+            (told, looked) = (None, None);
+            std::thread::sleep(Duration::from_millis(100));
+            continue;
+        }
+        let sound = reading.is_some() && !coach.rest;
+        if from.is_some() && words != sound {
+            hush();
+            (from, looked) = (None, None);
+        }
         // Earphones go in and out, and the owner may answer macOS late: looked at every 2 seconds.
         if looked.is_none_or(|at| at.elapsed() >= Duration::from_secs(2)) {
             looked = Some(Instant::now());
-            let coach = coach();
-            // Turned off in the call: what was read so far is dropped unseen.
-            if !coach.words {
-                if reading.take().is_some() {
-                    hush();
-                    from = None;
-                }
-            } else if reading.is_none() && !missed {
-                reading = read(app, &coach);
-                missed = reading.is_none();
-                if missed {
-                    tell(json!({"why": "model"}));
-                }
-                hush();
-                from = None;
-            }
             let mut why = platform::stopped_by(coach.alone);
             if why == Some("ask") && !asked {
                 asked = true;
@@ -310,10 +399,9 @@ fn follow(app: &AppHandle) {
             if why.is_none() && from.is_none() {
                 let (to, new) = channel();
                 *lock(&HEARD) = Some(to);
-                if platform::start(reading.is_some()) {
-                    from = Some(new);
+                if platform::start(sound) {
+                    (from, words, still) = (Some(new), sound, 0.0);
                     talk = Talk::default();
-                    loud = Loud::default();
                     told = None;
                     tell(json!({"on": true}));
                 } else {
@@ -325,42 +413,54 @@ fn follow(app: &AppHandle) {
                 if from.take().is_some() || told != Some(why) {
                     hush();
                     told = Some(why);
+                    loud = Loud::default();
                     tell(json!({"on": false, "why": why}));
                 }
             }
         }
-        match from
-            .as_ref()
-            .map(|f| f.recv_timeout(Duration::from_secs(3)))
-        {
-            Some(Ok((level, secs, sound))) => {
-                if talk.hear(level, secs) {
-                    tell(json!({"long": true}));
-                }
-                if talk.over {
-                    tell(json!({"turn": true}));
-                }
-                if let Some(note) = loud.hear(level, secs) {
-                    tell(json!({"note": note}));
-                }
-                if let Some(r) = reading.as_ref().filter(|_| !sound.is_empty()) {
-                    let _ = r.sound.send(sound);
-                }
+        let Some(sounds) = from.as_ref() else {
+            std::thread::sleep(Duration::from_millis(300));
+            continue;
+        };
+        // Half a second at a time, so that the microphone is off as soon as the switch is.
+        const MOMENT: f32 = 0.5;
+        let (level, secs, sound) = match sounds.recv_timeout(Duration::from_secs_f32(MOMENT)) {
+            Ok(got) => {
+                still = 0.0;
+                got
             }
-            // Another microphone was chosen and the engine went quiet: started again.
-            Some(Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected)) => {
-                hush();
-                from = None;
-                looked = None;
+            Err(_) => {
+                still += MOMENT;
+                (-100.0, MOMENT, vec![])
             }
-            None => std::thread::sleep(Duration::from_millis(300)),
+        };
+        if talk.hear(level, secs) {
+            tell(json!({"long": true}));
+        }
+        if talk.over {
+            tell(json!({"turn": true}));
+        }
+        let was = loud.said;
+        if let Some(note) = loud.hear(level, secs) {
+            tell(json!({"note": note}));
+        }
+        if was && !loud.said {
+            tell(json!({"gone": "nothing"}));
+        }
+        if let Some(r) = reading.as_ref().filter(|_| !sound.is_empty()) {
+            let _ = r.to.send(Heard::Sound(sound));
+        }
+        // Another microphone was chosen and the engine went quiet: started again.
+        if still >= 3.0 {
+            hush();
+            (from, looked) = (None, None);
         }
     }
     hush();
     tell(json!({"on": false}));
     // The call is over: the last words are read, and the numbers go to the page.
-    if let Some(Reading { sound, done }) = reading {
-        drop(sound);
+    if let Some(Reading { to, done }) = reading {
+        drop(to);
         if let Ok(Some(facts)) = done.join() {
             tell(json!({"facts": facts}));
         }
@@ -474,7 +574,44 @@ mod tests {
         };
         assert!(silence(&mut l, -70.0, 300.0).is_empty());
         assert!(silence(&mut l, -100.0, 9.0).is_empty());
-        assert_eq!(silence(&mut l, -100.0, 600.0), ["nothing"], "once a call");
+        assert_eq!(silence(&mut l, -100.0, 600.0), ["nothing"], "once");
+        // It is so until something is heard, and then it may be said again.
+        assert!(l.said);
+        assert!(silence(&mut l, -70.0, 1.0).is_empty() && !l.said);
+        assert_eq!(silence(&mut l, -100.0, 20.0), ["nothing"]);
+    }
+
+    #[test]
+    fn the_reader_hears_of_each_switch_while_it_reads() {
+        let words = |um, texts, rest| Coach {
+            um,
+            texts,
+            rest,
+            words: true,
+            ..Default::default()
+        };
+        let mut was = words(true, false, false);
+        let set = |um, texts| Heard::Set { um, texts };
+        for (now, want) in [
+            (words(true, false, false), vec![]),
+            (words(true, true, false), vec![set(true, true)]), // their yes
+            (words(true, false, false), vec![set(true, false)]),
+            (words(false, false, false), vec![set(false, false)]),
+            (words(false, false, true), vec![Heard::Rest]),
+            (words(false, false, true), vec![]),
+            (words(false, true, false), vec![set(false, true)]),
+        ] {
+            assert_eq!(orders(&mut was, &now), want, "{now:?}");
+        }
+    }
+
+    #[test]
+    fn the_key_closes_the_microphone_and_the_count_waits_for_the_end() {
+        assert_eq!(next(true, true, false), Next::Listen);
+        assert_eq!(next(true, false, true), Next::Wait);
+        assert_eq!(next(true, false, false), Next::End, "nothing was counted");
+        assert_eq!(next(false, true, true), Next::End, "the meeting is over");
+        assert_eq!(next(false, false, true), Next::End);
     }
 
     /// The Swift code links and measures; the microphone itself needs the owner's Mac.

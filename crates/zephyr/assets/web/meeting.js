@@ -482,7 +482,7 @@ window.ZephyrMeetings = (shell) => {
         meet.ready = false;
         draw();
       };
-      const usual = usualOf(d.kind);
+      const usual = usualOf(d);
       const same = (a) => a.length === d.aids.length && a.every((x) => d.aids.includes(x));
       const templates = [...F.TEMPLATES[d.kind], ...(usual ? [["usual", "My usual", usual]] : [])];
       const m = preview(d);
@@ -494,7 +494,8 @@ window.ZephyrMeetings = (shell) => {
       const hole = d.aids.includes("cards") && !test ? holeOf(d) : null;
       const out = test ? [] : meet.hud.leftOut();
       const use = async () => {
-        if (!real && !test) Object.assign(d, { play: "real", told: null }); // a practice, used for a call
+        // A practice, used for a call: the coach is off in it until the owner turns it on there.
+        if (!real && !test) Object.assign(d, { play: "real", told: null, aids: d.aids.filter((a) => !F.COACH.includes(a)) });
         if (F.toTell(d.kind, d.aids).length && !d.told) {
           return tellThem();
         }
@@ -526,7 +527,7 @@ window.ZephyrMeetings = (shell) => {
               test && !real ? btn("Start the practice", "start", () => start(), "pri") : meet.ready ? btn("Start the " + call + " now", "start", () => start(), "pri") : btn("Use these for the " + call, "use", use, "pri"),
               test && !real ? null : btn("Try these in practice", "practice", practise),
             ],
-            same(usual || []) ? null : btn("Keep these as my usual", "usual", () => { localStorage.setItem("zephyr-usual-" + d.kind, JSON.stringify(d.aids.filter((a) => !F.tell(d.kind).includes(a) || d.kind === "coding"))); toast("Kept on this device" + (F.toTell(d.kind, d.aids).length && !test ? ", without the AI ones: they are off at the start of every real call." : ".")); draw(); }, "lnk"),
+            same(usual || []) ? null : btn("Keep these as my usual", "usual", () => { localStorage.setItem("zephyr-usual-" + d.kind, JSON.stringify(d.aids.filter((a) => d.kind === "coding" || !(F.tell(d.kind).includes(a) || F.COACH.includes(a))))); const left = test ? [] : [F.toTell(d.kind, d.aids).length ? "the AI ones" : "", d.aids.some((a) => F.COACH.includes(a)) ? "the coach" : ""].filter(Boolean); toast("Kept on this device" + (left.length ? ", without " + left.join(" and ") + ": off at the start of every real call." : ".")); draw(); }, "lnk"),
             h("p", { class: "kn" }, h("b", {}, "⌥⇧H"), d.aids.includes("left") ? " hides all but the time." : " hides it all.", " They see it if you share your screen."))),
         foot([btn("Back", "back", () => leave("lines", true))], [btn("Save for later", "later", () => leave("home", true)), btn("Try the keys", "try", () => leave("try", true))]));
     },
@@ -782,10 +783,13 @@ window.ZephyrMeetings = (shell) => {
 
   const flip = (on, k, label, set) => h("button", { type: "button", class: "sw", role: "switch", "aria-checked": String(on), k, onclick: () => set(!on) }, h("span", {}, label), h("i", {}));
 
-  function usualOf(kind) {
+  // The owner's own set. It never turns the coach on in a real call; in a practice it is on anyway.
+  function usualOf({ kind, play }) {
     try {
       const got = JSON.parse(localStorage.getItem("zephyr-usual-" + kind));
-      return Array.isArray(got) ? got.filter((a) => F.all(kind).some(([id]) => id === a)) : null;
+      if (!Array.isArray(got)) return null;
+      const own = got.filter((a) => F.all(kind).some(([id]) => id === a) && !F.COACH.includes(a));
+      return kind === "interview" && play === "practice" ? own.concat(F.COACH) : own;
     } catch (_) {
       return null;
     }

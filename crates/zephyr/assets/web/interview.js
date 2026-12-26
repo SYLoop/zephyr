@@ -316,23 +316,42 @@ window.ZephyrInterview = (host) => {
   const NOTE = 3; // seconds in sight
   const REST = 20; // and between two of them
   const CALL = 3; // the most in a real call, and one an answer
-  const coached = (m) => F.COACH.some((a) => on(m, a));
+  const coached = (m) => [...F.COACH, "content"].some((a) => on(m, a)); // what listens or looks
+
+  // These two last: one that may not be shown yet waits until it may, for as long as it is still so.
+  const LAST = ["nothing", "face"];
+  const due = (m) => (ui.due && ui.due.id === m.id ? ui.due : (ui.due = { id: m.id }));
+  const gone = (m, what) => { delete due(m)[what]; };
+
+  function note(m, what) {
+    if (LAST.includes(what)) due(m)[what] = true;
+    else gone(m, "nothing"); // a word was heard
+    noted(m, what);
+  }
+  const waiting = (m) => LAST.some((what) => due(m)[what] && noted(m, what)); // one at a time
 
   // What the app noticed. It is shown only where it is in nobody's way: never with a hint or while
   // the owner looks for a story, and not after they turned the notes off.
-  function note(m, what) {
+  function noted(m, what) {
     const [aid, text] = NOTES[what] || [];
     const at = ui.at;
+    const deaf = what === "nothing";
     if (!aid || !on(m, aid) || at.mute || ui.hidden || ui.notice || ui.ending || gated(m)) return;
     if (["found", "none", "type"].includes(at.view) || (at.view === "blank" && ui.say && ui.say.ai)) return;
-    const last = at.notes[at.notes.length - 1];
-    if (last && now() - last.at < REST) return;
-    // Not being heard matters whichever answer it is; an "um" can wait for the next.
-    if (m.play === "real" && (at.notes.length >= CALL || (aid !== "loud" && last && last.turn === at.turn))) return;
-    at.notes = at.notes.concat({ at: now(), turn: at.turn }).slice(-CALL);
+    // Not being heard waits for no rest and counts as none of them, as nothing else said now is of
+    // use; it is said once a call, since some microphones send nothing between words.
+    if (deaf ? at.deaf || (ui.coach && now() < ui.coach.until) : at.notes.length && now() - at.notes[at.notes.length - 1].at < REST) return;
+    // Too quiet matters whichever answer it is; an "um" can wait for the next.
+    const counted = at.notes.filter((n) => !n.deaf);
+    const last = counted[counted.length - 1];
+    if (m.play === "real" && !deaf && (counted.length >= CALL || (aid !== "loud" && last && last.turn === at.turn))) return;
+    at.notes = at.notes.concat({ at: now(), turn: at.turn, deaf }).slice(-CALL - 1);
+    if (deaf) at.deaf = true;
+    gone(m, what);
     ui.coach = { text, kind: { um: "filler", face: "face" }[what] || "quiet", until: now() + NOTE };
     setTimeout(host.render, NOTE * 1000 + 50);
     keep();
+    return true;
   }
 
   // The owner has paused for the other side: what comes next is another answer.
@@ -345,21 +364,25 @@ window.ZephyrInterview = (host) => {
     if (!coached(m)) return;
     ui.at.mute = !ui.at.mute;
     ui.coach = null;
+    ui.due = null;
     say(ui.at.mute ? "Coach off" : "Coach on");
     keep();
   }
 
-  // What the app is to listen and look for, and the names it may hear.
+  // What the app is to listen and look for, and the names it may hear. The key closes the microphone
+  // and the camera (`rest`); what was counted before it stays.
   function wants(m) {
     const names = [m.person, ...items(m).filter((x) => x.story).map((x) => x.name)].flatMap((n) => clean(n).split(/[,·]/)).map((n) => n.trim()).filter((n) => n.length > 4);
     const words = on(m, "um") || on(m, "content");
-    return { um: on(m, "um"), words, texts: on(m, "content"), face: on(m, "face"), alone: m.play !== "real", names: words ? [...new Set(names)].slice(0, 20) : [] };
+    const rest = !!ui.at.mute;
+    return { um: on(m, "um"), words, texts: on(m, "content"), face: on(m, "face") && !rest, rest, alone: m.play !== "real", names: words ? [...new Set(names)].slice(0, 20) : [] };
   }
 
   const unasked = (m) => items(m).find((x) => x.mine && !ui.at.asked.includes(x.i));
 
   // What the clock says unasked, each once.
   function tick(m) {
+    waiting(m);
     if (!on(m, "notice") || !m.minutes) return;
     const rest = left(m);
     const once = (name, when, text) => {
@@ -688,6 +711,6 @@ window.ZephyrInterview = (host) => {
     return { pill, line, card: rows && rows.length ? { title: line ? "" : c.top, rows } : null };
   }
 
-  return { stem, note, turned, mute, wants, coached, on, items, leftOut, place, tap, back, help, fold, asked, take, choose, numbers, tick, waits, quiet, list, resume, go, band, cardOf, restOf, soon, drawBand, drawCard, drawRest, plain, unasked, canType: (m) => o.types && on(m, "cards"),
+  return { stem, note, gone, turned, mute, wants, coached, on, items, leftOut, place, tap, back, help, fold, asked, take, choose, numbers, tick, waits, quiet, list, resume, go, band, cardOf, restOf, soon, drawBand, drawCard, drawRest, plain, unasked, canType: (m) => o.types && on(m, "cards"),
     type: () => { const at = ui.at; if (at.view === "say") bank(); at.back = at.view === "say" ? "say" : ""; go("type"); ui.typed = ""; ui.field = true; } };
 };

@@ -802,11 +802,12 @@
     // What the desktop app hears, without a sound or a word: whether it listens, why not, and that
     // the owner has talked for two minutes without a break.
     const WHY = { speakers: "Mic off · it needs earphones", denied: "Mic off · allow it in System Settings", none: "Mic off · no microphone", camera: "Camera off · allow it in System Settings", model: "Filler words need their download" };
-    function voice({ on, why, long, note, turn, facts }) {
+    function voice({ on, why, long, note, gone, turn, facts }) {
       const m = ui.m;
       if (facts) return brought(facts);
       if (m && turn && isTalk(m)) talk.turned();
       if (m && note && isTalk(m)) talk.note(m, note);
+      if (m && isTalk(m) && (gone || on === false)) talk.gone(m, gone || "nothing");
       if (on !== undefined) ui.mic = !!on; // as the app says, so the label is on for as long as it listens
       if (m && why && WHY[why]) say(WHY[why]);
       if (m && m.mic && ui.mic && long) say("You've talked 2 min" + (isCode(m) ? "" : " · ask one back"));
@@ -816,6 +817,7 @@
     // The interview is over and its words are numbers now: the daemon keeps those, once.
     async function brought(facts, again = 3) {
       if (!ui.listened) return;
+      if (!ui.texts) delete facts.texts; // the switch was off at the end
       try {
         await rpc("zephyr.meeting_coach", Object.assign({ id: ui.listened }, facts));
       } catch (error) {
@@ -1219,7 +1221,8 @@
       const live = !!m;
       const coach = live ? talk.wants(m) : {};
       if (coach.words) ui.listened = m.id;
-      tell({ mic: live && (!!m.mic || !!coach.words || talk.on(m, "loud")), coach, live, numbers: live && !!card && !ui.ending && talk.numbers(m), type: ui.field && !!card, hidden: ui.hidden });
+      if (live) ui.texts = coach.texts;
+      tell({ mic: live && (!!m.mic || (!coach.rest && (coach.words || talk.on(m, "loud")))), coach, live, numbers: live && !!card && !ui.ending && talk.numbers(m), type: ui.field && !!card, hidden: ui.hidden });
       if (o.drawn) o.drawn(talk.plain(m, band, card, rest));
     }
 

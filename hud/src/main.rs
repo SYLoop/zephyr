@@ -127,6 +127,8 @@ struct Coach {
     words: bool,
     texts: bool,
     face: bool,
+    /// The owner turned the notes off with the key: nothing is heard or counted until they are back.
+    rest: bool,
     /// A practice: nobody else is heard, so no earphones are needed, and the camera is this app's.
     alone: bool,
     /// The company's and the stories' names, to be written right.
@@ -443,7 +445,8 @@ fn heard(app: &AppHandle, server: &Url, say: Say) {
     turn(say.numbers, &state.numbers, number_keys);
     turn(say.typing, &state.typing, type_into);
     turn(say.hidden, &state.hidden, |app, _| tell_hidden(app));
-    // What it is on for comes first: the thread that starts looks at it at once.
+    // What it is on for comes before the microphone, and whether a meeting is live before both: the
+    // threads read them the other way round (`voice.rs`).
     if let Some(coach) = &say.coach {
         *lock(&state.coach) = coach.clone();
     }

@@ -144,7 +144,8 @@ empty. *Bring my cards from …* starts from your last interview's.
 It hears only your voice, and looks only at whether your face is in the picture. On in a practice; off in a
 real call until you switch it on; never in a real coding test.
 
-**While you talk**, one or two words at the top of the band for three seconds, at most every 20 seconds:
+**While you talk**, one or two words at the top of the band for three seconds, at most every 20 seconds
+(*Not heard* does not wait for that):
 
 | Switch | Says | When |
 |---|---|---|
@@ -153,8 +154,11 @@ real call until you switch it on; never in a real coding test.
 | **Face out of frame** | *Out of frame* | no face in the picture for about six seconds |
 
 In a real call it speaks at most once an answer (one ends when you pause for four seconds) and three times a
-call; that you are not heard is said whichever answer it is. It never comes with a hint or while
-you look for a story, and Option+Shift+C turns it off. It does not say *slower* or *look up*: the studies for
+call; *Not heard* is none of the three, and is said once a call. It never comes with a hint or while
+you look for a story; *Not heard* and *Out of frame* then wait, and come as soon as they may if they are
+still so. Option+Shift+C turns it off: the microphone and the camera close within a second (the microphone
+stays only for the two-minute notice, if that is on), and what was counted before waits for the end. It is off
+at the start of every real call, with **My usual** and with a practice you use for a call too. It does not say *slower* or *look up*: the studies for
 those are weak.
 
 **After it**, in the Zephyr window: three facts, one good moment and one thing to practise. About how many
@@ -168,6 +172,9 @@ quotes. The words are read on your Mac. Only with **AI checks my answer** on, an
 yes, the text of your answers goes once, after the end, to the server and on to Claude Haiku, which says how
 many had a result and what was left out most; the text is stored in neither the server's files nor its log
 (Anthropic may hold what is sent to its API for up to 30 days).
+
+The switch may be turned during the call: what you say while it is off never leaves the Mac, turning it off drops
+what was kept so far, and after their yes in the call it is what you say from then on.
 
 **The model** that reads words on the Mac is NVIDIA's Parakeet TDT v3, run by
 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx). It is not in the app: the setup screen offers it, 672 MB,

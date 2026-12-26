@@ -77,6 +77,17 @@ impl Session {
         }
     }
 
+    /// Whether the text is kept from here on. Turned off, what was kept goes at once.
+    pub fn keep(&mut self, texts: bool) {
+        self.texts = texts;
+        if !texts {
+            self.facts.texts.clear();
+            if let Some(turn) = self.turn.as_mut() {
+                turn.text.clear();
+            }
+        }
+    }
+
     /// A stretch of speech that is over.
     pub fn said(&mut self, from: f32, to: f32, text: &str) {
         let (words, fillers) = count(text);
@@ -103,7 +114,8 @@ impl Session {
         }
     }
 
-    fn close(&mut self) {
+    /// What comes next is another answer.
+    pub fn close(&mut self) {
         let Some(turn) = self.turn.take() else { return };
         let long = turn.to - turn.from;
         if long < ANSWER {
@@ -113,7 +125,7 @@ impl Session {
         self.facts.lengths.push(long);
         self.facts.longest = self.facts.longest.max(long);
         let kept: usize = self.facts.texts.iter().map(String::len).sum();
-        if self.texts && kept + turn.text.len() <= TEXT_MAX {
+        if self.texts && !turn.text.is_empty() && kept + turn.text.len() <= TEXT_MAX {
             self.facts.texts.push(turn.text.trim().to_string());
         }
     }
@@ -463,12 +475,16 @@ pub struct Ear;
 #[cfg(not(any(target_os = "macos", feature = "listen")))]
 impl Ear {
     pub fn new(_: &Path, _: Model, _: bool, texts: bool, names: Vec<String>) -> Option<Self> {
-        Session::new(texts, names).done(); // what the Mac's would do with them
+        let mut session = Session::new(texts, names); // what the Mac's would do with them
+        session.keep(texts);
+        session.done();
         None
     }
     pub fn hear(&mut self, _: &[f32]) -> usize {
         0
     }
+    pub fn set(&mut self, _: bool, _: bool) {}
+    pub fn rest(&mut self) {}
     pub fn done(self) -> Facts {
         Facts::default()
     }
@@ -592,6 +608,32 @@ mod engine {
             ums
         }
 
+        /// The switches were turned: what was said before is read by what was on then.
+        pub fn set(&mut self, live: bool, texts: bool) {
+            self.live = live;
+            if texts != self.session.texts {
+                self.cut();
+                self.session.keep(texts);
+            }
+        }
+
+        /// It stops listening for a while: what comes after is another answer.
+        pub fn rest(&mut self) {
+            self.cut();
+            self.session.close();
+        }
+
+        /// Ends the speech that is on here, and lets go of its sound.
+        fn cut(&mut self) {
+            self.voice.flush();
+            self.finish();
+            self.from += self.open.len();
+            self.open.clear();
+            self.read_at = 0;
+            self.speaking = false;
+            self.ums = Ums::default();
+        }
+
         /// Reads what Silero has closed; how many "um"s in it were not said yet.
         fn finish(&mut self) -> usize {
             let mut ums = 0;
@@ -674,6 +716,29 @@ mod tests {
         let f = s.done();
         assert_eq!(f.answers, 40);
         assert!(f.texts.iter().map(String::len).sum::<usize>() <= TEXT_MAX);
+    }
+
+    /// **AI checks my answer** turned in the call: only what is said while it is on is there after it.
+    #[test]
+    fn nothing_said_while_the_switch_is_off_is_kept() {
+        let long = |s: &mut Session, from: f32, text: &str| s.said(from, from + 9.0, text);
+        let mut s = Session::new(true, vec![]);
+        long(&mut s, 0.0, "said while on");
+        long(&mut s, 20.0, "and the start of another");
+        s.keep(false);
+        long(&mut s, 30.0, "said while off");
+        let off = s.done();
+        assert_eq!((off.texts.len(), off.answers), (0, 2), "{off:?}");
+        // Their yes comes in the call.
+        let mut s = Session::new(false, vec![]);
+        long(&mut s, 0.0, "said before their yes");
+        s.keep(true);
+        long(&mut s, 20.0, "said after it");
+        let on = s.done();
+        assert_eq!(
+            (on.texts, on.answers),
+            (vec!["said after it".to_string()], 2)
+        );
     }
 
     #[test]
@@ -811,13 +876,21 @@ mod tests {
                     if talk.over {
                         println!("{}", json!({"t": now, "turn": true}));
                     }
+                    let was = loud.said;
                     if let Some(note) = loud.hear(level, secs) {
                         println!("{}", json!({"t": now, "note": note}));
                     }
+                    if was && !loud.said {
+                        println!("{}", json!({"t": now, "gone": "nothing"}));
+                    }
                 }
                 while looked <= now {
+                    let was = frame.said;
                     if frame.see(i32::from(!away(looked))) {
                         println!("{}", json!({"t": looked, "note": "face"}));
+                    }
+                    if was && !frame.said {
+                        println!("{}", json!({"t": looked, "gone": "face"}));
                     }
                     looked += 2.0;
                 }
@@ -831,6 +904,29 @@ mod tests {
                 }
             }
             let facts = ear.done();
+            // The switches turned half way: only what comes after their yes is there, and nothing once
+            // it is off; a rest makes two answers of one.
+            if name == "clean" {
+                let half = all.len() / 2;
+                let run = |first: bool, then: bool| {
+                    let mut ear =
+                        Ear::new(Path::new(&env("ZEPHYR_SPEECH")), model, true, first, vec![])
+                            .unwrap();
+                    (all[..half].chunks(step)).for_each(|s| drop(ear.hear(s)));
+                    ear.set(true, then);
+                    ear.rest();
+                    (all[half..].chunks(step)).for_each(|s| drop(ear.hear(s)));
+                    ear.done()
+                };
+                let (yes, no) = (run(false, true), run(true, false));
+                let part = yes.texts.join(" ").len();
+                let whole = facts.texts.join(" ").len();
+                assert!(
+                    part > 0 && part * 4 < whole * 3,
+                    "{part} of {whole}: {yes:?}"
+                );
+                assert!(no.texts.is_empty() && no.words > facts.words / 2, "{no:?}");
+            }
             let long = all.len() as f32 / RATE as f32;
             let check = json!({"lengths": facts.lengths, "pause": facts.pause, "seconds": long});
             println!("{}", json!({"facts": facts, "check": check}));

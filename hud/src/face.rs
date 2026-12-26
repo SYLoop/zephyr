@@ -17,7 +17,8 @@ const OUT: u32 = 3;
 #[derive(Default)]
 pub struct Frame {
     gone: u32,
-    said: bool,
+    /// It was said, and is still so.
+    pub said: bool,
 }
 
 impl Frame {
@@ -131,13 +132,20 @@ fn look(app: &AppHandle, wanted: &dyn Fn() -> bool, alone: bool) {
     *lock(&SEEN) = Some(to);
     let mut frame = Frame::default();
     if platform::start() {
+        // Half a second at a time, so that the camera is off as soon as the switch is.
+        let mut still = 0;
         while wanted() && (alone || platform::shared()) {
-            match from.recv_timeout(Duration::from_secs(5)) {
+            match from.recv_timeout(Duration::from_millis(500)) {
                 Ok(faces) => {
+                    still = 0;
+                    let was = frame.said;
                     if frame.see(faces) {
                         send(app, HUD, "zephyr:voice", &json!({"note": "face"}));
+                    } else if was && !frame.said {
+                        send(app, HUD, "zephyr:voice", &json!({"gone": "face"}));
                     }
                 }
+                Err(RecvTimeoutError::Timeout) if still < 10 => still += 1,
                 // The camera went away: another try after a moment.
                 Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => break,
             }
@@ -145,6 +153,9 @@ fn look(app: &AppHandle, wanted: &dyn Fn() -> bool, alone: bool) {
     }
     platform::stop();
     *lock(&SEEN) = None;
+    if frame.said {
+        send(app, HUD, "zephyr:voice", &json!({"gone": "face"}));
+    }
 }
 
 #[cfg(test)]
@@ -157,6 +168,8 @@ mod tests {
         let said = |f: &mut Frame, all: &[i32]| all.iter().filter(|&&n| f.see(n)).count();
         assert_eq!(said(&mut f, &[1, 1, 0, 0, 1, 0, 0]), 0, "a glance away");
         assert_eq!(said(&mut f, &[0, 0, 0, 0]), 1);
+        assert!(f.said, "for as long as it is so");
+        assert!(!f.see(1) && !f.said, "and it ends");
         assert_eq!(said(&mut f, &[1, 0, -1, 0]), 0, "a picture not looked at");
         assert_eq!(said(&mut f, &[0]), 1);
         // Two people at one Mac are not counted.

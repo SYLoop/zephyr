@@ -76,7 +76,7 @@ async function play(browser, scene) {
     lines.push(Object.assign({ t: Math.round(now * 100) / 100, live: true, practice: !real, on: real && on }, seen));
   };
   await write();
-  const events = scene.notes.map((n) => [n.t, "note", n.turn ? { turn: true } : { note: n.note }]).concat(hints.split(",").filter(Boolean).flatMap((t) => [[+t, "help"], [+t + 5, "space"]])).sort((a, b) => a[0] - b[0]);
+  const events = scene.notes.map((n) => [n.t, "note", n.turn ? { turn: true } : n.gone ? { gone: n.gone } : { note: n.note }]).concat(hints.split(",").filter(Boolean).flatMap((t) => [[+t, "help"], [+t + 5, "space"]])).sort((a, b) => a[0] - b[0]);
   const to = async (t) => {
     while (now < t) {
       const some = Math.min(0.5, t - now);
