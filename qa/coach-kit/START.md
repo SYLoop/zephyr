@@ -12,7 +12,7 @@ in `.work/`; `results/` holds numbers only. If a line starts with STOP, stop and
 
 ```sh
 mkdir -p ~/zephyr-coach-kit && cd ~/zephyr-coach-kit
-curl -fsSL https://codeload.github.com/SYLoop/zephyr/tar.gz/@COMMIT@ | tar -xz --strip-components 3 '*/qa/coach-kit/*'
+curl -fsSL https://codeload.github.com/SYLoop/zephyr/tar.gz/c1b06e15b0ad01b4d2d3e9e620348a48f9894fc4 | tar -xz --strip-components 3 '*/qa/coach-kit/*'
 ```
 
 | | Run | Who | About |
@@ -20,7 +20,7 @@ curl -fsSL https://codeload.github.com/SYLoop/zephyr/tar.gz/@COMMIT@ | tar -xz -
 | 1 | `./kit.sh setup` | alone | 5 min, 2.6 GB to download |
 | 2 | `./kit.sh read` | **the owner** reads 20 sentences and answers 5 questions in Chrome, with the earphones used for calls | 12 min |
 | 3 | `./kit.sh speed` | alone, no other heavy work | 3 min |
-| 4 | `./kit.sh score` | alone | 10 min |
+| 4 | `./kit.sh score` | alone | 12 min |
 | 5 | `./kit.sh check` | **the owner** listens to the places where the models differ and picks what was said | 5 min |
 | 6 | `./kit.sh meet` | a Meet call is open (below); then runs alone | 22 min |
 | 7 | `./kit.sh camera` | **the owner** presses Allow, the call is still open; keep the kit's Chrome window in front | 2 min |
@@ -39,6 +39,6 @@ After step 7 ask: "휴대폰에 보이는 내 화면이 멈추거나 크기가 �
 - Step 7 says "no permission": the owner opens System Settings, Privacy & Security, Camera, turns Terminal on, and you run it once more.
 - 8 GB of memory: close other apps before steps 3 to 6.
 
-**Clean-up.** Step 9 removes `.work/` with the recordings, texts, models and Python. The numbers stay in `results/`. the owner can take the
+**Clean-up.** Step 9 removes `.work/` with the recordings, texts, models and Python. The numbers stay in `results/`. The owner can take the
 permissions back in System Settings, Privacy & Security, Camera (Terminal), and in Chrome's settings for `127.0.0.1`.
 Then `~/zephyr-coach-kit` can go to the Trash.

@@ -12,9 +12,10 @@ Without these four things only the pages can be tested in the cloud, and everyth
 
 Measured while making the kit (GitHub's virtual M1 on macOS 27 and a Linux server, made-up voices; not the owner's Mac):
 
-- **Keep the recogniser behind one function; do not settle on the processor yet.** One reading of the last 8 s with sherpa-onnx 2.0.4 took 0.4 to 0.7 s on
-  that M1 (nine of ten under 0.65 to 0.8), too slow for a reading every 0.5 s (the marks are 0.4 s and 40 % busy). The same model through Core ML
-  (`qa/coach-kit/ane.py`, FluidInference's v3) took 0.31 s (nine of ten under 0.36) with 0.09 GB. Which one the app uses is decided from the owner's Mac.
+- **Keep the recogniser behind one function; do not settle on the processor yet.** One reading of the last 8 s with sherpa-onnx 2.0.4 took 0.4 to 0.75 s on
+  that M1 (nine of ten under 0.65 to 0.9), too slow for a reading every 0.5 s (the marks are 0.4 s and 40 % busy). The same model through Core ML
+  (`qa/coach-kit/ane.py`, FluidInference's v3) took 0.3 to 0.55 s there with 0.09 GB; a virtual Mac may not use the Neural Engine at all, so the
+  owner's Mac should be faster. Which one the app uses is decided from the owner's Mac.
 - **Memory:** weights beside the graph and prepacking off: 0.4 GB instead of 1.8 GB.
 - **One "um" is one cue.** The same filler comes back in each reading and its place moves by up to 0.5 s. Compare where it *starts*, with 0.6 s of room.
 - **When to show it: one constant, set later.** Shown at the first reading, a cue came for nothing in 3 of 15 test scenes; shown once it is sure (a second
