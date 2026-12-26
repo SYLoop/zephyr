@@ -8,21 +8,21 @@ Hugging Face, each checked against a fixed sum). It installs nothing elsewhere, 
 Two permissions come up: Chrome's microphone and camera for `127.0.0.1`, and the camera for Terminal. Recordings and texts stay
 in `.work/`; `results/` holds numbers only. If a line starts with STOP, stop and report it; do not work around it.
 
-**Not ready to run yet (Dec 26):** the commit, RUN and SUM below are filled in once the coach's build that goes to the Mac is final. Stop here while they are not.
+This is for the coach's build 0a8b21f. If another build goes to the Mac: `COACH` in `.github/workflows/coach-kit.yml`, then a new commit, run and sum here.
 
 **Get it** (the commit is fixed, so it is the version that was tried):
 
 ```sh
 mkdir -p ~/zephyr-coach-kit && cd ~/zephyr-coach-kit
-curl -fsSL https://codeload.github.com/SYLoop/zephyr/tar.gz/COMMIT | tar -xz --strip-components 3 '*/qa/coach-kit/*'
+curl -fsSL https://codeload.github.com/SYLoop/zephyr/tar.gz/6f304d09f3d1a46ab8067696e967150e501da37a | tar -xz --strip-components 3 '*/qa/coach-kit/*'
 ```
 
 Then the app's own listening, `listen`: the coach's code of the build to be installed, made into a program that hears sound files
-(`app.py` says how it differs). It is the artifact `coach-listen` of GitHub Actions run RUN; put it into `.work/app/` and check it:
+(`app.py` says how it differs). It is the artifact `coach-listen` of GitHub Actions run 51898460393; put it into `.work/app/` and check it:
 
 ```sh
-gh run download RUN -R SYLoop/zephyr -n coach-listen -D .work/app   # without gh here: another session copies the file, as for the app
-cd .work/app && echo "SUM  listen" | shasum -a 256 -c && chmod +x listen && cat commit && cd ../..
+gh run download 51898460393 -R SYLoop/zephyr -n coach-listen -D .work/app   # without gh here: another session copies the file, as for the app
+cd .work/app && echo "34553ca5c0420a39f34f8f54643e439100df5477a34880ec19f6ed7de04ee895  listen" | shasum -a 256 -c && chmod +x listen && cat commit && cd ../..
 ```
 
 `commit` must be the commit of the app that is to be installed. If it is another one, stop: the figures would describe another app.

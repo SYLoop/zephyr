@@ -2,7 +2,7 @@
 
 Written Dec 25, 2026, 22:15 UTC, before any of the coach was seen (last touched 22:55 UTC, its branch not opened). Later changes are listed at the end with their reason.
 Test only: nothing in the app is changed. Cloud first, with made-up voices (`sounds/`, 12 scenes, what is true in each in
-`sounds/truth.json`, made by `make.py`). `verify.py` judges; `verify.py self` proves that it finds the planted faults (68 cases) and passes clean runs.
+`sounds/truth.json`, made by `make.py`). `verify.py` judges; `verify.py self` proves that it finds the planted faults (70 cases) and passes clean runs.
 
 **Two kinds of rule.** A to E come from what the owner decided: one break and the build is not ready. R rules are numbers of the research
 report that the owner has not decided: a miss is reported, it does not stop anything.
@@ -65,4 +65,4 @@ R5 three grades for each item. R6 one thing to practise.
 Whether cues help: one run in practice with cues, one without, is the owner's own judgement. Made-up voices speak more clearly than people. No face is tried in the cloud.
 
 ## Changes
-- none yet
+- Dec 26, after the first round: `verify.py` also asks that a face gone for 20 s or more is said within 30 s (the build's swallowed cue showed that this was missing), and no longer counts a filler as missed when any cue came less than the build's own gap before it. No mark was moved.

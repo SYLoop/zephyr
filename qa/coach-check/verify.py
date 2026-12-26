@@ -38,10 +38,12 @@ def judge(run, T, gap=0.0):
     due, got, last = 0, 0, -1e9
     for _, _, e, *heard in T["fillers"]:
         if not may(e) or heard == [False]: continue  # the recogniser itself does not write this one down: not the build's fault
-        near = [a for k, _, a, _ in C if k == "filler" and 0 <= a - e <= M["late"]]; busy = any(s["hint"] for s in run if e <= s["t"] <= e + M["late"]) or at(e)["hint"] or any(a <= e + .3 < b for _, _, a, b in C if a < e) or e - last < gap
+        near = [a for k, _, a, _ in C if k == "filler" and 0 <= a - e <= M["late"]]; busy = any(s["hint"] for s in run if e <= s["t"] <= e + M["late"]) or at(e)["hint"] or any(a <= e + .3 < b for _, _, a, b in C if a < e) or e - last < gap or any(0 < e + M["late"] - a < gap for _, _, a, _ in C if a <= e)
         if near: got += 1; due += 1; last = near[0]
         elif not busy: due += 1
     if due: say("A1 fillers are not missed", [] if got >= M["minimum"] * due or due < 5 else f"{got} of {due}", f"{got} of {due}")  # few in one scene: only all scenes together count
+    for a, b in T.get("away", []):
+        if may(a) and may(b) and b - a >= 20: say("A1 a face that is gone is said", [] if any(k == "face" and a + 2 <= t <= a + 30 for k, _, t, _ in C) else f"nothing by {a + 30:.0f} s")
     for n in ("quiet", "dead"):
         for a, b in T[n]:
             if may(a) and may(b): say(f"A1 {n} is said", [] if any(k == "quiet" and a + M["quiet_from"] <= t <= a + M["quiet_to"] for k, _, t, _ in C) else f"nothing by {a + M['quiet_to']:.0f} s")
@@ -119,6 +121,7 @@ def self_check(truth):
     e = F["fillers"][0][2]
     for k in truth: case(f"clean {k}", ideal(truth[k]), truth[k], None)
     for k in ("fillers", "quiet"): case(f"real, never on, {k}", ideal(truth[k], True), truth[k], None); case(f"real, on at 20, off at 50, {k}", ideal(truth[k], True, 20, 50), truth[k], None)
+    W = dict(C, away=[[10, 45]]); case("a face gone is not said", ideal(W), W, "A1 a face"); case("a face gone is said", put(ideal(W), 16, 19, cues=["Out of frame"]), W, None)
     case("late cue", ideal(F, delay=2.6), F, "A1 every"); case("cue in a clean talk", put(ideal(C), 9, 12, cues=["Um"]), C, "A1 every"); case("silence taken for a dead microphone", put(ideal(Q), Q["answers"][0][1] + 9, Q["answers"][0][1] + 12, cues=["Can’t hear you"]), Q, "A1 every")
     case("no cue at all", [dict(s, cues=[]) for s in ideal(F)], F, "A1 fillers"); case("quiet is not said", [dict(s, cues=[]) for s in ideal(Q)], Q, "A1 quiet"); case("dead microphone is not said", [dict(s, cues=[] if s["t"] > Q["dead"][0][0] else s["cues"]) for s in ideal(Q)], Q, "A1 dead")
     case("two cues", put(ideal(F), e + 1.2, e + 2, cues=["Um", "Can’t hear you"]), F, "A2"); case("with a hint", put(ideal(F), e + 1.1, e + 2, hint=True), F, "A3"); case("big text changes with it", [dict(s, main="x") if s["t"] >= e + 1 else s for s in ideal(F)], F, "A4"); case("a beep", put(ideal(F), e + 1, e + 1.2, sound=True), F, "A5")
