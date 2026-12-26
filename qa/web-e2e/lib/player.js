@@ -183,8 +183,19 @@ async function playScenario(page, s, opts = {}) {
   };
 
   const errors = () => page.errors.splice(0).forEach((e) => failures.push(`${s.id} ${at}: ${e}`));
+  // Minutes played in a second read the meeting more often than the server allows in a minute, so it
+  // closes the socket now and then: the owner's next press comes once the page is connected again.
+  const linked = async () => {
+    for (let i = 0; i < 40; i++) {
+      await page.waitForTimeout(100);
+      if (await page.locator("#offline").isHidden()) return;
+      await page.clock.runFor(1000);
+    }
+    await fail("the page did not connect again");
+  };
   let clock = 0;
   const to = async (t) => {
+    const jump = t > clock;
     // In steps of a minute, with the break reminders looked at on the way: a white line, 20 seconds.
     while (clock < t) {
       const next = Math.min(t, (Math.floor(clock / 60) + 1) * 60);
@@ -198,6 +209,7 @@ async function playScenario(page, s, opts = {}) {
         if (v.live && due !== /break\?/.test(v.clock)) await fail(`${due ? "no" : "a"} break reminder at ${Math.floor(clock / 60)} min: "${v.clock}"`);
       }
     }
+    if (jump) await linked();
   };
 
   try {
@@ -231,9 +243,14 @@ async function playScenario(page, s, opts = {}) {
           await click(page, "help");
           await page.waitForTimeout(150);
           let v = await look(page);
+          const rung = new RegExp(`int ${x.rung} of \\d`);
+          for (let i = 0; x.rung && !rung.test(v.ai) && i < 20; i++) { // the server's answer, on a busy machine
+            await page.waitForTimeout(100);
+            v = await look(page);
+          }
           await rules(v);
           seen.push(v.said);
-          if (x.rung) ok = new RegExp(`int ${x.rung} of \\d`).test(v.ai);
+          if (x.rung) ok = rung.test(v.ai);
           else if (x.calm) ok = !!v.said && (s.kind === "coding" || /^Say this|^To end|Let me|Could you|hint/i.test(v.said));
           else {
             const want = x.card ? wordsOf(s, cards.get(x.card)) : x.own_notes ? own : [x.text];
