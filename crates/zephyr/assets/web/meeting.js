@@ -33,6 +33,7 @@ window.ZephyrMeetings = (shell) => {
     sending: null,
     made: "", // the thank-you as last written here: rewritten only while it is untouched
     telling: false, // the setup asks what the other side said
+    speech: null, // {state, percent, mb}: the desktop app's speech model, for the coach
     unseen: false, // the desktop app says the HUD is hidden
     ready: false, // the setup is saved for the call
     ask: null, // a small question asked in place: "delete" | "end"
@@ -481,7 +482,7 @@ window.ZephyrMeetings = (shell) => {
         meet.ready = false;
         draw();
       };
-      const usual = usualOf(d.kind);
+      const usual = usualOf(d);
       const same = (a) => a.length === d.aids.length && a.every((x) => d.aids.includes(x));
       const templates = [...F.TEMPLATES[d.kind], ...(usual ? [["usual", "My usual", usual]] : [])];
       const m = preview(d);
@@ -493,7 +494,8 @@ window.ZephyrMeetings = (shell) => {
       const hole = d.aids.includes("cards") && !test ? holeOf(d) : null;
       const out = test ? [] : meet.hud.leftOut();
       const use = async () => {
-        if (!real && !test) Object.assign(d, { play: "real", told: null }); // a practice, used for a call
+        // A practice, used for a call: the coach is off in it until the owner turns it on there.
+        if (!real && !test) Object.assign(d, { play: "real", told: null, aids: d.aids.filter((a) => !F.COACH.includes(a)) });
         if (F.toTell(d.kind, d.aids).length && !d.told) {
           return tellThem();
         }
@@ -525,7 +527,7 @@ window.ZephyrMeetings = (shell) => {
               test && !real ? btn("Start the practice", "start", () => start(), "pri") : meet.ready ? btn("Start the " + call + " now", "start", () => start(), "pri") : btn("Use these for the " + call, "use", use, "pri"),
               test && !real ? null : btn("Try these in practice", "practice", practise),
             ],
-            same(usual || []) ? null : btn("Keep these as my usual", "usual", () => { localStorage.setItem("zephyr-usual-" + d.kind, JSON.stringify(d.aids.filter((a) => !F.tell(d.kind).includes(a) || d.kind === "coding"))); toast("Kept on this device" + (F.toTell(d.kind, d.aids).length && !test ? ", without the AI ones: they are off at the start of every real call." : ".")); draw(); }, "lnk"),
+            same(usual || []) ? null : btn("Keep these as my usual", "usual", () => { localStorage.setItem("zephyr-usual-" + d.kind, JSON.stringify(d.aids.filter((a) => d.kind === "coding" || !(F.tell(d.kind).includes(a) || F.COACH.includes(a))))); const left = test ? [] : [F.toTell(d.kind, d.aids).length ? "the AI ones" : "", d.aids.some((a) => F.COACH.includes(a)) ? "the coach" : ""].filter(Boolean); toast("Kept on this device" + (left.length ? ", without " + left.join(" and ") + ": off at the start of every real call." : ".")); draw(); }, "lnk"),
             h("p", { class: "kn" }, h("b", {}, "⌥⇧H"), d.aids.includes("left") ? " hides all but the time." : " hides it all.", " They see it if you share your screen."))),
         foot([btn("Back", "back", () => leave("lines", true))], [btn("Save for later", "later", () => leave("home", true)), btn("Try the keys", "try", () => leave("try", true))]));
     },
@@ -636,6 +638,7 @@ window.ZephyrMeetings = (shell) => {
       return page(h("h1", {}, "Done. One line, then stop."),
         h("div", { class: "box" }, field("One thing to try next time", next.text, (v) => { next.text = v; soon(); }, { ph: iv ? "e.g. Tell the outage story in half the time" : "e.g. Test the empty input first", k: "next-one", max: 500 }),
           chips.length ? h("div", { class: "row" }, chips.map(([label, text], i) => btn(label, "again-" + i, () => { next.text = text; soon(); draw(); }, null, { "aria-pressed": String(next.text === text) }))) : null),
+        iv ? coach(m) : null,
         h("div", { class: "list" }, facts.map(([k, v]) => h("div", { class: "item fact" }, h("div", { class: "sub" }, k), h("b", {}, v)))),
         notesOf(m, w), saved(),
         foot([btn("Finish later", "later", () => later(false))], [btn("Save", "save", () => later(true), "go")]));
@@ -780,10 +783,13 @@ window.ZephyrMeetings = (shell) => {
 
   const flip = (on, k, label, set) => h("button", { type: "button", class: "sw", role: "switch", "aria-checked": String(on), k, onclick: () => set(!on) }, h("span", {}, label), h("i", {}));
 
-  function usualOf(kind) {
+  // The owner's own set. It never turns the coach on in a real call; in a practice it is on anyway.
+  function usualOf({ kind, play }) {
     try {
       const got = JSON.parse(localStorage.getItem("zephyr-usual-" + kind));
-      return Array.isArray(got) ? got.filter((a) => F.all(kind).some(([id]) => id === a)) : null;
+      if (!Array.isArray(got)) return null;
+      const own = got.filter((a) => F.all(kind).some(([id]) => id === a) && !F.COACH.includes(a));
+      return kind === "interview" && play === "practice" ? own.concat(F.COACH) : own;
     } catch (_) {
       return null;
     }
@@ -802,14 +808,31 @@ window.ZephyrMeetings = (shell) => {
         h("h2", {}, own ? (d.kind === "coding" ? "In a real test, ask first" : "In a real call, tell them first") : name, tell && real ? h("em", {}, state) : null),
         all.map(([aid, label]) => flip(d.aids.includes(aid), "sw-" + aid, label, (on) => change(d.aids.filter((a) => a !== aid).concat(on ? [aid] : [])))),
         id === "time" && micOffered(d) ? [flip(!!d.mic, "sw-mic", "Tell me when I talk for 2 minutes", act.mic), h("p", {}, "It listens to how loud I am, only with earphones. No sound or words are kept.")] : null,
+        id === "coach" ? [h("p", {}, "On in practice. Off in a real call until I switch it on. It hears only my voice and checks that my face is in the picture. No sound, picture or words are kept, only the numbers after it."), model(d)] : null,
         tell && real && n && act.ask ? btn("What to say", "ask", act.ask, "lnk") : null,
         tell && real && n && act.told && d.told !== "yes" ? h("div", { class: "bt" }, btn("They said yes", "told-yes", () => act.told("yes")), d.told === "ask" ? null : btn("Show me what to say", "told-ask", () => act.told("ask"))) : null);
     };
     const mic = d.kind === "coding" && micOffered(d) ? h("section", { "aria-label": "Microphone" }, flip(!!d.mic, "sw-mic", "Tell me when I talk for 2 minutes", act.mic)) : null;
-    const [a, b, c] = F.GROUPS[d.kind];
+    const [a, b, c, t] = F.GROUPS[d.kind];
     const later = act.ask ? h("p", { class: "later" }, "Not built yet: " + F.LATER[d.kind].join(", ") + ".") : null;
-    return b ? [h("div", { class: "g" }, group(a), group(b)), h("div", { class: "g" }, group(c), later)] : [h("div", { class: "g" }, group(a), mic, later)];
+    return b ? [h("div", { class: "g" }, group(a), group(b)), h("div", { class: "g" }, group(c), group(t), later)] : [h("div", { class: "g" }, group(a), mic, later)];
   }
+
+  // The words are read on the Mac itself, by a model that comes only when the owner wants it.
+  function model(d) {
+    const s = meet.speech;
+    if (!s || s.state === "ready" || !["um", "content"].some((a) => d.aids.includes(a))) return null;
+    if (s.state === "loading") return h("p", { role: "status", class: "model" }, "Downloading what hears the words: " + s.percent + "%");
+    return h("div", { class: "model" }, h("p", {}, (s.state === "failed" ? "It did not come. " : "") + "To hear words, this Mac needs a model: " + s.mb + " MB, once. Nothing you say leaves the Mac for it."), btn(s.state === "failed" ? "Try again" : "Download it", "model", () => window.zephyrHud.tell({ speech: "get" }), "lnk"));
+  }
+  window.addEventListener("zephyr:speech", (event) => {
+    const was = JSON.stringify(meet.speech);
+    meet.speech = event.detail;
+    if (was === JSON.stringify(meet.speech)) return;
+    const n = root.querySelector(".model");
+    if (n && meet.speech.state === "loading" && n.tagName === "P") n.textContent = "Downloading what hears the words: " + meet.speech.percent + "%";
+    else if (meet.screen === "setup") draw();
+  });
 
   // The same switches in a practice of their own: the real one stays as it was prepared.
   async function practise() {
@@ -819,7 +842,9 @@ window.ZephyrMeetings = (shell) => {
       await save();
       const cards = cardsOf(meet.d).map((c) => { const x = Object.assign({}, c); delete x.id; return x; });
       const m = await rpc("zephyr.meeting_save", { title: (d.title.trim() || autoTitle(d)).slice(0, 69) + " · Practice", kind: d.kind, play: "practice", person: personOf(d), purpose: d.goal.trim(), lang: d.lang, minutes: d.minutes, cards, reqs_custom: d.kind === "coding" ? lines(d.reqs).slice(0, MAX_REQS) : undefined });
-      await rpc("zephyr.meeting_set", { id: m.id, aids: d.aids, mic: d.mic });
+      // The coach is on in it, whatever the real one has.
+      const aids = d.kind === "interview" ? [...new Set(d.aids.concat(F.COACH))] : d.aids;
+      await rpc("zephyr.meeting_set", { id: m.id, aids, mic: d.mic });
       await start(m.id);
     } catch (error) {
       failed(error, "It did not start: " + shell.said(error));
@@ -1043,6 +1068,73 @@ window.ZephyrMeetings = (shell) => {
     } catch (error) {
       failed(error, "It could not go back: 30 minutes have passed.");
     }
+  }
+
+  // ---- the coach's look back ----
+
+  const LEVEL = { up: "Better than usual", same: "As usual", down: "Below usual", faster: "Faster than usual", slower: "Slower than usual" };
+  const clock = (s) => Math.floor(Math.round(s) / 60) + ":" + String(Math.round(s) % 60).padStart(2, "0");
+  const FACT = {
+    fillers: { name: "Filler words", less: true, one: (x) => String(Math.round(x)), now: (x) => (x > 0 && x < 0.5 ? "under 1" : "about " + Math.round(x)) + " in 100 words" },
+    longest: { name: "Longest answer", less: true, one: clock, now: (x) => Math.floor(x / 60) + " min " + (Math.round(x) % 60) + " s" },
+    results: { name: "Answers with a result", one: (x) => Math.round(x * 100) + "%", now: (x, v) => v.results + " of " + v.answers },
+    pace: { name: "Pace", one: (x) => String(Math.round(x)), now: (x) => Math.round(x) + " words a minute" },
+  };
+  const GOOD = { fillers: "Few filler words", longest: "Your answers stayed short", results: "You said how things ended" };
+  const NEXT_ONE = {
+    fillers: ["Pause instead of “um”", () => "A second of silence is easier to listen to."],
+    longest: ["Stop after the result", (v) => "Your longest answer took " + clock((v.facts.find((f) => f.what === "longest") || {}).now || 0) + "."],
+    results: ["Say the result", (v) => v.answers - v.results + " of " + v.answers + " did not say how it ended." + (v.missing !== null && v.missing !== 3 ? " Most often missing: " + F.START[v.missing] + "." : "")],
+  };
+
+  // Where today is on the bar: what is usual in its lighter part, right is better.
+  function bar(f) {
+    if (f.low === null) return null;
+    const wide = Math.max(f.high - f.low, 0.001);
+    let x = 38 + ((f.now - f.low) / wide) * 28;
+    if (FACT[f.what].less) x = 104 - x;
+    const dot = h("u", { class: f.level });
+    dot.style.left = Math.max(3, Math.min(97, x)) + "%";
+    return h("div", { class: "bar", "aria-hidden": "true" }, h("i", {}), dot);
+  }
+
+  // Three facts next to the owner's own practices, one good thing and one to practise. No total.
+  function coach(m) {
+    if (!m.coach) return null;
+    const v = m.coach.view;
+    if (!v) {
+      wait(m);
+      return h("section", { class: "box coach" }, h("p", { class: "sub", role: "status" }, meet.waited > 20 ? (meet.speech && meet.speech.state !== "ready" ? "The coach counted nothing: this Mac does not have its model yet." : "The coach heard nothing it could count.") : "The coach is adding it up…"));
+    }
+    if (!v.facts.length) return h("section", { class: "box coach" }, h("p", { class: "sub" }, "Too little was said for the coach to count."));
+    const n = Math.min(...v.facts.map((f) => f.n));
+    const good = v.good && GOOD[v.good];
+    const next = v.next && NEXT_ONE[v.next];
+    return h("section", { class: "box coach", "aria-label": "Coach" },
+      h("h2", {}, n >= v.needed ? "Next to your last " + n + " practices" : "What the coach heard"),
+      v.facts.map((f) => h("div", { class: "fact2", "data-item": f.what, "data-grade": { up: "better", same: "usual", down: "below" }[f.level] || "none", "data-value": String(f.now) }, h("div", { class: "row" }, h("b", {}, FACT[f.what].name), f.what === "results" ? h("span", { class: "ai" }, "AI") : null, f.level ? h("em", { class: f.level }, LEVEL[f.level]) : null),
+        h("span", {}, FACT[f.what].now(f.now, v) + (f.low === null ? "" : ", usually " + (FACT[f.what].one(f.low) === FACT[f.what].one(f.high) ? FACT[f.what].one(f.low) : FACT[f.what].one(f.low) + " to " + FACT[f.what].one(f.high)))), bar(f))),
+      n < v.needed ? h("p", { class: "sub" }, "After " + v.needed + " practices each is shown next to your own usual. " + (n ? n + " so far." : "This is the first.")) : h("p", { class: "sub" }, "The lighter part is your usual, the dot is today."),
+      good ? h("div", {}, h("h2", {}, "A good moment"), h("p", {}, good + ".")) : null,
+      next ? h("div", {}, h("h2", {}, "One thing to practise"), h("p", {}, h("b", {}, next[0] + ". "), next[1](v))) : null,
+      h("p", { class: "sub" }, "Only you see this. No sound and no words were kept."));
+  }
+
+  // The app brings its numbers a few seconds after the end.
+  function wait(m) {
+    if (meet.waiting === m.id) return;
+    Object.assign(meet, { waiting: m.id, waited: 0 });
+    const look = async () => {
+      if (meet.m !== m || meet.screen !== "after") return (meet.waiting = null);
+      meet.waited += 2;
+      const got = await rpc("zephyr.meeting_get", { id: m.id }).catch(() => null);
+      if (meet.m !== m) return;
+      if (got && got.coach && got.coach.view) m.coach = got.coach;
+      else if (meet.waited <= 20) return setTimeout(look, 2000);
+      const old = root.querySelector(".coach");
+      if (old) old.replaceWith(coach(m));
+    };
+    setTimeout(look, 2000);
   }
 
   // The stage of a coding test that took the longest, or null when none took 3 minutes.

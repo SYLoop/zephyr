@@ -1,6 +1,6 @@
-// How loud the owner is (docs/hud.md, "How long you have talked"), for src/voice.rs. The sound itself
-// stays in this file: each buffer becomes one number, its level, and is dropped. Nothing is recorded,
-// written, recognized or sent.
+// The owner's microphone (docs/hud.md, "How long you have talked" and "The coach"), for src/voice.rs.
+// Each buffer becomes one number, its level; only while the coach counts words does the sound itself
+// go on, to src/speech.rs in this same program. Nothing is recorded, written to a file or sent.
 import AVFoundation
 import CoreAudio
 
@@ -63,17 +63,31 @@ public func earphones() -> Int32 {
     }
 }
 
-/// Listens until `zephyr_mic_stop`: `heard` gets the level and length in seconds of each buffer, on a
-/// thread of the system's. No voice processing is turned on, which would change the call's own sound.
+/// Listens until `zephyr_mic_stop`: `heard` gets the level and length in seconds of each buffer, and
+/// with `words` its sound at 16 kHz (else none, and a count of 0), on a thread of the system's. No voice processing is turned on, which would change the call's own sound.
 @_cdecl("zephyr_mic_start")
-public func start(_ heard: @escaping @convention(c) (Float, Float) -> Void) -> Int32 {
+public func start(_ words: Int32, _ heard: @escaping @convention(c) (Float, Float, UnsafePointer<Float>?, Int) -> Void) -> Int32 {
     stop()
     let new = AVAudioEngine()
     let format = new.inputNode.outputFormat(forBus: 0)
     guard format.sampleRate > 0, format.channelCount > 0 else { return 1 }
+    let plain = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)
+    let to16 = words != 0 ? plain.flatMap { AVAudioConverter(from: format, to: $0) } : nil
+    to16?.channelMap = [0]
     new.inputNode.installTap(onBus: 0, bufferSize: AVAudioFrameCount(format.sampleRate / 10), format: format) { buffer, _ in
         guard let samples = buffer.floatChannelData?[0] else { return }
-        heard(level(samples, Int(buffer.frameLength)), Float(Double(buffer.frameLength) / format.sampleRate))
+        let (loud, secs) = (level(samples, Int(buffer.frameLength)), Float(Double(buffer.frameLength) / format.sampleRate))
+        guard let to16, let plain,
+              let out = AVAudioPCMBuffer(pcmFormat: plain, frameCapacity: AVAudioFrameCount(Double(secs) * 16_000) + 64) else {
+            return heard(loud, secs, nil, 0)
+        }
+        var given = false
+        to16.convert(to: out, error: nil) { _, status in
+            status.pointee = given ? .noDataNow : .haveData
+            defer { given = true }
+            return given ? nil : buffer
+        }
+        heard(loud, secs, out.floatChannelData?[0], Int(out.frameLength))
     }
     do { try new.start() } catch {
         new.inputNode.removeTap(onBus: 0)

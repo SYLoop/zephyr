@@ -3,6 +3,8 @@
 <plist version="1.0">
 <dict>
   <key>NSMicrophoneUsageDescription</key>
-  <string>To tell you when you have talked for two minutes. Only how loud you are is measured; no sound or words are kept.</string>
+  <string>To tell you when you have talked for two minutes, are too quiet or say um, with the switches you turned on. Your voice stays on this Mac; no sound or words are kept.</string>
+  <key>NSCameraUsageDescription</key>
+  <string>To tell you when your face is out of the picture, with the switch you turned on. No picture is kept.</string>
 </dict>
 </plist>

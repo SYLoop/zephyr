@@ -86,6 +86,17 @@
 #zw-toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 3; max-width: calc(100vw - 32px); pointer-events: none; font: 550 15px/1.4 "Pretendard Variable", Pretendard, -apple-system, system-ui, sans-serif; }
 #zw-toast span { display: block; background: #1d1d1f; color: #fff; border-radius: 12px; padding: 11px 16px; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14), 0 6px 22px rgba(0, 0, 0, 0.3); }
 
+.zw .fact2 { display: flex; flex-direction: column; gap: 3px; }
+.zw .fact2 em { font-style: normal; font-weight: 600; font-size: 14px; color: var(--ink2); }
+.zw .fact2 em.up { color: #12733f; }
+.zw .fact2 em.down { color: var(--warn); }
+@media (prefers-color-scheme: dark) { .zw .fact2 em.up { color: #7fe0a6; } }
+.zw .bar { position: relative; height: 12px; margin-top: 5px; border-radius: 6px; background: var(--fill); }
+.zw .bar i { position: absolute; left: 38%; width: 28%; top: 0; bottom: 0; border-radius: 6px; background: #9fb2bf; opacity: 0.6; }
+.zw .bar u { position: absolute; top: -2px; width: 16px; height: 16px; margin-left: -8px; border-radius: 50%; background: var(--ink); box-shadow: 0 0 0 2px var(--box); }
+.zw .bar u.up { background: #1f9d57; }
+.zw .bar u.down { background: #d98a00; }
+
 /* What will show (meeting.js, `setup`): a switch for everything, in the look of the HUD, dark in
    either setting of the system. */
 #meeting.dusk { background: #0c131b; }

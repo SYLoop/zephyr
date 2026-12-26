@@ -15,7 +15,8 @@ window.ZephyrFeatures = (() => {
     interview: [
       ["time", "Time", [["left", "Time left"], ["notice", "Notice at 5 minutes"], ["talk", "Time on this answer"]]],
       ["notes", "My own notes", [["order", "Speaking order (START)"], ["cards", "Stories and keywords"], ["qs", "My questions"], ["blank", "Line for going blank"]]],
-      [TELL, "Tell them first", [["pick", "AI picks the story"], ["hints", "AI hints"]]],
+      ["coach", "Coach", [["um", "Filler words (um, uh)"], ["loud", "Too quiet or not heard"], ["face", "Face out of frame"]]],
+      [TELL, "Tell them first", [["pick", "AI picks the story"], ["hints", "AI hints"], ["content", "AI checks my answer"]]],
     ],
     coding: [
       [TELL, "Ask the test supervisor first", [["left", "Time left"], ["breaks", "Break timer"], ["place", "Where I was"], ["steps", "My own steps"], ["reqs", "Requirements list"], ["reading", "Reading help"], ["checks", "Last checks"], ["plan", "AI plan and hints"]]],
@@ -23,17 +24,19 @@ window.ZephyrFeatures = (() => {
   };
   // In the design, not built yet: named on the page so nobody looks for them, with no switch.
   const LATER = {
-    interview: ["Tick what I said", "Look at the camera", "Pace and volume", "AI checks my answer"],
+    interview: ["Tick what I said"],
     coding: ["AI feedback on my code"],
   };
   const TEMPLATES = {
     interview: [["interview", "Interview", ["left", "notice", "order", "cards", "qs", "blank"]], ["time", "Time only", ["left"]]],
     coding: [["coding", "Coding test", []], ["time", "Time only", ["left"]]],
   };
+  // The coach: on in a practice, and off in a real call until the owner turns it on.
+  const COACH = ["um", "loud", "face"];
   // A practice has nobody to ask, so it begins with what helps.
-  const PRACTICE = { interview: TEMPLATES.interview[0][2], coding: ["left", "breaks", "place", "steps", "reqs", "reading", "checks", "plan"] };
-  const AI = ["pick", "hints", "plan"];
-  const SAY = { left: "the time left", breaks: "a break timer", place: "where I stopped", steps: "my own steps", reqs: "the requirements as a list", reading: "the problem one sentence at a time", checks: "a last checklist", plan: "an AI plan and hints", pick: "pick a story", hints: "give me hints" };
+  const PRACTICE = { interview: TEMPLATES.interview[0][2].concat(COACH), coding: ["left", "breaks", "place", "steps", "reqs", "reading", "checks", "plan"] };
+  const AI = ["pick", "hints", "content", "plan"];
+  const SAY = { left: "the time left", breaks: "a break timer", place: "where I stopped", steps: "my own steps", reqs: "the requirements as a list", reading: "the problem one sentence at a time", checks: "a last checklist", plan: "an AI plan and hints", pick: "pick a story", hints: "give me hints", content: "check my answers" };
 
   const all = (kind) => (GROUPS[kind] || []).flatMap(([, , list]) => list);
   const tell = (kind) => ((GROUPS[kind] || []).find(([id]) => id === TELL) || [0, 0, []])[2].map(([id]) => id);
@@ -78,5 +81,5 @@ window.ZephyrFeatures = (() => {
   const isEmpty = (step) => !step.lines.some((l) => l.trim()) && !step.keys.trim();
   const keys = (step) => step.keys.split(/\s*[,·]\s*/).map((k) => k.trim()).filter(Boolean);
 
-  return { START, PLAN, LINES, LINE, TELL, GROUPS, LATER, TEMPLATES, PRACTICE, AI, all, tell, name, toTell, shows, list, sentence, steps, isEmpty, keys };
+  return { START, PLAN, LINES, LINE, TELL, GROUPS, LATER, TEMPLATES, PRACTICE, COACH, AI, all, tell, name, toTell, shows, list, sentence, steps, isEmpty, keys };
 })();

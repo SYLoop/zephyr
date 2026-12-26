@@ -183,8 +183,19 @@ async function playScenario(page, s, opts = {}) {
   };
 
   const errors = () => page.errors.splice(0).forEach((e) => failures.push(`${s.id} ${at}: ${e}`));
+  // Minutes played in a second read the meeting more often than the server allows in a minute, so it
+  // closes the socket now and then: the owner's next press comes once the page is connected again.
+  const linked = async () => {
+    for (let i = 0; i < 40; i++) {
+      await page.waitForTimeout(100);
+      if (await page.locator("#offline").isHidden()) return;
+      await page.clock.runFor(1000);
+    }
+    await fail("the page did not connect again");
+  };
   let clock = 0;
   const to = async (t) => {
+    const jump = t > clock;
     // In steps of a minute, with the break reminders looked at on the way: a white line, 20 seconds.
     while (clock < t) {
       const next = Math.min(t, (Math.floor(clock / 60) + 1) * 60);
@@ -198,6 +209,7 @@ async function playScenario(page, s, opts = {}) {
         if (v.live && due !== /break\?/.test(v.clock)) await fail(`${due ? "no" : "a"} break reminder at ${Math.floor(clock / 60)} min: "${v.clock}"`);
       }
     }
+    if (jump) await linked();
   };
 
   try {
@@ -231,9 +243,14 @@ async function playScenario(page, s, opts = {}) {
           await click(page, "help");
           await page.waitForTimeout(150);
           let v = await look(page);
+          const rung = new RegExp(`int ${x.rung} of \\d`);
+          for (let i = 0; x.rung && !rung.test(v.ai) && i < 20; i++) { // the server's answer, on a busy machine
+            await page.waitForTimeout(100);
+            v = await look(page);
+          }
           await rules(v);
           seen.push(v.said);
-          if (x.rung) ok = new RegExp(`int ${x.rung} of \\d`).test(v.ai);
+          if (x.rung) ok = rung.test(v.ai);
           else if (x.calm) ok = !!v.said && (s.kind === "coding" || /^Say this|^To end|Let me|Could you|hint/i.test(v.said));
           else {
             const want = x.card ? wordsOf(s, cards.get(x.card)) : x.own_notes ? own : [x.text];
@@ -408,11 +425,28 @@ async function windowPass(newPage, out) {
       await click(page, "usual");
       await click(page, "tpl-usual");
       await expect("my usual never brings the AI back", await state(), FIRST);
+      await click(page, "sw-um");
+      await click(page, "sw-face");
+      await click(page, "usual");
+      await click(page, "tpl-usual");
+      await expect("nor the coach", await state(), FIRST);
       await click(page, "try");
       await page.locator(k("key-space")).click();
       await shot("try-interview");
       await click(page, "back");
       // A practice is a copy: the real one stays as it was prepared.
+      await click(page, "sw-um");
+      const speech = (detail) => page.evaluate((d) => { window.zephyrHud = { tell: (what) => (window.said = what) }; window.dispatchEvent(new CustomEvent("zephyr:speech", { detail: d })); }, detail);
+      await speech({ state: "missing", percent: 0, mb: 488 });
+      await expect("the model comes only when it is asked for", [/needs a model: 488 MB, once/.test(await page.locator(".su .model").innerText()), await page.evaluate(() => window.said || null)], [true, null]);
+      await shot("model");
+      await click(page, "model");
+      await expect("one press", await page.evaluate(() => window.said), { speech: "get" });
+      await speech({ state: "loading", percent: 41, mb: 488 });
+      await expect("how far it is", await page.locator(".su .model").innerText(), "Downloading what hears the words: 41%");
+      await speech({ state: "ready", percent: 0, mb: 488 });
+      await expect("ready", await page.locator(".su .model").count(), 0);
+      await click(page, "sw-um");
       await click(page, "practice");
       await page.locator(k("end")).waitFor();
       await shot("practice");
@@ -429,6 +463,18 @@ async function windowPass(newPage, out) {
       await expect("in sight again", /^Your lines are on the HUD/.test(await line()), true);
       await click(page, "end");
       await click(page, "end-yes");
+      // The coach is on in a practice: its numbers come from the HUD a moment later.
+      await page.locator(".coach", { hasText: "adding it up" }).waitFor({ timeout: 5000 });
+      const id = await page.evaluate(() => Number(location.hash.split("/")[1]));
+      await page.evaluate((id) => new Promise((ok, no) => {
+        const ws = new WebSocket("wss://" + location.host + "/api/ws");
+        ws.onmessage = (f) => { const got = JSON.parse(f.data); if (got.id === 7) (got.error ? no(new Error(got.error.message)) : ok()); };
+        ws.onopen = () => ws.send(JSON.stringify({ jsonrpc: "2.0", id: 7, method: "zephyr.meeting_coach", params: { id, words: 970, fillers: 30, talk: 420, answers: 4, longest: 160 } }));
+      }), id);
+      await page.locator(".coach", { hasText: "Filler words" }).waitFor({ timeout: 8000 });
+      const seen = (await page.locator(".coach").innerText()).replace(/\s+/g, " ");
+      if (!/about 3 in 100 words/.test(seen) || !/2 min 40 s/.test(seen) || !/One thing to practise Stop after the result/.test(seen) || /score|grade [A-F]|\/ ?100/i.test(seen)) failures.push(`${scheme}: the coach says "${seen}"`);
+      await shot("coach");
       await click(page, "save");
       await page.locator("#meeting h1", { hasText: "Northwind" }).waitFor();
       await click(page, "new-interview");

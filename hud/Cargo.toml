@@ -26,6 +26,8 @@ ring = "0.17.14"
 
 [target."cfg(target_os = \"macos\")".dependencies]
 tauri-nspanel = "2.1.1"
+# The owner's words as text (`speech.rs`). Its libraries come from macos/speech-libs.sh.
+sherpa-onnx = "=2.0.4"
 # The menu bar's height and the notch (`screen_top`); the versions tauri-nspanel uses.
 objc2 = "0.6"
 objc2-app-kit = "0.3"
@@ -33,6 +35,19 @@ objc2-app-kit = "0.3"
 objc2-core-foundation = "0.3"
 objc2-core-graphics = "0.3"
 
+[features]
+# The listening part on Linux too, for the checks with sound files (speech.rs, `listens_to_files`); on a
+# Mac it is always there.
+listen = ["dep:sherpa-onnx"]
+
+[target."cfg(target_os = \"linux\")".dependencies]
+sherpa-onnx = { version = "=2.0.4", optional = true }
+
 [profile.release]
 strip = true
 lto = true
+
+# The macros that run while building stay whole: macOS 27 refuses to load stripped ones, and rustc then
+# says "can't find crate" (rust-lang/rust#157750). The app itself is stripped as before.
+[profile.release.build-override]
+strip = false

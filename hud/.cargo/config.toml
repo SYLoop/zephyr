@@ -1,0 +1,4 @@
+# On a Mac: where macos/speech-libs.sh leaves the speech libraries for the `sherpa-onnx` crate, which
+# would else download its own release (see the script).
+[env]
+SHERPA_ONNX_LIB_DIR = { value = "speech-libs", relative = true }
