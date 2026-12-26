@@ -2,7 +2,8 @@
 """Starts "Zephyr HUD.app" on a Mac and looks at the screen (CI, hud.yml): the pill is right below the
 menu bar and covers none of it, what is under the HUD shows through, nothing is left when it is
 hidden, and over a full-screen window the pill is at the very top. Then that the HUD can be typed into
-over that window, that the keys 1 to 9 reach it, and that the window gets the keyboard back. Usage: see-through.py APP OUT.
+over that window, that the keys 1 to 9 reach it, and that the window gets the keyboard back; and that the
+page of the ordinary window runs on while it is covered (COVERED: for how many seconds). Usage: see-through.py APP OUT.
 The app gets the real HUD page from a server here that says "sign in", so the pill needs no Zephyr.
 Writes hud.json and the app's defaults, so it is for a machine nobody uses the HUD on."""
 import http.server, json, os, pathlib, struct, subprocess, sys, threading, time, urllib.parse
@@ -29,6 +30,7 @@ setInterval(async () => {
 # In place of the ordinary window's page: it tells here whether it heard that the HUD is hidden.
 WINDOW = b"""<!doctype html><title>Zephyr</title>Sign in<script>
 addEventListener("zephyr:hud", (e) => { new Image().src = "/said?" + encodeURIComponent("hidden " + e.detail.hidden + " " + Math.random()); });
+setInterval(() => { fetch("/alive?" + document.hidden); }, 1000);
 </script>"""
 # The overlay itself, on a call: the pill at its usual width; and in an interview: the band, the card
 # for the first step and the rest of the answer.
@@ -42,7 +44,8 @@ if (KIND === "interview") hud.story(0, 0);
 </script>"""
 BAND = 689  # points, as interview.js draws it
 PILLS = {360: (b'"chat"', b"null", b"[]"), BAND: (b'"interview"', b'"real"', b'["left", "order", "cards"]')}
-mode, said = None, []
+mode, said, alive = None, [], []
+COVERED = int(os.environ.get("COVERED", "20"))
 
 
 def wide(points):
@@ -54,6 +57,8 @@ class Web(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         name = self.path.split("?")[0].lstrip("/")
         page = WEB / name
+        if name == "alive":
+            alive.append((time.time(), self.path.endswith("true")))
         if name == "said":
             said.append(urllib.parse.unquote(self.path.split("?")[1]))
         if mode in PILLS and name == "hud.html":
@@ -218,6 +223,13 @@ try:
     print(f"full screen: pill at the top {top:.0%}, below {under:.0%}")
     expect(top > 0.5 and under < 0.02, "the pill is not at the top of a full-screen window")
     expect(app.poll() is None, f"the app ended by itself ({app.returncode})")
+    # The ordinary window is covered now.
+    began = time.time()
+    time.sleep(COVERED)
+    ran = [t for t, hidden in alive if hidden and t >= began]
+    gap = max(b - a for a, b in zip([began] + ran, ran + [time.time()]))
+    print(f"covered for {COVERED} s: the window's page ran {len(ran)} times, the longest gap {gap:.0f} s")
+    expect(len(ran) >= COVERED * 0.5 and gap < 5, "the covered window's page does not run")
 
     # Typing the question: into the HUD while it asks, into the window below it before and after.
     app.terminate()

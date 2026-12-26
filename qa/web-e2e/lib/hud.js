@@ -29,8 +29,41 @@ async function pageSpeaks() {
   return got === want ? [] : [`what the page says to the core: ${got}, want ${want}`];
 }
 
+// The desktop app's window stays connected while another window covers it, and connects again there
+// when the connection drops; in a browser the hidden page lets go, so that replies come as a push.
+async function covered(browser, server) {
+  const failures = [];
+  for (const mac of [true, false]) {
+    const page = await newPage(browser, server);
+    await page.addInitScript((inApp) => {
+      if (inApp) window.zephyrHud = { tell() {} };
+      window.sockets = [];
+      window.WebSocket = new Proxy(window.WebSocket, { construct(Of, args) { const ws = new Of(...args); window.sockets.push(ws); return ws; } });
+      Object.defineProperty(document, "hidden", { get: () => !!window.isCovered });
+    }, mac);
+    await page.reload();
+    const open = (n, timeout = 6000) => page.waitForFunction((want) => window.sockets.filter((ws) => ws.readyState === 1).length === want, n, { timeout }).then(() => true, () => false);
+    const cover = (on) => page.evaluate((is) => { window.isCovered = is; document.dispatchEvent(new Event("visibilitychange")); }, on);
+    const expect = (ok, what) => { if (!ok) failures.push(`covered, ${mac ? "the desktop app" : "a browser"}: ${what}`); };
+    expect(await open(1), "not connected at first");
+    await cover(true);
+    await page.waitForTimeout(300);
+    expect(await open(mac ? 1 : 0), mac ? "it let go of the connection" : "it kept the connection");
+    if (mac) {
+      await page.evaluate(() => window.sockets[window.sockets.length - 1].close());
+      expect(await open(0), "the test did not cut the connection");
+      expect(await open(1), "it did not connect again while covered");
+    }
+    await cover(false);
+    expect(await open(1), "not connected once it is seen");
+    expect(await page.locator("#offline").isHidden(), "it says that it is not connected");
+    await page.context().close();
+  }
+  return failures;
+}
+
 async function hudPass(browser, server, out) {
-  const failures = await pageSpeaks();
+  const failures = (await pageSpeaks()).concat(await covered(browser, server));
   const app = await newPage(browser, server);
   // The other device: makes the meetings and reads them back. The server closes a socket that asks
   // more than 60 times a minute, so this one is a new one every 50.

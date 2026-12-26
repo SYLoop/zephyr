@@ -97,6 +97,10 @@
     });
   }
 
+  // Nobody looks at the app. The desktop app's window is never away: it is covered by the call it is
+  // for, and what comes meanwhile has to be on it when it is back.
+  const away = () => document.hidden && !window.zephyrHud;
+
   function retry() {
     clearTimeout(state.timer);
     state.timer = setTimeout(connect, state.backoff);
@@ -105,7 +109,7 @@
 
   async function connect() {
     clearTimeout(state.timer);
-    if (document.hidden || state.ws) return;
+    if (away() || state.ws) return;
     // A browser cannot read a refused upgrade's status, so the session is checked first.
     let key;
     try {
@@ -146,7 +150,7 @@
       for (const waiter of state.pending.values()) waiter.reject({ message: "the connection closed; try again" });
       state.pending.clear();
       linked(false);
-      if (!document.hidden) retry();
+      if (!away()) retry();
     };
   }
 
@@ -179,14 +183,24 @@
   // A hidden app closes its socket, so replies are pushed instead of sent to a page nobody
   // is looking at; it reconnects when it is shown again.
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) {
+    if (away()) {
       clearTimeout(state.timer);
       if (state.ws) state.ws.close();
-    } else {
+    } else if (!document.hidden) {
       state.backoff = 1000;
       connect();
     }
   });
+  // So a connection that died without a word, as while the Mac slept, is found out by asking.
+  let unanswered = null;
+  if (window.zephyrHud) setInterval(() => {
+    const ws = state.ws;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    if (unanswered === ws) return ws.close();
+    unanswered = ws;
+    const heard = () => { unanswered = null; };
+    rpc("zephyr.meeting_watch").then(heard, heard);
+  }, 30000);
 
   // ---- sign-in ----
 
