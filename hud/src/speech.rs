@@ -912,10 +912,14 @@ mod tests {
                     let mut ear =
                         Ear::new(Path::new(&env("ZEPHYR_SPEECH")), model, true, first, vec![])
                             .unwrap();
-                    (all[..half].chunks(step)).for_each(|s| drop(ear.hear(s)));
+                    for s in all[..half].chunks(step) {
+                        ear.hear(s);
+                    }
                     ear.set(true, then);
                     ear.rest();
-                    (all[half..].chunks(step)).for_each(|s| drop(ear.hear(s)));
+                    for s in all[half..].chunks(step) {
+                        ear.hear(s);
+                    }
                     ear.done()
                 };
                 let (yes, no) = (run(false, true), run(true, false));
