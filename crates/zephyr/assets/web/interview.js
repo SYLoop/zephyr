@@ -185,25 +185,50 @@ window.ZephyrInterview = (host) => {
   // ---- what they asked: typed by the owner, never heard ----
 
   // Words of the asking itself, and those every story has: they say nothing of which one is meant.
-  const ASKING = new Set("about after again also been before could describe does doing done during each ever every example from give have here into just know last like made make many more most much once only other over said some such talk tell than that their them then there they thing things this through time times under very want well were what when where which while will with would your you've".split(" "));
-  const COMMON = new Set("answer best better company customer different experience first good handle handled help helped important interview issue lead learn learned manager need part people person problem problems project projects result role situation story system task team teams user users using week work worked working year years".split(" "));
+  const ASKING = new Set("about after again also always been before best came come could describe does doing done during each else ever every example from gave give given goes going good great have here into just keep kept kind know known last like little long look looked made make making many maybe more most much never next often once only other over really said same show showed some soon such sure take taken talk tell than that their them then there they thing things this through time times told took under used using very want wanted well anything everyone everything nobody nothing someone something went were what when where which while will with would your you've".split(" "));
+
+  // The word all its forms share: "fail" of failed and failure, "lead" of led and leadership. Not
+  // always a word itself ("migr" of migrate and migration), which nobody sees. FAMILY has what no rule
+  // finds, OWN the words a rule would take for another ("order" is not of "ordinary").
+  const FAMILY = "lead led leader leadership|break broke broken|build built|catch caught|choose chose chosen choice|decide decision|deal dealt|drive drove driven|fall fell fallen|fight fought|find found|grow grew grown growth|hold held|lose lost loss|mistake mistook mistaken|resolve resolution|run ran|sell sold|send sent|solve solution|speak spoke spoken|spend spent|succeed success|teach taught|win won|write wrote written|analyse analyze analysis|persuade persuasion|depend dependent|critic critical criticism criticize|risk risky|pressure pressures pressured|prioritize prioritise priority".split("|").map((f) => f.split(" "));
+  const OWN = new Set("customer customers founder founders general generally meeting meetings number numbers order orders paste pasted pasting plane planes pressure server servers".split(" "));
+  const DROPS = ["ibility", "ability", "ement", "ments", "ment", "ure", "ity", "ance", "ence", "ency", "ship", "ion", "ive", "able", "ible", "ful", "less", "ness", "ous", "ally", "ly", "al", "ic", "er", "or", "ate", "at", "e"];
+  function base(word) {
+    let w = word;
+    const cut = (end, put = "", least = 3) => {
+      const rest = w.slice(0, -end.length);
+      if (!w.endsWith(end) || rest.length < least || !/[aeiouy]/.test(rest)) return false;
+      w = rest + put;
+      return true;
+    };
+    if (!/^[a-z]+$/.test(w)) return w;
+    if (!/(ss|us|is)$/.test(w)) cut("ies", "y", 2) || (/(ss|x|z|ch|sh)es$/.test(w) && cut("es")) || cut("s");
+    if (OWN.has(w)) return w;
+    cut("ied", "y", 2) || ((!w.endsWith("eed") || /.greed$/.test(w)) && cut("ed")) || cut("ing") || (w.endsWith("ery") && cut("y"));
+    if (OWN.has(w)) return w;
+    for (let i = 0; i < 4 && DROPS.some((end) => cut(end, "", 4)); i++);
+    return w.replace(/([^aeiou])\1$/, "$1");
+  }
+  const ROOT = new Map(FAMILY.flatMap((f) => f.flatMap((w) => [[w, f[0]], [base(w), f[0]]])));
+  const stem = (w) => ROOT.get(w) || ROOT.get(base(w)) || base(w);
+  const same = (v, w) => v === w || stem(v) === stem(w);
+  const COMMON = new Set("answer better company customer different experience first handle help important interview issue learn manager need part people person problem project result role situation story system task team user week work year".split(" ").map(stem));
   const wordsOf = (text) => clean(text).toLowerCase().match(/[\p{L}\d]+/gu) || [];
-  const same = (v, w) => v === w || (w.length > 4 && v.length > 4 && v.slice(0, 5) === w.slice(0, 5) && Math.abs(v.length - w.length) < 4);
 
   // The stories that fit what was typed, best first; one not told yet before one told. A word of the
   // name or of what the owner said it is good for is enough. One in the story itself is a sign only
   // when it is no common word and no other story has it, or together with another: a wrong story is
   // worse than none.
   function match(m, text) {
-    const typed = [...new Set(wordsOf(text))].filter((w) => (w.length > 3 && !ASKING.has(w)) || /^(ai|ml|ci|qa|sre|aws|sql)$/.test(w) || /\d/.test(w));
+    const typed = [...new Map(wordsOf(text).map((w) => [stem(w), w])).values()].filter((w) => ((w.length > 3 || ROOT.has(w)) && !ASKING.has(w)) || /^(ai|ml|ci|qa|sre|aws|sql)$/.test(w) || /\d/.test(w));
     const used = (x) => ui.at.used.includes(x.i);
     const every = all(m).filter((x) => !x.mine).map((x) => ({ x, named: wordsOf(x.name + " " + (x.story ? x.fits : "")), told: wordsOf([x.text, ...x.steps.flatMap((s) => [...s.lines, s.keys])].join(" ")) }));
     const has = (list, w) => list.some((v) => same(v, w));
     const phrase = " " + wordsOf(text).join(" ") + " "; // "why now" has no long word, and says it all
     const score = ({ named, told }) => (phrase.trim().includes(" ") && (" " + named.join(" ") + " ").includes(phrase) ? 3 : 0) + typed.reduce((sum, w) => {
       if (has(named, w)) return sum + 3;
-      if (COMMON.has(w) || !has(told, w)) return sum;
-      return sum + (every.filter((o) => has(o.told, w)).length === 1 && w.length > 4 ? 2 : 1);
+      if (COMMON.has(stem(w)) || !has(told, w)) return sum;
+      return sum + (every.filter((o) => has(o.told, w)).length === 1 ? 2 : 1);
     }, 0);
     return every.map((o) => [o.x, score(o)]).filter(([, s]) => s > 1)
       .sort((a, b) => b[1] - a[1] || used(a[0]) - used(b[0]) || a[0].i - b[0].i).slice(0, 3).map(([x]) => x);
@@ -600,6 +625,6 @@ window.ZephyrInterview = (host) => {
     return { pill, line, card: rows && rows.length ? { title: line ? "" : c.top, rows } : null };
   }
 
-  return { on, items, leftOut, place, tap, back, help, fold, asked, take, choose, numbers, tick, waits, quiet, list, resume, go, band, cardOf, restOf, soon, drawBand, drawCard, drawRest, plain, unasked, canType: (m) => o.types && on(m, "cards"),
+  return { stem, on, items, leftOut, place, tap, back, help, fold, asked, take, choose, numbers, tick, waits, quiet, list, resume, go, band, cardOf, restOf, soon, drawBand, drawCard, drawRest, plain, unasked, canType: (m) => o.types && on(m, "cards"),
     type: () => { const at = ui.at; if (at.view === "say") bank(); at.back = at.view === "say" ? "say" : ""; go("type"); ui.typed = ""; ui.field = true; } };
 };

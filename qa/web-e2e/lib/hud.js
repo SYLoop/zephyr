@@ -516,6 +516,29 @@ async function hudPass(browser, server, out) {
     }
   });
 
+  // Another form of a word finds what the word itself does; a word that only looks alike does not.
+  const FORMS = [
+    { text: "x", name: "Payment outage", fits: "failure, mistake", steps: [step("", "Checkout crashed twice"), step(""), step("", "We migrated the queue"), step("", "Nothing since")] },
+    { text: "x", name: "Release split", fits: "conflict, leadership", steps: [step("", "Two teams wanted one day"), step(""), step("", "I persuaded both to plan it"), step("", "The team delivered")] },
+    { text: "x", name: "Search rewrite", fits: "decision, disagreement", steps: [step("", "Results came slowly"), step(""), step("", "I chose a smaller index"), step("", "It scales")] }];
+  const FOUND = {
+    "Payment outage": ["fail", "failed", "failing", "failures", "a time you failed", "mistakes", "mistaken", "crash", "crashes", "migration", "migrate", "payments", "outages"],
+    "Release split": ["lead", "led", "leader", "leading", "leadership", "a time you led a team", "conflicts", "conflicting", "persuasion", "persuade", "planning", "planned", "delivery", "delivering"],
+    "Search rewrite": ["decide", "decided", "deciding", "decisions", "disagree", "disagreed", "choose", "choice", "scale", "scaling", "scaled"],
+  };
+  await on("interview-forms", Object.assign({}, IVS, { cards: FORMS }), null, async () => {
+    for (const [want, all] of Object.entries(FOUND)) for (const text of all) {
+      const v = await typed(text);
+      eq(`"${text}"`, v.now, "They asked: " + text + " " + want + " Tap to start it");
+      await press("back");
+    }
+    for (const text of ["team", "teams", "teamwork", "your teams", "working with people", "problems", "day", "time", "nothing special", "failsafe", "plane", "scalp", "decibel", "ledger"]) {
+      const v = await typed(text);
+      eq(`"${text}"`, v.now, /^No card fits/);
+      await tap();
+    }
+  });
+
   // More cards than there are keys: the questions to ask keep their places.
   const MANY = [...["Payment outage", "Release split", "Onboarding", "Search rewrite", "Data loss"].map((name) => ({ text: "x", name, fits: name === "Data loss" ? "a mistake" : "" })), ...["Why us? One", "Why now? Two", "Why you? Three"].map((text) => ({ text, tag: "they_ask" })), ...["First 90 days?", "How do you release?", "What is hard here?"].map((text) => ({ text, tag: "my_q" }))];
   await on("interview-many", Object.assign({}, IVS, { cards: MANY }), null, async () => {
