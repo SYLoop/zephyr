@@ -723,6 +723,8 @@ fn open_app(app: &AppHandle, server: Option<&Url>, meeting: Option<i64>) {
         .position(p.x, p.y)
         .inner_size(p.w, p.h)
         .min_inner_size(400.0, 400.0)
+        // Covered by the call, its page still runs: macOS would slow it down and then stop it.
+        .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
         .initialization_script(script)
         .on_navigation(rule)
         .on_page_load(|w, load| {
