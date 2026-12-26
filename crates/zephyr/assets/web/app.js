@@ -169,6 +169,8 @@
       if (!waiter) return;
       if (frame.error) waiter.reject(frame.error);
       else waiter.resolve(frame.result);
+    } else if (frame.method === "zephyr.meeting_changed") {
+      meetings.changed(frame.params || {});
     } else if (frame.method === "event" && frame.params) {
       onEvent(frame.params.event || {});
     }

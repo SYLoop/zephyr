@@ -342,6 +342,12 @@ async function windowPass(newPage, out) {
       await fill("story-1-1", "Double charges at checkout\n900 orders in one hour");
       await fill("story-1-1-keys", "double charges");
       await fill("story-1-2", "Stop it before the weekend sale");
+      // All three lines of a step are in sight, long ones too.
+      for (const three of ["One\nTwo\nThree", Array(3).fill("Rolled the change back in twenty minutes with the team").join("\n")]) {
+        await fill("story-1-3", three);
+        const cut = await page.locator(k("story-1-3")).evaluate((n) => n.scrollHeight - n.clientHeight);
+        if (cut > 1) failures.push(`${scheme}: ${cut} px of a step's three lines are out of sight`);
+      }
       await fill("story-1-3", "Rolled back in 20 min");
       const said = await page.locator(".preview .zi-card").innerText();
       if (said.trim() !== "Rolled back in 20 min") failures.push(`${scheme}: the preview shows "${said}", not the step being written`);
@@ -368,6 +374,8 @@ async function windowPass(newPage, out) {
       await click(page, "sw-hints");
       await expect("what waits for their yes", await state(), FIRST + " Waits for their yes: AI picks the story and AI hints.");
       await click(page, "use");
+      const asks = () => page.locator(".su .ask h2").evaluate((n) => { const b = n.getBoundingClientRect(); return b.top >= 0 && b.bottom <= innerHeight && document.elementFromPoint(b.left + 5, b.top + 5) === n; });
+      await expect("its question is in sight", await asks(), true);
       await expect("it asks before it is used", await page.locator(".su .ask h2").innerText(), "Did they say yes to these?");
       await expect("what to say", await page.locator(k("words")).inputValue(), "I use an on-screen assistant that shows my notes. It also uses AI to pick a story and give me hints. Is that okay with you?");
       await shot("ask");
@@ -376,6 +384,7 @@ async function windowPass(newPage, out) {
       await expect("still waiting", / Waits for their yes/.test(await state()), true);
       await shot("ask-at-start");
       await click(page, "ask");
+      await expect("its question is in sight again", await asks(), true);
       await click(page, "told-no");
       await expect("a no turns them off", await state(), FIRST);
       // More cards than the HUD has keys for: which are left out is said here, by name.

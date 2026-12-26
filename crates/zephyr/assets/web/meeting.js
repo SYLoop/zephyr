@@ -495,8 +495,7 @@ window.ZephyrMeetings = (shell) => {
       const use = async () => {
         if (!real && !test) Object.assign(d, { play: "real", told: null }); // a practice, used for a call
         if (F.toTell(d.kind, d.aids).length && !d.told) {
-          meet.telling = true;
-          return draw();
+          return tellThem();
         }
         try {
           await save();
@@ -516,7 +515,7 @@ window.ZephyrMeetings = (shell) => {
       return h("div", { class: "page su" + (test ? " t" : "") },
         h("div", { class: "head" }, h("h1", {}, d.title.trim() || nameOf({ kind: d.kind, title: autoTitle(d), person: d.person })), h("span", {}, [d.planAt ? whenText(d.planAt) : "", d.minutes + " min", test && !real ? "Practice" : ""].filter(Boolean).join(" · "))),
         h("nav", { "aria-label": "Templates" }, templates.map(([id, name, aids]) => btn(name, "tpl-" + id, () => change(aids.slice()), null, { "aria-pressed": String(same(aids)) }))),
-        h("main", {}, meet.telling ? tell : switches(d, change, { ask: () => { meet.telling = true; draw(); }, mic: (on) => { d.mic = on; draw(); } }),
+        h("main", {}, meet.telling ? tell : switches(d, change, { ask: tellThem, mic: (on) => { d.mic = on; draw(); } }),
           h("aside", {}, h("h2", {}, "What will show"), pv,
             h("p", { role: "status", class: "state" }, what.length ? F.list(what) + "." : "Nothing yet.", later.length ? h("b", {}, " Waits for their yes: " + F.list(later) + ".") : null),
             hole ? h("p", { class: "hole" }, "“" + hole.name + "” has no " + hole.step + " yet. ", btn("Write it", "write", () => { meet.row = hole.i; leave("lines", true).then(() => focus(hole.k)); }, "lnk")) : null,
@@ -772,7 +771,7 @@ window.ZephyrMeetings = (shell) => {
         const fit = () => { note.textContent = x.lines.length > F.LINES ? "Only the first " + F.LINES + " lines are kept" : x.lines.some((l) => l.length > F.LINE) ? "A line is cut at " + F.LINE + " letters" : ""; };
         fit();
         return h("div", { class: "row two step" },
-          h("label", { class: "grow" }, h("span", {}, F.START[k], h("span", { class: "sub" }, " · " + F.PLAN[k] + " s")), h("textarea", { rows: 2, value: x.lines.join("\n"), placeholder: ph[k][0], k: "story-" + n + "-" + (k + 1), maxlength: 400, onfocus: at(k), oninput: (e) => { x.lines = e.target.value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean); fit(); at(k)(); } }), note),
+          h("label", { class: "grow" }, h("span", {}, F.START[k], h("span", { class: "sub" }, " · " + F.PLAN[k] + " s")), h("textarea", { rows: F.LINES, value: x.lines.join("\n"), placeholder: ph[k][0], k: "story-" + n + "-" + (k + 1), maxlength: 400, onfocus: at(k), oninput: (e) => { x.lines = e.target.value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean); fit(); at(k)(); } }), note),
           h("label", { class: "keys" }, "Keywords", h("input", { type: "text", value: x.keys, placeholder: ph[k][1], k: "story-" + n + "-" + (k + 1) + "-keys", maxlength: 100, autocomplete: "off", onfocus: at(k), oninput: (e) => { x.keys = e.target.value; at(k)(); } })));
       }));
   }
@@ -836,11 +835,42 @@ window.ZephyrMeetings = (shell) => {
       const { note } = await rpc("zephyr.meeting_note", { id: meet.m.id, text });
       meet.m.notes = (meet.m.notes || []).concat(note);
       input.value = "";
-      if (meet.hud) meet.hud.render();
-      toast(meet.unseen ? "Saved, but the HUD is hidden. Press ⌥⇧H to see it." : meet.m.kind === "chat" ? "It is over your answer now." : "It is on the HUD now.");
+      if (meet.hud) {
+        // The phone shows it itself.
+        meet.hud.take(meet.m);
+        meet.hud.render();
+      }
+      asked(note.id);
     } catch (error) {
       failed(error, "Not saved.");
     }
+  }
+
+  // Said only once the HUD has it on screen: it answers in a moment (`changed`).
+  const SHOWN = { found: "It is on the HUD now.", none: "The HUD has it, but no card fits.", line: "It is over your answer now.", hidden: "Saved, but the HUD is hidden. Press ⌥⇧H to see it." };
+  function asked(id) {
+    clearTimeout((meet.waits || {}).late);
+    meet.waits = null;
+    const how = meet.unseen ? "hidden" : meet.answers && meet.answers[id];
+    if (how) return toast(SHOWN[how]);
+    toast("Saved.");
+    meet.waits = { id, late: setTimeout(() => {
+      meet.waits = null;
+      if (!meet.phone) toast("Saved, but the HUD has not shown it. Hold ⌥⇧M to type it there.");
+    }, 6000) };
+  }
+
+  // Another page did something: the HUD showed a question typed here, or one was typed elsewhere.
+  function changed(what) {
+    if (what.shown) {
+      meet.answers = { [what.shown]: what.how };
+      if (!meet.waits || meet.waits.id !== what.shown || !SHOWN[what.how]) return;
+      clearTimeout(meet.waits.late);
+      meet.waits = null;
+      return toast(SHOWN[what.how]);
+    }
+    // The phone is a HUD itself. The window keeps to its own pace: every key on the HUD is a change.
+    if (meet.phone && what.note && meet.m && what.id === meet.m.id) follow();
   }
 
   async function saveReqs() {
@@ -1131,6 +1161,17 @@ window.ZephyrMeetings = (shell) => {
     return n;
   }
 
+  // What to say to the other side, from its question on: it opens above the switch that was pressed.
+  function tellThem() {
+    meet.telling = true;
+    draw();
+    const title = root.querySelector(".su .ask h2");
+    if (!title) return;
+    title.tabIndex = -1;
+    title.focus({ preventScroll: true });
+    title.scrollIntoView({ block: "start" });
+  }
+
   function draw(top) {
     if (root.hidden) return;
     const active = document.activeElement;
@@ -1188,6 +1229,7 @@ window.ZephyrMeetings = (shell) => {
   });
 
   return {
+    changed,
     // The screen was opened.
     show() {
       if (!meet.want) load(); // else the one the address names is on its way
@@ -1200,6 +1242,7 @@ window.ZephyrMeetings = (shell) => {
     },
     // Connected, again or for the first time.
     async online() {
+      rpc("zephyr.meeting_watch", {}).catch(() => null);
       if (meet.home) {
         meet.home = false;
         return shell.showScreen("meeting");
