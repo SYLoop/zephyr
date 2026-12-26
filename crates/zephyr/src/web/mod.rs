@@ -247,6 +247,9 @@ pub struct Hub {
     pub(crate) vnc: vnc::Vnc,
     /// The one upload read at a time: its body is held in memory, up to 25 MB.
     uploads: tokio::sync::Semaphore,
+    /// That a meeting changed, or that the HUD shows a question: ids alone, for the pages that asked
+    /// (`zephyr.meeting_watch`), each with the connection it came from.
+    pub(crate) meetings: tokio::sync::broadcast::Sender<(u64, serde_json::Value)>,
 }
 
 /// How long a challenge waits for its signature.
@@ -261,6 +264,7 @@ impl Hub {
             desktop,
             vnc,
             uploads: tokio::sync::Semaphore::new(1),
+            meetings: tokio::sync::broadcast::channel(64).0,
             sockets: AtomicUsize::new(0),
             revoked: watch::channel(0).0,
             ceremonies: passkey::Challenges::new(CHALLENGE_LIFE, MAX_CHALLENGES),
@@ -1110,6 +1114,8 @@ mod tests {
                 "the app never calls {method}"
             );
         }
+        // The one name the daemon says and the app hears.
+        called.retain(|c| c != "zephyr.meeting_changed");
         for method in &called {
             assert!(
                 crate::attach::WEB_METHODS.contains(&method.as_str()),

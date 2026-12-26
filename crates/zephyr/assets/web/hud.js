@@ -343,6 +343,7 @@
       }
       ui.m = m;
       if (isTalk(m)) return talk.take(m);
+      if (m.kind === "chat") typedElsewhere(m);
       // An error pasted in the Zephyr window: what it means comes up here once.
       if (m.error && m.error.at !== ui.at.error) {
         ui.at.error = m.error.at;
@@ -356,6 +357,23 @@
         if (s >= 0) go(m, s);
       }
       pace(m);
+    }
+
+    // Tells whoever typed a question elsewhere how it came up here, once it is drawn.
+    const shown = (m, note, how) => o.shown && o.shown(m.id, note, how);
+
+    // A question typed in the Zephyr window or on the phone during a call: over the line, at once.
+    function typedElsewhere(m) {
+      const at = ui.at;
+      const last = Math.max(0, ...(m.notes || []).filter((n) => n.text.trim()).map((n) => n.id));
+      const fresh = at.typed !== undefined && last > at.typed;
+      at.typed = Math.max(at.typed || 0, last);
+      if (!fresh) return;
+      if (ui.open !== "card" && !(ui.open === "line" && ui.what === "now")) show("line", "now");
+      queueMicrotask(() => { // once the rest of this reading is taken in
+        render();
+        shown(m, last, ui.hidden ? "hidden" : "line");
+      });
     }
 
     // ---- the clock ----
@@ -671,6 +689,7 @@
         const card = isTalk(m) ? (ui.at.step >= 0 ? ui.at.card : null) : item && item.card;
         const { note } = await rpc("zephyr.meeting_note", Object.assign({ id: m.id, text: text || "" }, card === undefined || card === null ? {} : { card }));
         m.notes = (m.notes || []).concat(note);
+        if (text && m.kind === "chat") ui.at.typed = note.id; // typed here: it is here already
         if (!text) return say("Marked");
         if (isTalk(m)) {
           ui.at.heard = Math.max(ui.at.heard, note.id);
@@ -1204,7 +1223,7 @@
       if (o.drawn) o.drawn(talk.plain(m, band, card, rest));
     }
 
-    const talk = window.ZephyrInterview({ ui, o, rpc, el, clean, cut, parts, upper, nameOf, now, left, clock: clockText, say, keep, rung, render, take, mark, starts: startsIn });
+    const talk = window.ZephyrInterview({ ui, o, rpc, el, clean, cut, parts, upper, nameOf, now, left, clock: clockText, say, keep, rung, render, take, mark, starts: startsIn, shown });
 
     if (options.meeting) {
       ui.m = options.meeting;
@@ -1240,7 +1259,8 @@
   // browser, as in the tests, there is no app, and every key is the page's own.
   const app = window.zephyrHud;
   const core = (message) => app && app.tell && app.tell(message);
-  const hud = ZephyrHud(page, { rpc, core, find: read, keep: true, numbers: !app || !!app.types, types: !app || !!app.types });
+  const shown = (id, note, how) => rpc("zephyr.meeting_shown", { id, note, how }).catch(() => null);
+  const hud = ZephyrHud(page, { rpc, shown, core, find: read, keep: true, numbers: !app || !!app.types, types: !app || !!app.types });
   const { ui } = hud;
 
   function rpc(method, params) {
@@ -1278,10 +1298,12 @@
       net.wait = 1000;
       net.asked = false;
       ui.offline = false;
+      rpc("zephyr.meeting_watch").catch(() => null); // an older server: every 10 seconds, as before
       read();
     };
     ws.onmessage = (frame) => {
       const got = JSON.parse(frame.data);
+      if (got.method === "zephyr.meeting_changed") return changed(got.params);
       const one = net.waiting.get(got.id);
       if (!one) return;
       net.waiting.delete(got.id);
@@ -1296,6 +1318,21 @@
       hud.render();
       again();
     };
+  }
+
+  // Another page changed a meeting: read at once, and what follows within a second together; a question
+  // never waits.
+  let busy = null;
+  function changed(what) {
+    if (what.shown || (ui.m && what.id && what.id !== ui.m.id)) return;
+    if (what.note) return void read();
+    if (busy) return void (busy.again = true);
+    const mine = (busy = { again: false });
+    read();
+    setTimeout(() => {
+      busy = null;
+      if (mine.again) changed({});
+    }, 1000);
   }
 
   // Reads the live meeting, or finds one: the newest live one, else a prep about to start.

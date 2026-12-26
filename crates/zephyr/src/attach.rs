@@ -83,6 +83,8 @@ pub const WEB_METHODS: &[&str] = &[
     "zephyr.meeting_ladder",
     "zephyr.meeting_ask",
     "zephyr.meeting_coach",
+    "zephyr.meeting_watch",
+    "zephyr.meeting_shown",
     "zephyr.meeting_end",
     "zephyr.meeting_wrap",
     "zephyr.meeting_delete",
@@ -234,6 +236,9 @@ pub enum Origin {
     },
 }
 
+/// Numbers the connections (`Conn::number`).
+static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// Serves one client on `stream` until it goes.
 pub async fn serve_stream<S>(stream: S, origin: Origin, handles: Handles)
 where
@@ -266,6 +271,8 @@ where
         // shortcut: counted per socket, so a session's four sockets could ask for 40 a minute.
         signatures: crate::web::Window::new(10, std::time::Duration::from_secs(60)),
         hints: crate::web::Window::new(20, std::time::Duration::from_secs(60)),
+        number: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        meetings: None,
     };
     conn.run(stream).await;
 }
@@ -367,6 +374,29 @@ struct Conn {
     signatures: crate::web::Window,
     /// Hints asked of a model over this connection in a minute.
     hints: crate::web::Window,
+    /// This connection among them all, so that it is not told what it did itself.
+    number: u64,
+    /// What other pages do to the meetings, once `zephyr.meeting_watch` asked for it.
+    meetings: Option<broadcast::Receiver<(u64, Value)>>,
+}
+
+/// The next change of a meeting by another page; never, when none was asked for.
+async fn next_change(
+    from: &mut Option<broadcast::Receiver<(u64, Value)>>,
+    own: u64,
+) -> Option<Value> {
+    let Some(from) = from else {
+        return std::future::pending().await;
+    };
+    loop {
+        match from.recv().await {
+            Ok((by, _)) if by == own => {}
+            Ok((_, change)) => return Some(change),
+            // Missed some: the page reads its meeting again, whichever it is.
+            Err(broadcast::error::RecvError::Lagged(_)) => return Some(json!({"id": null})),
+            Err(broadcast::error::RecvError::Closed) => return None,
+        }
+    }
 }
 
 const OTHER_REQUEST: &str = "that signature is for another request";
@@ -438,6 +468,11 @@ impl Conn {
                     Some(reply) => reply,
                     None => return, // unreachable: this conn holds the sender
                 },
+                change = next_change(&mut self.meetings, self.number) => match change {
+                    Some(change) => (vec![json!({"jsonrpc": "2.0",
+                        "method": "zephyr.meeting_changed", "params": change})], false),
+                    None => return, // the listener is gone
+                },
                 changed = self.snap.changed(), if self.zephyr => match changed {
                     Ok(()) => (vec![self.status()], false),
                     Err(_) => return, // the router is gone
@@ -455,6 +490,13 @@ impl Conn {
             if close {
                 return;
             }
+        }
+    }
+
+    /// Tells the other pages (`Hub::meetings`); with nobody there, nobody.
+    fn tell_meetings(&self, change: Value) {
+        if let Some((_, _, hub)) = &self.web {
+            let _ = hub.meetings.send((self.number, change));
         }
     }
 
@@ -667,9 +709,40 @@ impl Conn {
                     reply: tx,
                 };
                 match (self.router.send(req).await, rx.await) {
-                    (Ok(()), Ok(Ok(value))) => (vec![ok(id, value)], false),
+                    (Ok(()), Ok(Ok(value))) => {
+                        let reads = ["_list", "_get", "_problems"];
+                        if !reads.iter().any(|r| m.ends_with(r)) {
+                            let of = params["id"].as_i64().or(value["id"].as_i64());
+                            self.tell_meetings(match value["note"]["id"].as_i64() {
+                                Some(note) => json!({"id": of, "note": note}),
+                                None => json!({"id": of}),
+                            });
+                        }
+                        (vec![ok(id, value)], false)
+                    }
                     (Ok(()), Ok(Err((code, why)))) => (vec![error(id, code, &why)], false),
                     _ => (vec![error(id, -32000, "gateway is shutting down")], true),
+                }
+            }
+            // The pages of one owner tell each other at once what changed: which meeting, never what.
+            "zephyr.meeting_watch" if self.web.is_some() => {
+                self.meetings = (self.web.as_ref()).map(|(_, _, hub)| hub.meetings.subscribe());
+                (vec![ok(id, json!({}))], false)
+            }
+            // The HUD says how a question typed elsewhere came up on it, for the page it was typed in.
+            "zephyr.meeting_shown" if self.web.is_some() => {
+                let how = params["how"].as_str().unwrap_or("");
+                match (params["id"].as_i64(), params["note"].as_i64()) {
+                    (Some(of), Some(note))
+                        if ["found", "none", "line", "hidden"].contains(&how) =>
+                    {
+                        self.tell_meetings(json!({"id": of, "shown": note, "how": how}));
+                        (vec![ok(id, json!({}))], false)
+                    }
+                    _ => (
+                        vec![error(id, -32602, "id, note and how are required")],
+                        false,
+                    ),
                 }
             }
             "zephyr.meeting_send" if self.web.is_some() => self.meeting_send(id, params).await,

@@ -68,7 +68,8 @@ goes straight to the words to say.
 
 **On the phone** the live meeting is a remote with the same lines: *Next line*, *Words to say*, *Everything*,
 *Mark*, and *Back* in an interview. The desktop's Zephyr window has, during a call, only what needs
-typing: the question, the requirements, an error; and the switches and the end.
+typing: the question, the requirements, an error; and the switches and the end. A question typed there is on
+the HUD within a second, over whatever is up, and the window says so once it is.
 
 **Hints from a model** (Claude Haiku), only with their switch on. The HUD keeps saying
 *Practice · AI on*, or in a real one *AI on · they know*, and each one is marked **AI hint** (a built-in problem's own are *Hint*):
@@ -127,7 +128,7 @@ says *Go on to Task* with that step's words, and after the answer the card has e
 
 Hold Option+Shift+M and type two or three words of the question: the stories they fit come up while you
 type. Nothing listens; without **AI picks the story** no model ranks them. A word of a story's name or of what you wrote it is
-good for finds it; a common word such as *team* finds nothing by itself, and *No card fits* is said rather
+good for finds it, in any of its forms (*fail* finds *failure*, *led* finds *leadership*); a common word such as *team* finds nothing by itself, and *No card fits* is said rather
 than a guess.
 
 The list has room for nine, one a key. Your questions keep their places first; the setup screen names the
