@@ -126,7 +126,7 @@ says *Go on to Task* with that step's words, and after the answer the card has e
 
 Hold Option+Shift+M and type two or three words of the question: the stories they fit come up while you
 type. Nothing listens; without **AI picks the story** no model ranks them. A word of a story's name or of what you wrote it is
-good for finds it; a common word such as *team* finds nothing by itself, and *No card fits* is said rather
+good for finds it, in any of its forms (*fail* finds *failure*, *led* finds *leadership*); a common word such as *team* finds nothing by itself, and *No card fits* is said rather
 than a guess.
 
 The list has room for nine, one a key. Your questions keep their places first; the setup screen names the
