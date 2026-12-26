@@ -495,8 +495,7 @@ window.ZephyrMeetings = (shell) => {
       const use = async () => {
         if (!real && !test) Object.assign(d, { play: "real", told: null }); // a practice, used for a call
         if (F.toTell(d.kind, d.aids).length && !d.told) {
-          meet.telling = true;
-          return draw();
+          return tellThem();
         }
         try {
           await save();
@@ -516,7 +515,7 @@ window.ZephyrMeetings = (shell) => {
       return h("div", { class: "page su" + (test ? " t" : "") },
         h("div", { class: "head" }, h("h1", {}, d.title.trim() || nameOf({ kind: d.kind, title: autoTitle(d), person: d.person })), h("span", {}, [d.planAt ? whenText(d.planAt) : "", d.minutes + " min", test && !real ? "Practice" : ""].filter(Boolean).join(" · "))),
         h("nav", { "aria-label": "Templates" }, templates.map(([id, name, aids]) => btn(name, "tpl-" + id, () => change(aids.slice()), null, { "aria-pressed": String(same(aids)) }))),
-        h("main", {}, meet.telling ? tell : switches(d, change, { ask: () => { meet.telling = true; draw(); }, mic: (on) => { d.mic = on; draw(); } }),
+        h("main", {}, meet.telling ? tell : switches(d, change, { ask: tellThem, mic: (on) => { d.mic = on; draw(); } }),
           h("aside", {}, h("h2", {}, "What will show"), pv,
             h("p", { role: "status", class: "state" }, what.length ? F.list(what) + "." : "Nothing yet.", later.length ? h("b", {}, " Waits for their yes: " + F.list(later) + ".") : null),
             hole ? h("p", { class: "hole" }, "“" + hole.name + "” has no " + hole.step + " yet. ", btn("Write it", "write", () => { meet.row = hole.i; leave("lines", true).then(() => focus(hole.k)); }, "lnk")) : null,
@@ -772,7 +771,7 @@ window.ZephyrMeetings = (shell) => {
         const fit = () => { note.textContent = x.lines.length > F.LINES ? "Only the first " + F.LINES + " lines are kept" : x.lines.some((l) => l.length > F.LINE) ? "A line is cut at " + F.LINE + " letters" : ""; };
         fit();
         return h("div", { class: "row two step" },
-          h("label", { class: "grow" }, h("span", {}, F.START[k], h("span", { class: "sub" }, " · " + F.PLAN[k] + " s")), h("textarea", { rows: 2, value: x.lines.join("\n"), placeholder: ph[k][0], k: "story-" + n + "-" + (k + 1), maxlength: 400, onfocus: at(k), oninput: (e) => { x.lines = e.target.value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean); fit(); at(k)(); } }), note),
+          h("label", { class: "grow" }, h("span", {}, F.START[k], h("span", { class: "sub" }, " · " + F.PLAN[k] + " s")), h("textarea", { rows: F.LINES, value: x.lines.join("\n"), placeholder: ph[k][0], k: "story-" + n + "-" + (k + 1), maxlength: 400, onfocus: at(k), oninput: (e) => { x.lines = e.target.value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean); fit(); at(k)(); } }), note),
           h("label", { class: "keys" }, "Keywords", h("input", { type: "text", value: x.keys, placeholder: ph[k][1], k: "story-" + n + "-" + (k + 1) + "-keys", maxlength: 100, autocomplete: "off", onfocus: at(k), oninput: (e) => { x.keys = e.target.value; at(k)(); } })));
       }));
   }
@@ -1160,6 +1159,17 @@ window.ZephyrMeetings = (shell) => {
     const n = root.querySelector('[data-k="' + CSS.escape(k) + '"]');
     if (n) n.focus({ preventScroll: true });
     return n;
+  }
+
+  // What to say to the other side, from its question on: it opens above the switch that was pressed.
+  function tellThem() {
+    meet.telling = true;
+    draw();
+    const title = root.querySelector(".su .ask h2");
+    if (!title) return;
+    title.tabIndex = -1;
+    title.focus({ preventScroll: true });
+    title.scrollIntoView({ block: "start" });
   }
 
   function draw(top) {

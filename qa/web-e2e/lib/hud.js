@@ -507,22 +507,25 @@ async function hudPass(browser, server, out) {
     const field = beside.locator('#meeting [data-k="asked"]');
     await field.waitFor();
     const said = [];
-    const ask = async (text) => {
+    const ask = async (text, card, toast) => {
       const from = Date.now();
       await field.fill(text);
       await beside.locator('#meeting [data-k="asked-go"]').click();
-      await page.locator(".zi-card", { hasText: /They asked|No card fits/ }).waitFor({ timeout: 3000 }).catch(() => null);
+      await page.locator(".zi-card", { hasText: card }).waitFor({ timeout: 3000 }).catch(() => null);
       const took = Date.now() - from;
       const v = await look();
-      await beside.waitForFunction(() => !/^Saved\.?$/.test((document.getElementById("zw-toast") || {}).innerText.trim()), null, { timeout: 3000 }).catch(() => null);
+      await beside.locator("#zw-toast span", { hasText: toast }).waitFor({ timeout: 3000 }).catch(() => null);
       said.push(took);
       return [v.now, (await beside.locator("#zw-toast").innerText()).trim()];
     };
+    const conflict = () => ask("a conflict", "They asked: a conflict", "It is on the HUD now.");
+    const pressure = () => ask("under pressure", "They asked: under pressure", "It is on the HUD now.");
+    const PRESSURE = ["They asked: under pressure Payment outage Tap to start it", "It is on the HUD now."];
     const FOUND = ["They asked: a conflict Release split Tap to start it", "It is on the HUD now."];
     const up = { nothing: [], "the list": ["space"], "a step": ["space", "1"], "a later step": ["space", "1", "space", "space"], "the last step": ["space", "1", "space", "space", "space", "space"], "after an answer": ["space", "1", "space", "space", "space", "space", "space"], "a question to ask": ["space", "4"], "the line for a blank mind": ["space", "1", "help"], "the end asked about": ["space", "1", "finish"] };
     for (const [what, keys] of Object.entries(up)) {
       for (const key of keys) { if (key === "space") await tap(); else await press(key); }
-      eq("over " + what, await ask("a conflict"), FOUND);
+      eq("over " + what, await conflict(), FOUND);
       // Back to nothing, for the next.
       await wait(2);
       await page.evaluate(() => localStorage.clear());
@@ -530,12 +533,11 @@ async function hudPass(browser, server, out) {
       await page.locator(".zi-band").waitFor();
       await settle();
     }
-    eq("one after another", [await ask("a conflict"), (await wait(2)) && (await ask("under pressure"))[0]], [FOUND, "They asked: under pressure Payment outage Tap to start it"]);
-    await wait(2);
-    eq("nothing fits", (await ask("favourite colour"))[1], "The HUD has it, but no card fits.");
-    await wait(2);
+    eq("one after another", [await conflict(), await pressure()], [FOUND, PRESSURE]);
+    eq("nothing fits", (await ask("favourite colour", "No card fits", "no card fits"))[1], "The HUD has it, but no card fits.");
+    eq("over “No card fits”", await conflict(), FOUND);
     await press("hide");
-    eq("hidden: it says that", (await ask("a conflict"))[1], "Saved, but the HUD is hidden. Press ⌥⇧H to see it.");
+    eq("hidden: it says that", (await ask("under pressure", "never", "HUD is hidden"))[1], "Saved, but the HUD is hidden. Press ⌥⇧H to see it.");
     eq("each within a second", said.slice(0, -1).filter((t) => t > 1000), []);
     const times = said.slice(0, -1).sort((x, y) => x - y);
     console.log(`  a question from the window on the HUD: ${times[times.length >> 1]} ms, the slowest of ${times.length} ${times[times.length - 1]} ms`);

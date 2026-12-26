@@ -67,7 +67,7 @@
 .zw .words .word { min-height: 34px; padding: 0 9px; font-weight: 550; }
 .zw .story { display: flex; flex-direction: column; gap: 12px; }
 .zw .story.row { flex-direction: row; flex-wrap: nowrap; }
-.zw .step textarea { min-height: 72px; }
+.zw .step textarea { min-height: 92px; field-sizing: content; } /* three lines, and more when they are long */
 .zw .step .keys { flex: 0 0 34%; }
 .zw .row.two.step { align-items: flex-start; }
 .zw .step .warn:empty { display: none; }
@@ -124,7 +124,7 @@
 .zw .su .later { font-size: 16px; line-height: 22px; color: #cfdae2; }
 .zw .su .kn { font-size: 16px; line-height: 22px; }
 .zw .su .ask { grid-column: 1 / -2; }
-.zw .su .ask h2 { font-size: 24px; line-height: 32px; color: #ffd772; }
+.zw .su .ask h2 { font-size: 24px; line-height: 32px; color: #ffd772; outline: none; scroll-margin-top: 16px; }
 .zw .su .ask ul { margin: 0 0 10px; padding-left: 22px; }
 .zw .su .ask textarea { font-size: 19px; line-height: 27px; font-weight: 600; color: #fff; background: rgba(5, 10, 16, 0.5); box-shadow: inset 0 0 0 1px rgba(185, 226, 245, 0.5); resize: none; }
 .zw .su .bt { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 12px; }
