@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: true
 env:
   # The coach's build that is measured: the commit whose app goes to the owner's Mac.
-  COACH: 599ee14fcbda64dcd932c03f95e5a103b4568f28
+  COACH: 0a8b21f92c81e3eca9829b6b1f94365e194c8e67
   CARGO_TERM_COLOR: never
 jobs:
   listen:
