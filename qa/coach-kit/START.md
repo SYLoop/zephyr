@@ -8,11 +8,13 @@ Hugging Face, each checked against a fixed sum). It installs nothing elsewhere, 
 Two permissions come up: Chrome's microphone and camera for `127.0.0.1`, and the camera for Terminal. Recordings and texts stay
 in `.work/`; `results/` holds numbers only. If a line starts with STOP, stop and report it; do not work around it.
 
+**Not ready to run yet (Dec 26):** the commit, RUN and SUM below are filled in once the coach's build that goes to the Mac is final. Stop here while they are not.
+
 **Get it** (the commit is fixed, so it is the version that was tried):
 
 ```sh
 mkdir -p ~/zephyr-coach-kit && cd ~/zephyr-coach-kit
-curl -fsSL https://codeload.github.com/SYLoop/zephyr/tar.gz/c1b06e15b0ad01b4d2d3e9e620348a48f9894fc4 | tar -xz --strip-components 3 '*/qa/coach-kit/*'
+curl -fsSL https://codeload.github.com/SYLoop/zephyr/tar.gz/COMMIT | tar -xz --strip-components 3 '*/qa/coach-kit/*'
 ```
 
 Then the app's own listening, `listen`: the coach's code of the build to be installed, made into a program that hears sound files

@@ -207,7 +207,7 @@ def match(spans, cues):
     """Each notice belongs to the last filler before it that has none yet. Seconds from each filler's end to its notice (None: none came), and the notices without a filler."""
     got, left = {}, []
     for c in sorted(cues):
-        s = max((s for s in map(tuple, spans) if s not in got and s[0] < c < s[1] + 4), default=None)
+        s = max((s for s in map(tuple, spans) if s not in got and s[0] < c < s[1] + 8), default=None)
         if s: got[s] = round(c - s[1], 2)
         else: left.append(c)
     return [got.get(tuple(s)) for s in spans], left
