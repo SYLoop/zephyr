@@ -1465,3 +1465,93 @@ fn a_wrapper_sleeping_out_its_pace_never_delays_a_take() {
         ab_log(&dir)
     );
 }
+
+/// `zephyr work` with `job` on its stdin.
+fn work(cfg: &Path, job: &str) -> Child {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_zephyr"))
+        .arg("work")
+        .env("ZEPHYR_CONFIG", cfg)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(job.as_bytes()).unwrap();
+    child
+}
+
+#[test]
+fn work_runs_one_job_prints_its_report_and_ends() {
+    let (home, cfg) = setup("work", "");
+    let out = work(&cfg, "count the files").wait_with_output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let report = stdout(&out);
+    assert!(
+        report.starts_with("echo: You are doing one job"),
+        "{report}"
+    );
+    assert!(report.ends_with("count the files"), "{report}");
+    assert!(!home.join("zephyr.sock").exists(), "no channel listens");
+    // Neither the owner's commands nor another background run belong to a job nobody watches.
+    let job = r#"[call task {"action": "start", "goal": "more"}]"#;
+    let out = work(&cfg, job).wait_with_output().unwrap();
+    assert!(
+        stdout(&out).contains("task: not available in a one-shot job"),
+        "{out:?}"
+    );
+}
+
+#[test]
+fn work_that_does_not_complete_fails_and_prints_no_report() {
+    let (home, cfg) = setup("work-fails", "");
+    let failed = |job: &str, why: &str| {
+        let out = work(&cfg, job).wait_with_output().unwrap();
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert_eq!(stdout(&out), "");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains(why), "{err}");
+    };
+    failed(" \n", "no job on stdin");
+    let agent = home.with_file_name("agent");
+    std::fs::create_dir_all(&agent).unwrap();
+    std::fs::write(agent.join("rate_limited"), "429 usage limit reached").unwrap();
+    failed("count", "429 usage limit reached");
+    std::fs::remove_file(agent.join("rate_limited")).unwrap();
+    assert!(zephyr(&cfg, &["pause"]).status.success());
+    failed("count", "paused (user)");
+    assert!(zephyr(&cfg, &["resume"]).status.success());
+    // A live daemon's home is its own.
+    let _daemon = daemon(&cfg, &home);
+    failed("count", "another zephyr is running");
+}
+
+#[test]
+fn work_told_to_stop_ends_the_agent_and_its_tools() {
+    let (home, cfg) = setup("work-stop", "");
+    std::fs::write(home.join("tool_sleep"), "").unwrap();
+    let child = work(&cfg, "[hang]");
+    let start = Instant::now();
+    let prompted =
+        || std::fs::read_to_string(home.join("log.jsonl")).is_ok_and(|l| l.contains("[hang]"));
+    while !prompted() {
+        assert!(start.elapsed() < Duration::from_secs(30), "never prompted");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // SAFETY: a plain syscall on a child not yet reaped.
+    unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert_eq!(stdout(&out), "");
+    for file in ["pid", "tool_pid"] {
+        let pid = std::fs::read_to_string(home.join(file)).unwrap();
+        let stat = PathBuf::from(format!("/proc/{}/stat", pid.trim()));
+        // Gone, or a zombie its new parent has yet to reap.
+        let alive = || std::fs::read_to_string(&stat).is_ok_and(|s| !s.contains(") Z "));
+        let start = Instant::now();
+        while alive() {
+            assert!(start.elapsed() < Duration::from_secs(10), "{file} lives");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}

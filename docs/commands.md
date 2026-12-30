@@ -47,6 +47,7 @@
 | `zephyr shell [bash\|zsh]` | A login shell in the container as the agent, in its home (`/zephyr`) and on its desktop; needs a terminal |
 | `zephyr chat` | The same UI on a terminal; a line client (`< reply` per line) when piped or scripted |
 | `zephyr pause` / `resume` | Stop and restart dispatch (`/pause` and `/resume` from any channel do the same; `/stop`, `/pause` and `/resume` take any case and words after them, so `/Stop now` from a phone still stops) |
+| `zephyr work` | Inside a container of its own, with no daemon: reads one job on stdin, runs it, prints the report on stdout and ends; exit 0 only when the job completed. Nobody can approve anything, so what would wait for an approval is refused. For scripts that hand out single jobs: `docker run -i … zephyr work < job.txt` |
 | `zephyr reload` | Apply hand edits now instead of within 5 s (`/reload` from any channel) |
 | `zephyr uninstall [--keep-data]` | Remove the container and its images (the local package ones too), and `~/.zephyr` unless kept |
 

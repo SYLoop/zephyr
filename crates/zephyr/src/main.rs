@@ -16,7 +16,7 @@ use zephyr::store::Store;
 /// The rpi minor this build speaks (DESIGN §3).
 const RPI_PIN: &str = "rpi 1.0.";
 
-const USAGE: &str = "usage: zephyr <run|supervise|status|doctor|chat|tui|pause|resume|reload|skill|web|pair|card|signal-setup>  (config: $ZEPHYR_CONFIG or ~/agent/zephyr.toml)";
+const USAGE: &str = "usage: zephyr <run|work|supervise|status|doctor|chat|tui|pause|resume|reload|skill|web|pair|card|signal-setup>  (config: $ZEPHYR_CONFIG or ~/agent/zephyr.toml)";
 
 fn main() -> ExitCode {
     // `agent-browser` on the agent's PATH is this binary (approvals spec §4.4): the wrapper runs
@@ -99,6 +99,7 @@ async fn zephyr_main() -> ExitCode {
         Err(e) if cmd != "-h" && cmd != "--help" => Err(e),
         cfg => match (cmd.as_str(), cfg) {
             ("run", Ok(cfg)) => run(cfg, &from_file).await,
+            ("work", Ok(cfg)) => work(cfg).await,
             ("status", Ok(cfg)) => status(&cfg).await,
             ("doctor", Ok(cfg)) => doctor(&cfg).await,
             ("chat", Ok(cfg)) => chat::client(&cfg.socket_path()).await,
@@ -215,8 +216,9 @@ fn lock_home(home: &Path) -> anyhow::Result<std::fs::File> {
     Ok(file)
 }
 
-/// `from_file`: the variables secrets.env set, dropped before a re-exec so it reads them anew.
-async fn run(mut cfg: Config, from_file: &[String]) -> anyhow::Result<()> {
+/// What must hold before anything is started for the agent. The home stays locked while the
+/// returned file is open.
+async fn before_agent(cfg: &mut Config) -> anyhow::Result<std::fs::File> {
     zephyr::agent::undumpable();
     // What a command prints is scrubbed of vault values before it reaches its log.
     // This binary as each child finds it, also once its file was replaced (as the re-exec below).
@@ -231,11 +233,36 @@ async fn run(mut cfg: Config, from_file: &[String]) -> anyhow::Result<()> {
         // Before anything is started for the agent: without the floor it does not run.
         zephyr::egress::verify().await?;
         // The agent's Chromium trusts the token broker's CA from its own store (DESIGN §4.21).
-        if let Err(e) = zephyr::ca::trust_chromium(&cfg) {
+        if let Err(e) = zephyr::ca::trust_chromium(cfg) {
             eprintln!("zephyr: the browser does not trust the token broker's CA: {e:#}");
         }
     }
-    let _lock = lock_home(cfg.state_dir())?;
+    lock_home(cfg.state_dir())
+}
+
+/// SIGTERM or Ctrl-C.
+async fn shutdown() {
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        .expect("SIGTERM handler");
+    tokio::select! {
+        _ = term.recv() => {}
+        _ = tokio::signal::ctrl_c() => {}
+    }
+    eprintln!("zephyr: shutting down");
+}
+
+/// `zephyr work`: the job on stdin, its report on stdout, exit 0 only when it completed.
+async fn work(mut cfg: Config) -> anyhow::Result<()> {
+    let mut prompt = String::new();
+    std::io::Read::read_to_string(&mut std::io::stdin(), &mut prompt)?;
+    let _lock = before_agent(&mut cfg).await?;
+    println!("{}", zephyr::work::run(&cfg, &prompt, shutdown()).await?);
+    Ok(())
+}
+
+/// `from_file`: the variables secrets.env set, dropped before a re-exec so it reads them anew.
+async fn run(mut cfg: Config, from_file: &[String]) -> anyhow::Result<()> {
+    let _lock = before_agent(&mut cfg).await?;
     let mut channels = vec![AnyChannel::Chat(ChatChannel::new(cfg.socket_path()))];
     if let Some(discord) = &cfg.discord {
         channels.push(AnyChannel::Discord(Discord::new(discord)?));
@@ -254,16 +281,7 @@ async fn run(mut cfg: Config, from_file: &[String]) -> anyhow::Result<()> {
     if cfg.signal.is_some() {
         channels.push(AnyChannel::Signal(zephyr::signal::Signal::new(&cfg)?));
     }
-    let shutdown = async {
-        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-            .expect("SIGTERM handler");
-        tokio::select! {
-            _ = term.recv() => {}
-            _ = tokio::signal::ctrl_c() => {}
-        }
-        eprintln!("zephyr: shutting down");
-    };
-    let exit = zephyr::router::run(&cfg, &channels, shutdown).await?;
+    let exit = zephyr::router::run(&cfg, &channels, shutdown()).await?;
     drop(channels);
     if exit == zephyr::router::Exit::Reexec {
         use std::os::unix::process::CommandExt;

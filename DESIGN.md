@@ -1334,6 +1334,15 @@ For a video call, an interview or a coding test: the owner's own lines, stories 
 - **Not yet**: the owner's words ticked off as they are said, the other party's speech (nothing listens to it), people files.
 - **Tested** in `meeting.rs` (the rules, the rungs, the wrap-up, the problems), `retention.rs` (the 90-day sweep), `store.rs` (the v24 to v31 steps) and `tests/web.rs` over the socket: every method, each refusal, the limits, and that after a whole meeting no file but `state.db` (main's session, fake-rpi's `log.jsonl`) and no table but the meeting tables holds its text.
 
+### 4.28 One job and done: `zephyr work`
+
+Another program can hand zephyr a single job without a daemon. `zephyr work` reads the job on stdin, runs it in this container's home, prints the report on stdout and ends (`work.rs`). It is `scheduler::execute` (§4.5, §4.12) with nothing beside it: no channel, router, scheduler, web app or attach server.
+
+- **What holds as in the daemon.** The checks before anything runs for the agent (`before_agent` in main.rs: not as root without the agent's ids, the network floor, the lock on the home), the policy plugin, the 30-minute limit, the stall guard, the budget and the account failover. Under the floor the process serves the proxy itself (§4.20).
+- **No gate.** Nobody is there to approve, so the gate's socket is not served and the plugin refuses every call that would ask it (§4.16): the messages, posts and payments the gate covers. `gateway` and `task` calls answer `not available in a one-shot job`. What a job schedules or asks to send stays in its home's store, where nothing delivers it.
+- **The end.** Exit 0 and the report only when the run completed. A failed or cut run, an empty job, a paused home, a home another zephyr holds, or SIGTERM gives exit 1, the reason on stderr and nothing on stdout. A stop ends the agent's process group first. A job is never resumed: whoever started it decides whether to run it again.
+- **One home per job.** Jobs in one home share its files, memory and sessions, so give each a container and a home of its own. The model's login is still readable by the agent (§4.4): keep it out of the container, behind a proxy, when the job is not trusted with it.
+
 ## 5. Repo layout
 
 New repo `yansigit/zephyr` (private), local at `/home/user/Projects/zephyr`, a Rust workspace:
