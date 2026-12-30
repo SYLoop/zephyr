@@ -56,6 +56,7 @@ pub mod tui;
 pub mod vault;
 pub mod voice;
 pub mod web;
+pub mod work;
 
 pub fn unix_millis() -> u128 {
     std::time::SystemTime::now()

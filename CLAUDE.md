@@ -51,6 +51,7 @@ daemon state dir). On the host it runs the
 setup/ops CLI in `src/host/` (`init`, `up`, `login`, `accounts`, `model`, `config`, ...), which mostly
 shells into the container. In the container it runs the daemon (`run`) and the commands beside it
 (`status`, `doctor`, `chat`, `pause`/`resume`/`reload`, which talk to the daemon over its chat socket).
+`work` runs one job from stdin with no daemon beside it (`work.rs`, DESIGN §4.28).
 `tests/cli.rs` sets `ZEPHYR_CONFIG` to exercise the container role; `tests/host.rs` covers the host role.
 
 **Daemon data flow** (DESIGN §4.1–4.2):
