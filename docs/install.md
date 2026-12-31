@@ -115,7 +115,7 @@ wrong](troubleshooting.md#when-something-goes-wrong) and `zephyr uninstall [--ke
 | `ZEPHYR_GH_REPO` | `deploy/runner/start.sh` | `SYLoop/zephyr` |
 | `ZEPHYR_GH_ORG` | `deploy/runner/start.sh` | `SYLoop` |
 | `ZEPHYR_RUNNER_GROUP` | `deploy/runner/start.sh` | `syprods-local` |
-| `ZEPHYR_RUNNER_REPOS` | `deploy/runner/start.sh` | `zephyr agent-governance platform-labs gsd-codex-plugin pyblock` |
+| `ZEPHYR_RUNNER_REPOS` | `deploy/runner/start.sh` | `zephyr platform-labs gsd-codex-plugin pyblock` |
 
 ## Claude subscription
 
