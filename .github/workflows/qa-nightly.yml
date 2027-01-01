@@ -1,4 +1,4 @@
-# The meeting helper's nightly QA (docs/qa.md, qa/README.md), two jobs. They follow variable
+# The meeting helper's weekly QA (docs/qa.md, qa/README.md), two jobs. They follow variable
 # ZEPHYR_CI as ci.yml does (docs/maintainers.md "CI"): on zephyr-local, unless it is `hosted` (the
 # server is down) or `-f hosted=true` asks for GitHub's runner, which fetches what the image holds.
 # ubuntu-24.04, the runner image's own release: Piper's lock needs its python3.12.
@@ -9,14 +9,14 @@
 # a hard rule. The trend (one JSONL line a real run) lives in the artifact qa-persona-trend: each
 # run downloads the newest one (gh run download, this run's token, actions: read), appends its line
 # and uploads it again; the step summary shows the table. Needs the repository secret
-# ANTHROPIC_API_KEY; without it the run says so and passes. Estimated $2-4 a night (8 scenarios, at
+# ANTHROPIC_API_KEY; without it the run says so and passes. Estimated $2-4 a run (8 scenarios, at
 # most 12 seeker turns each), never past --max-usd (6 by default).
 # `gh workflow run qa-nightly.yml -f dry_run=true` runs it with canned replies (no key, no cost).
 # audio: the fake-microphone smoke of qa/audio (below).
 name: qa-nightly
 on:
   schedule:
-    - cron: '41 10 * * *'
+    - cron: '41 10 * * 1'
   workflow_dispatch:
     inputs:
       dry_run:
@@ -57,7 +57,7 @@ jobs:
           fi
         env:
           DRY: ${{ inputs.dry_run }}
-          HAS_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
+          HAS_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' && 'yes' || '' }} # a bare comparison would be the word false
       - if: steps.key.outputs.run != ''
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -129,7 +129,7 @@ jobs:
   # and checks it arrives through Chromium's fake microphone where its timeline says (±300 ms);
   # also renders every scenario's WAV, so a scenario the voice cannot speak shows up. No key needed.
   # Piper and the voice (qa/audio/setup.sh, sha256-checked) are fetched into the job's temp dir
-  # each night: the runners are ephemeral and keep nothing between jobs.
+  # each run: the runners are ephemeral and keep nothing between jobs.
   audio:
     runs-on: ${{ (vars.ZEPHYR_CI == 'hosted' || inputs.hosted) && 'ubuntu-24.04' || 'zephyr-local' }}
     timeout-minutes: 30
