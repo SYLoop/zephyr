@@ -19,8 +19,8 @@ How the meeting helper (DESIGN.md §4.27) is tested and what a person still has 
 | Unit | `crates/zephyr/src/meeting.rs`, `retention.rs`, `store.rs` | every PR (`test`) | all pass |
 | Socket | `crates/zephyr/tests/web.rs` | every PR (`test`) | all pass |
 | Real-server E2E | `qa/web-e2e` with `qa/scenarios` | every PR and push to main (`web-e2e`); ci.yml's nightly run | rules, latency, help-ratio baseline |
-| Audio plumbing | `qa/audio` | nightly (`qa-nightly.yml`, job `audio`) | smoke passes |
-| Persona regression | `qa/persona` | nightly (`qa-nightly.yml`, job `persona`) | the page breaking a hard rule fails the run; the rest is a trend |
+| Audio plumbing | `qa/audio` | monthly (`qa-nightly.yml`, job `audio`) | smoke passes |
+| Persona regression | `qa/persona` | monthly (`qa-nightly.yml`, job `persona`) | the page breaking a hard rule fails the run; the rest is a trend |
 | Manual | the owner | before a milestone is called done | checklist below |
 
 The first two are part of `cargo nextest run`, the `test` check. E2E is the `web-e2e` check of
@@ -220,7 +220,7 @@ replaced by any test.
 ## Cost and ownership
 
 - **Persona cost (an estimate, not yet measured).** About $0.25 to $0.5 a scenario, so $2 to $4 a
-  night for the eight scenarios; `--max-usd 6` stops starting model calls past $6. The first
+  run for the eight scenarios; `--max-usd 6` stops starting model calls past $6. The first
   week's measured `usage.usd` replaces this figure.
 - **Latency gate cost (M1).** 300 one-line calls a night: small beside the persona run.
 - **Who reads the trend.** The nightly `persona` job writes one step summary (this run's help
