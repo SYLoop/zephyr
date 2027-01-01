@@ -1,4 +1,4 @@
-# The meeting helper's weekly QA (docs/qa.md, qa/README.md), two jobs. They follow variable
+# The meeting helper's twice-a-month QA (docs/qa.md, qa/README.md), two jobs. They follow variable
 # ZEPHYR_CI as ci.yml does (docs/maintainers.md "CI"): on zephyr-local, unless it is `hosted` (the
 # server is down) or `-f hosted=true` asks for GitHub's runner, which fetches what the image holds.
 # ubuntu-24.04, the runner image's own release: Piper's lock needs its python3.12.
@@ -16,7 +16,7 @@
 name: qa-nightly
 on:
   schedule:
-    - cron: '41 10 * * 1'
+    - cron: '41 10 1,15 * *'
   workflow_dispatch:
     inputs:
       dry_run:

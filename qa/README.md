@@ -170,7 +170,7 @@ virtual device such as BlackHole 2ch set as the input, with `afplay` or `ffplay`
 side; the level probe page or the HUD's own meter reads it the same way, and the same ±300 ms
 check applies. Installing BlackHole needs the owner (a system extension) on the Mac runner.
 
-**CI:** `.github/workflows/qa-nightly.yml`, job `audio`, Mondays on `zephyr-local`, no key. It
+**CI:** `.github/workflows/qa-nightly.yml`, job `audio`, on the 1st and 15th, on `zephyr-local`, no key. It
 fetches Piper and the voice into the job's temp dir (`PIPER_HOME=$RUNNER_TEMP/piper`; the runners
 are ephemeral, so nothing is kept between runs), runs the smoke on the clean file and on
 `--noise-snr 20`, renders every scenario's WAV, and uploads the reports and timelines as
@@ -178,7 +178,7 @@ are ephemeral, so nothing is kept between runs), runs the smoke on the clean fil
 
 ## Persona regression (`qa/persona`)
 
-Every Monday. The Zephyr side is the **real app**: the server of `qa/web-e2e` (`startServer`, the
+On the 1st and 15th. The Zephyr side is the **real app**: the server of `qa/web-e2e` (`startServer`, the
 ignored `serve_for_e2e` test) and its page in Chromium, prepared by `prepMeeting` and run on
 Playwright's fake clock. Two actors on Claude Sonnet 5.5 (`claude-sonnet-5-5`) talk per each
 scenario's `setup`:
@@ -222,7 +222,7 @@ ZMEET_ARGS='--user 0' zmeet '(cd qa/web-e2e && npm ci) && (cd qa/persona && npm 
 ZMEET_ARGS='--user 0 -e ANTHROPIC_API_KEY' zmeet '... node qa/persona/run.mjs'
 ```
 
-**CI:** `.github/workflows/qa-nightly.yml`, job `persona`, Mondays at 10:41 UTC and on
+**CI:** `.github/workflows/qa-nightly.yml`, job `persona`, on the 1st and 15th at 10:41 UTC and on
 `workflow_dispatch` (`dry_run`, `scenarios`, `max_usd`), on `zephyr-local`, seeded from main's
 last build (`.github/ci.sh seed`). Without the repository secret `ANTHROPIC_API_KEY` it prints a
 notice and passes. The trend is the artifact `qa-persona-trend` (90 days): a real run downloads
