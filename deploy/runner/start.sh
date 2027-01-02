@@ -3,8 +3,8 @@
 # SYLoop organization in runner group syprods-local, which only the repos in ZEPHYR_RUNNER_REPOS may
 # use; .github/workflows of those repos run on them beside GitHub's (docs/maintainers.md "CI"). A
 # job that needs Docker (services, container jobs, image builds) stays on GitHub's runners: these
-# have no Docker socket, by design. Fork pull requests are routed to GitHub's runners by each
-# workflow, and the organization requires approval before any outside contributor's run.
+# have no Docker socket, by design. Whether the group admits public repositories is the owner's
+# choice in the organization's settings: this script never turns that on.
 # Usage:
 #   deploy/runner/start.sh up [N]   build zephyr-runner:local (deploy/runner/Dockerfile), start
 #                                   zephyr-buildkitd and N runner slots (default 2) as systemd user
@@ -39,7 +39,7 @@ repo=${ZEPHYR_GH_REPO:-SYLoop/zephyr}
 # The organization the runners register with, the runner group they join, the repos it admits.
 org=${ZEPHYR_GH_ORG:-SYLoop}
 group=${ZEPHYR_RUNNER_GROUP:-syprods-local}
-runner_repos=${ZEPHYR_RUNNER_REPOS:-zephyr agent-governance platform-labs gsd-codex-plugin pyblock}
+runner_repos=${ZEPHYR_RUNNER_REPOS:-zephyr platform-labs gsd-codex-plugin pyblock}
 cpus=${ZEPHYR_RUNNER_CPUS:-12}
 memory=${ZEPHYR_RUNNER_MEMORY:-24g}
 # Main's last build, which the runners mount read only (ci.sh seed) and `warm` alone writes.
@@ -249,17 +249,15 @@ certs() {
 }
 
 # The runner group, made once: visible to the repos in $runner_repos alone (set again on each `up`).
-# Public repos are admitted because their own runs need it; their fork pull requests never reach
-# these runners (each workflow sends them to GitHub's) and outside contributors' runs wait for approval.
+# Never turns on allows_public_repositories (GitHub's default is off): that is the owner's to do.
 runner_group() {
   local id r
   local -a ids=()
   id=$(gh api "orgs/$org/actions/runner-groups?per_page=100" --jq ".runner_groups[] | select(.name == \"$group\") | .id")
   if [ -z "$id" ]; then
-    id=$(gh api -X POST "orgs/$org/actions/runner-groups" -f name="$group" -f visibility=selected \
-      -F allows_public_repositories=true --jq .id) || die "could not make runner group $group"
+    id=$(gh api -X POST "orgs/$org/actions/runner-groups" -f name="$group" -f visibility=selected --jq .id) || die "could not make runner group $group"
   fi
-  gh api -X PATCH "orgs/$org/actions/runner-groups/$id" -f visibility=selected -F allows_public_repositories=true >/dev/null
+  gh api -X PATCH "orgs/$org/actions/runner-groups/$id" -f visibility=selected >/dev/null
   for r in $runner_repos; do ids+=("$(gh api "repos/$org/$r" --jq .id)") || die "no repo $org/$r"; done
   printf '{"selected_repository_ids":[%s]}' "$(IFS=,; echo "${ids[*]}")" |
     gh api -X PUT "orgs/$org/actions/runner-groups/$id/repositories" --input - >/dev/null
